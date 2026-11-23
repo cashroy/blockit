@@ -1,13 +1,18 @@
 //! blockit-agent: runs in each user session with no window. Watches the
 //! foreground context (process, title, browser URL, UI Automation text) and
-//! decides what to block. The overlay arrives in S3, screen capture in S4,
-//! the service connection (config, events) in S8; until then it logs its
-//! verdicts to stderr and reads config from `--config <file>` if given.
+//! decides what to block, then covers it (overlay, S3). Screen capture
+//! arrives in S4, the service connection (config, events) in S8; until then
+//! it logs verdicts to stderr and reads config from `--config <file>`.
 //!
 //! Usage:
-//!   blockit-agent [--config FILE] [--verbose]   watch and log verdicts
+//!   blockit-agent [--config FILE] [--verbose]   watch, cover and log
 //!   blockit-agent --probe [SECS]                wait SECS (default 3), then
 //!                                               print one context reading
+//!   blockit-agent --demo [SECS] [--show-in-capture]
+//!                                               after 2 s, cover the window in
+//!                                               front + a blur box for SECS
+//!                                               (default 20); the flag lets
+//!                                               screenshots see the overlay
 
 mod agent;
 #[cfg(windows)]
@@ -15,18 +20,33 @@ mod win;
 
 use agent::Transition;
 use blockit_core::config::Config;
+use blockit_core::platform::OverlayEvent;
 
 /// Log a verdict change. Never logs window titles, URLs or screen text.
 pub(crate) fn log_transition(t: &Transition) {
-    let ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis());
+    let ms = now_ms();
     match t {
-        Transition::Blocked { hit, app } => eprintln!(
+        Transition::Blocked { hit, app, .. } => eprintln!(
             "[{ms}] BLOCK {:?} via {:?} (score {:.1}) in {app}",
             hit.category, hit.source, hit.score
         ),
-        Transition::Cleared => eprintln!("[{ms}] clear"),
+        Transition::Cleared { .. } => eprintln!("[{ms}] clear"),
+    }
+}
+
+fn now_ms() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis())
+}
+
+/// Log an overlay event (a card button was pressed, a covered window closed).
+pub(crate) fn log_event(e: &OverlayEvent) {
+    let ms = now_ms();
+    match e {
+        OverlayEvent::Closed(_) => eprintln!("[{ms}] closed (tab or window)"),
+        OverlayEvent::UnblockRequested(_) => eprintln!("[{ms}] unblock requested"),
+        OverlayEvent::WindowGone(_) => eprintln!("[{ms}] covered window closed"),
     }
 }
 
@@ -56,6 +76,37 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |f: &str| args.iter().position(|a| a == f);
     let verbose = flag("--verbose").is_some();
+    // Physical pixels everywhere (window bounds, overlay placement, card DPI).
+    win::dpi_aware();
+
+    if let Some(i) = flag("--demo") {
+        use blockit_core::platform::{Cover, Rect, WindowId};
+        let secs: u32 = args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(20);
+        let exclude = flag("--show-in-capture").is_none();
+        let mut overlay = match win::overlay::WinOverlay::new(exclude) {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!("blockit-agent: overlay: {e}");
+                std::process::exit(1);
+            }
+        };
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let covers = [
+            Cover::BlockCard {
+                window: WindowId(win::foreground_window()),
+                browser: true,
+                text: agent::card_text(blockit_core::event::Category::AdultDomain, true),
+            },
+            Cover::Blur(Rect {
+                x: 40,
+                y: 40,
+                w: 320,
+                h: 200,
+            }),
+        ];
+        win::watcher::demo(&mut overlay, &covers, secs);
+        return;
+    }
     let config = load_config(
         flag("--config")
             .and_then(|i| args.get(i + 1))
@@ -113,8 +164,15 @@ fn main() {
         blockit_core::VERSION,
         config.strictness
     );
+    let mut overlay = match win::overlay::WinOverlay::new(true) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("blockit-agent: overlay unavailable: {e}");
+            std::process::exit(1);
+        }
+    };
     let mut agent = agent::Agent::new(ctx, checker, config, win::usage::local_clock);
-    win::watcher::run(&mut agent, verbose);
+    win::watcher::run(&mut agent, &mut overlay, verbose);
 }
 
 #[cfg(not(windows))]

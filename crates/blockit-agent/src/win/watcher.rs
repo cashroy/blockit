@@ -6,18 +6,25 @@
 //! receive name-change events from the rest of the system). Events are
 //! debounced, then [`Agent::on_change`] runs. A 1 s thread timer drives
 //! [`Agent::on_poll`]. Everything runs on one thread with a message loop.
+//!
+//! The overlay lives on the same thread. Focus, move/size and minimise
+//! events ask it to follow window geometry at once (not debounced), so a
+//! covered window brought back to the front is never shown uncovered.
 
-use crate::agent::{Agent, POLL, Transition};
+use crate::agent::{self, Agent, POLL, Transition};
+use crate::win::overlay::{WM_APP_GEOMETRY, WM_APP_INPUT, WinOverlay, post_geometry};
 use crate::win::usage::Usage;
-use blockit_core::platform::ContextSource;
+use blockit_core::platform::{ContextSource, Overlay, OverlayEvent};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
     CHILDID_SELF, DispatchMessageW, EVENT_OBJECT_NAMECHANGE, EVENT_SYSTEM_FOREGROUND,
-    GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, KillTimer, MSG, OBJID_WINDOW,
-    SetTimer, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_TIMER,
+    EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND,
+    EVENT_SYSTEM_MOVESIZESTART, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
+    KillTimer, MSG, OBJID_WINDOW, SetTimer, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    WM_TIMER,
 };
 
 const DEBOUNCE_MS: u32 = 200;
@@ -75,6 +82,10 @@ unsafe extern "system" fn on_event(
     _time: u32,
 ) {
     EVENTS.set(EVENTS.get() + 1);
+    if (EVENT_SYSTEM_MOVESIZESTART..=EVENT_SYSTEM_MINIMIZEEND).contains(&event) {
+        post_geometry();
+        return;
+    }
     if event == EVENT_OBJECT_NAMECHANGE {
         // Only the top-level foreground window's own title.
         // SAFETY: no arguments.
@@ -84,17 +95,33 @@ unsafe extern "system" fn on_event(
         }
     } else if event == EVENT_SYSTEM_FOREGROUND {
         rehook_names(hwnd);
+        post_geometry();
     }
     schedule();
 }
 
-/// Run the watcher forever on the current thread.
-pub fn run<C: ContextSource>(agent: &mut Agent<C>, verbose: bool) {
-    let report = |t: Option<Transition>| {
-        if let Some(t) = t {
-            crate::log_transition(&t);
+fn handle<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay, t: Option<Transition>) {
+    if let Some(t) = t {
+        crate::log_transition(&t);
+        if agent::apply(agent, overlay, &t) {
+            crate::log_event(&OverlayEvent::Closed(match t {
+                Transition::Blocked { window, .. } | Transition::Cleared { window } => window,
+            }));
         }
-    };
+    }
+}
+
+fn drain<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay) {
+    for ev in overlay.take_events() {
+        crate::log_event(&ev);
+        if let OverlayEvent::WindowGone(w) = ev {
+            agent.forget(w);
+        }
+    }
+}
+
+/// Run the watcher forever on the current thread.
+pub fn run<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay, verbose: bool) {
     let mut usage = Usage::new();
     let mut last_usage = Instant::now();
     // SAFETY: hook/timer setup on this thread, which runs the message loop.
@@ -111,9 +138,26 @@ pub fn run<C: ContextSource>(agent: &mut Agent<C>, verbose: bool) {
         if fg_hook.is_invalid() {
             eprintln!("blockit-agent: SetWinEventHook failed; falling back to polling only");
         }
+        // Rare system-wide events (start/end of a drag, minimise/restore).
+        let geo_hooks = [
+            (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
+            (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+        ]
+        .map(|(a, b)| {
+            SetWinEventHook(
+                a,
+                b,
+                None,
+                Some(on_event),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            )
+        });
         rehook_names(GetForegroundWindow());
         let poll = SetTimer(None, 0, POLL.as_millis() as u32, None);
-        report(agent.on_change());
+        let t = agent.on_change();
+        handle(agent, overlay, t);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -122,9 +166,15 @@ pub fn run<C: ContextSource>(agent: &mut Agent<C>, verbose: bool) {
                 if id != 0 && id == DEBOUNCE.get() {
                     let _ = KillTimer(None, id);
                     DEBOUNCE.set(0);
-                    report(agent.on_change());
+                    let t = agent.on_change();
+                    handle(agent, overlay, t);
                 } else if id == poll {
-                    report(agent.on_poll());
+                    let t = agent.on_poll();
+                    handle(agent, overlay, t);
+                    if overlay.is_active() {
+                        let _ = overlay.refresh();
+                    }
+                    drain(agent, overlay);
                     if verbose && last_usage.elapsed() >= USAGE_EVERY {
                         last_usage = Instant::now();
                         let u = usage.sample();
@@ -143,7 +193,75 @@ pub fn run<C: ContextSource>(agent: &mut Agent<C>, verbose: bool) {
                 }
                 continue;
             }
+            if msg.hwnd.is_invalid() && msg.message == WM_APP_GEOMETRY {
+                let _ = overlay.refresh();
+                drain(agent, overlay);
+                continue;
+            }
+            if msg.hwnd.is_invalid() && msg.message == WM_APP_INPUT {
+                overlay.handle_input();
+                drain(agent, overlay);
+                continue;
+            }
             DispatchMessageW(&msg);
+        }
+        for h in geo_hooks {
+            if !h.is_invalid() {
+                let _ = UnhookWinEvent(h);
+            }
+        }
+    }
+}
+
+/// `--demo`: show `covers` for `secs` seconds, following geometry and
+/// handling clicks, then exit. For checking the overlay by eye.
+pub fn demo(overlay: &mut WinOverlay, covers: &[blockit_core::platform::Cover], secs: u32) {
+    if let Err(e) = overlay.show(covers) {
+        eprintln!("blockit-agent: overlay: {e}");
+    }
+    // SAFETY: hook/timer setup on this thread, which runs the message loop.
+    unsafe {
+        let hooks = [
+            (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+            (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
+            (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+        ]
+        .map(|(a, b)| {
+            SetWinEventHook(
+                a,
+                b,
+                None,
+                Some(on_event),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            )
+        });
+        let end = SetTimer(None, 0, secs.saturating_mul(1000), None);
+        let poll = SetTimer(None, 0, POLL.as_millis() as u32, None);
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if msg.message == WM_TIMER && msg.wParam.0 == end {
+                break;
+            }
+            let geometry = msg.hwnd.is_invalid()
+                && (msg.message == WM_APP_GEOMETRY
+                    || (msg.message == WM_TIMER && msg.wParam.0 == poll));
+            if geometry {
+                let _ = overlay.refresh();
+            } else if msg.hwnd.is_invalid() && msg.message == WM_APP_INPUT {
+                overlay.handle_input();
+            } else if msg.message != WM_TIMER {
+                DispatchMessageW(&msg);
+            }
+            for ev in overlay.take_events() {
+                crate::log_event(&ev);
+            }
+        }
+        for h in hooks {
+            if !h.is_invalid() {
+                let _ = UnhookWinEvent(h);
+            }
         }
     }
 }

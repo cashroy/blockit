@@ -94,24 +94,66 @@ pub trait ScreenCapture {
     ) -> PlatformResult<Option<Frame<'_>>>;
 }
 
-/// What the overlay should draw over a region.
+/// Opaque per-OS top-level window id (an `HWND` on Windows). `0` = unknown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
+pub struct WindowId(pub u64);
+
+/// Words on a block card. Chosen by OS-independent code so every backend
+/// says the same thing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardText {
+    pub heading: String,
+    pub body: String,
+    /// Primary button, e.g. "Close tab" (browser) or "Hide window".
+    pub close_label: String,
+    /// Shows an "Ask to unblock" button (needs a partner, S13).
+    pub show_unblock_request: bool,
+}
+
+/// What the overlay should draw.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cover {
-    /// Blur / pixelate just this area (e.g. one image in a feed).
+    /// Opaquely cover just this area (e.g. one image in a feed), in screen
+    /// coordinates. Named "blur" in the UI, but it never shows the pixels
+    /// underneath: even a heavy blur leaks the outline of explicit content.
     Blur(Rect),
-    /// Full block card over a window or monitor.
+    /// Cover a whole window with a veil plus a block card. The backend follows
+    /// the window as it moves and only covers the part of it that is visible.
     BlockCard {
-        area: Rect,
-        title: String,
-        show_unblock_request: bool,
+        window: WindowId,
+        /// The close button closes a tab (browser) or hides the window.
+        browser: bool,
+        text: CardText,
     },
+}
+
+/// Something the user (or the OS) did to the overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayEvent {
+    /// The card's close button was pressed and the close was sent.
+    Closed(WindowId),
+    /// "Ask to unblock" was pressed.
+    UnblockRequested(WindowId),
+    /// A covered window no longer exists; its cover was removed.
+    WindowGone(WindowId),
 }
 
 /// Click-through, topmost overlay that is itself excluded from capture
 /// (`WDA_EXCLUDEFROMCAPTURE` on Windows), so we never classify our own cover.
+/// Only the card's buttons take clicks, and they never take focus.
 pub trait Overlay {
+    /// Replace everything drawn with `covers`.
     fn show(&mut self, covers: &[Cover]) -> PlatformResult<()>;
-    fn clear(&mut self) -> PlatformResult<()>;
+    fn clear(&mut self) -> PlatformResult<()> {
+        self.show(&[])
+    }
+    /// Re-read window positions / z-order and follow them.
+    fn refresh(&mut self) -> PlatformResult<()>;
+    /// Close the covered content: the tab for a browser (only if `window` is
+    /// still in front), otherwise minimise the window.
+    fn close(&mut self, window: WindowId, browser: bool) -> PlatformResult<()>;
+    /// Events since the last call.
+    fn take_events(&mut self) -> Vec<OverlayEvent>;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -129,6 +171,7 @@ pub trait Ocr {
 /// The foreground window, for the cheap first detection stages.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ForegroundInfo {
+    pub window: WindowId,
     pub pid: u32,
     /// Executable file name, e.g. `chrome.exe`.
     pub exe: String,

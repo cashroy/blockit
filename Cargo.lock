@@ -45,6 +45,7 @@ dependencies = [
  "blockit-core",
  "blockit-detect",
  "windows",
+ "windows-numerics",
 ]
 
 [[package]]

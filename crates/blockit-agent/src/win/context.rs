@@ -3,7 +3,9 @@
 //!
 //! Must be created and used on one thread (it initialises COM there).
 
-use blockit_core::platform::{ContextSource, ForegroundInfo, PlatformError, PlatformResult, Rect};
+use blockit_core::platform::{
+    ContextSource, ForegroundInfo, PlatformError, PlatformResult, Rect, WindowId,
+};
 use blockit_detect::context::is_browser;
 use std::collections::HashMap;
 use windows::Win32::Foundation::{CloseHandle, HWND, RECT};
@@ -232,6 +234,7 @@ impl ContextSource for WinContext {
             None
         };
         Ok(Some(ForegroundInfo {
+            window: WindowId(hwnd.0 as usize as u64),
             pid,
             exe,
             title: window_text(hwnd),

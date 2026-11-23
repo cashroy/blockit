@@ -6,11 +6,13 @@
 //! - [`text`]: weighted term scorer (`lists/terms.txt`) with per-strictness thresholds.
 //! - [`domain`]: address-bar URL parsing + adult-domain blocklist (`lists/domains.txt`).
 //! - [`context`]: stages A–C (process, title, URL, UIA text) → [`context::Hit`].
+//! - [`hysteresis`]: N positives to block, M clean reads (+ hold time) to clear.
 //!
 //! Image models arrive in S5.
 
 pub mod context;
 pub mod domain;
+pub mod hysteresis;
 pub mod normalize;
 pub mod text;
 

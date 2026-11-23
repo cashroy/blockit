@@ -1,5 +1,26 @@
 //! Windows backends for the agent.
 
 pub mod context;
+pub mod overlay;
 pub mod usage;
 pub mod watcher;
+
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+};
+use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+/// Per-monitor DPI awareness v2: all coordinates are physical pixels. Call
+/// before creating any window.
+pub fn dpi_aware() {
+    // SAFETY: process-wide setting, called once at start-up.
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+/// Current foreground window as a raw id.
+pub fn foreground_window() -> u64 {
+    // SAFETY: no arguments.
+    unsafe { GetForegroundWindow().0 as usize as u64 }
+}

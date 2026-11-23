@@ -15,3 +15,4 @@ blockit-detect = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true }
+windows-numerics = { workspace = true }
