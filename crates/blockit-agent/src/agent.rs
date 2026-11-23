@@ -88,7 +88,7 @@ pub fn card_text(category: Category, browser: bool) -> CardText {
     };
     CardText {
         heading: heading.into(),
-        body: "It looks explicit, so Block it. covered it. Close it and carry on. You've got this."
+        body: "It looks explicit, so block it. covered it. Close it and carry on. You've got this."
             .into(),
         close_label: if browser { "Close tab" } else { "Hide window" }.into(),
         show_unblock_request: false,

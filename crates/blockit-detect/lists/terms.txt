@@ -1,4 +1,4 @@
-# Block it. starter term list (S2).
+# block it. starter term list (S2).
 #
 # Format: <weight> <class> <term...> [*]
 #   class  E = explicit, S = suggestive (only blocks at Strict), N = context

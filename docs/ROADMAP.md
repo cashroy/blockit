@@ -1,4 +1,4 @@
-# Block it — Roadmap
+# block it — Roadmap
 
 One session ≈ one milestone. Start each new session with the prompt shown, so it picks up from here without re-reading everything.
 
@@ -36,7 +36,7 @@ Status key: ☐ not started · ◐ in progress · ☑ done
   > - "Ask to unblock" button exists (`CardText::show_unblock_request`) but is off until S13 wires partners. `OverlayEvent::UnblockRequested` is logged only.
   > - Exclusive-fullscreen DirectX games can't show a topmost window over them (flip-model/borderless can). Handle it in S7 (Game mode): minimise or drop to desktop.
 - ☐ **S4 Screen capture + change gate**: DXGI duplication, dirty rects, GPU downscale, CPU/RAM measurements.
-  > _Prompt:_ "Block it S4: read CLAUDE.md, docs/ROADMAP.md (S3 notes) and docs/ARCHITECTURE.md, then do milestone S4: screen capture + change gate."
+  > _Prompt:_ "block it S4: read CLAUDE.md, docs/ROADMAP.md (S3 notes) and docs/ARCHITECTURE.md, then do milestone S4: screen capture + change gate."
 - ☐ **S5 Eval harness + image model**: build `tools/eval` (recall per incident, FPR, ms/frame, RAM), assemble the eval set, convert GantMan nsfw_model → ONNX int8, add NudeNet confirm stage + tiling + temporal voting, wire into agent, DirectML toggle, benchmark on RX 560 / Ryzen 3300X. **Gate: recall ≥ 99%, FPR ≤ 1%.**
 - ☐ **S6 OCR**: Windows.Media.Ocr spike (package-identity check) on changed regions; fallback plan if blocked.
 - ☐ **S7 Performance pass + Game mode**: scheduler budgets, fullscreen/game detection, battery mode, self-throttle. Goal < 1% CPU avg.
@@ -68,7 +68,7 @@ Status key: ☐ not started · ◐ in progress · ☑ done
 - Platforms: Windows, then macOS.
 - Backend: Supabase. Website: Cloudflare Pages (free, works with a private repo).
 - Everything must stay on free tiers.
-- Name: **"Block it."** (red dot). The owner will supply the icon later.
+- Name: **"block it."**, all lowercase (red dot). Owner decision 2026-11-24. The owner will supply the icon later.
 - Website is an installable phone web app, locked with Face ID / Touch ID and/or a PIN.
 
 ## Feature list

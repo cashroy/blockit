@@ -1,4 +1,4 @@
-# Block it — Research Notes
+# block it — Research Notes
 
 _Compiled 2026-11-24. These are the findings behind the decisions in [ARCHITECTURE.md](ARCHITECTURE.md)._
 

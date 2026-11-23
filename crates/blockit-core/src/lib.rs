@@ -1,4 +1,4 @@
-//! Shared building blocks for every Block it process.
+//! Shared building blocks for every block it process.
 //!
 //! - [`config`]: the on-disk configuration schema (serde), with defaults per mode.
 //! - [`ipc`]: messages exchanged over the named pipe between service, agent and UI.

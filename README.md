@@ -1,4 +1,4 @@
-# Block it.
+# block it.
 
 A free, lightweight, screen-based blocker for explicit content. It works in any app, online or offline, and never sends your screen anywhere.
 

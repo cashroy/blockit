@@ -1,4 +1,4 @@
-# Block it. starter adult-domain blocklist (S2).
+# block it. starter adult-domain blocklist (S2).
 #
 # One registrable domain per line; every subdomain is blocked too
 # (`www.`, `de.`, `m.`). A line starting with `.` blocks a whole TLD.

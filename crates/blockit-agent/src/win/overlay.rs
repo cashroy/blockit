@@ -521,7 +521,7 @@ impl WinOverlay {
             let h = CreateWindowExW(
                 ex,
                 class,
-                w!("Block it."),
+                w!("block it."),
                 WS_POPUP,
                 0,
                 0,
@@ -896,7 +896,7 @@ fn render_card(g: &Gfx, e: &mut Entry, dpi: u32, frame_w: i32) -> PlatformResult
     let card_w = CARD_W.min((frame_w as f32 / s - 32.0).max(280.0));
     let inner = card_w - 2.0 * PAD;
 
-    let brand = g.layout("Block it.", 22.0, 900, inner, 1.0, -0.03)?;
+    let brand = g.layout("block it.", 22.0, 900, inner, 1.0, -0.03)?;
     let eyebrow = g.layout("BLOCKED", 13.0, 700, inner, 1.0, 0.14)?;
     let heading = g.layout(&e.text.heading, 34.0, 900, inner, 1.02, -0.035)?;
     let body = g.layout(&e.text.body, 17.0, 400, inner, 1.6, 0.0)?;

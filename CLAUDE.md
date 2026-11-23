@@ -1,6 +1,6 @@
-# Block it.
+# block it.
 
-**Product name is "Block it."**, with the trailing period, written like the cashroy wordmark: the dot is in `--red`. In code identifiers, use `blockit` / `BlockIt`. The icon comes later from the owner, so use a placeholder (a red dot) until then.
+**Product name is "block it."**, all lowercase (even at the start of a sentence or heading), with the trailing period, written like the cashroy wordmark: the dot is in `--red`. In code identifiers, use `blockit` / `BlockIt`. The icon comes later from the owner, so use a placeholder (a red dot) until then.
 
 Free, local, screen-based blocker for sexually explicit content on Windows. Works in any app, offline, very low resource use.
 

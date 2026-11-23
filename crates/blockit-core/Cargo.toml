@@ -1,6 +1,6 @@
 [package]
 name = "blockit-core"
-description = "Shared types, config schema, IPC messages, crypto and OS traits for Block it."
+description = "Shared types, config schema, IPC messages, crypto and OS traits for block it."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

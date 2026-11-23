@@ -1,4 +1,4 @@
-# Block it — Architecture
+# block it — Architecture
 
 ## Stack decision
 
@@ -53,7 +53,7 @@ The Supabase anon key is safe to ship in the website and the app because all acc
 │   • overlay (blur / block card), excluded from capture   │
 │   • watches the service                                  │
 │                                                          │
-│  "Block it." app       (Tauri UI, only when opened)      │
+│  "block it." app       (Tauri UI, only when opened)      │
 │   • password-gated settings, stats, streaks, account     │
 └──────────────────────────────────────────────────────────┘
           │ HTTPS
@@ -125,7 +125,7 @@ design/              theme tokens from cashroy.github.io
 
 ## Web app (manage from your phone)
 
-The website at `apps/partner-web` is a **Progressive Web App**: it uses a manifest and a service worker so it can be installed with "Add to Home Screen" (iOS Safari, Android Chrome, desktop). It opens full-screen with the Block it. icon and works on a bad connection; commands queue until the phone is back online.
+The website at `apps/partner-web` is a **Progressive Web App**: it uses a manifest and a service worker so it can be installed with "Add to Home Screen" (iOS Safari, Android Chrome, desktop). It opens full-screen with the block it. icon and works on a bad connection; commands queue until the phone is back online.
 
 **App lock (every time it opens, or after 5 min in the background):**
 1. **Face ID / Touch ID / fingerprint / Windows Hello** via **WebAuthn passkeys** (platform authenticator). Works in installed web apps on iOS 16+ and Android.
