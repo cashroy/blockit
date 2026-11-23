@@ -1,0 +1,127 @@
+# Block it — Architecture
+
+## Stack decision
+
+| Part | Choice | Why |
+|------|--------|-----|
+| Core (service + agent) | **Rust** | Native, no runtime/GC, ~10–30 MB RAM, direct Win32/WinRT access via the `windows` crate. |
+| ML inference | **ONNX Runtime** (`ort` crate), CPU + DirectML | Fast int8 inference, any GPU vendor. |
+| Settings / dashboard UI | **Tauri 2** (Rust + HTML/CSS) | Lets us reuse the cashroy.github.io CSS directly. Uses the system WebView2, ~5 MB installer. Fully closed when not open. |
+| Accounts / remote | **Supabase** (Auth + Postgres + Realtime + Edge Functions) | Free tier, no server to run. |
+| Website + partner dashboard | Static site (plain HTML/CSS/JS + supabase-js) on **Cloudflare Pages** | Free, deploys from a private GitHub repo, unlimited bandwidth. |
+| Installer | WiX / Tauri bundler (MSI) | Registers service, ACLs, uninstall gate. |
+
+**Platforms**: Windows first, then macOS (ScreenCaptureKit for capture, Vision for OCR, a launch daemon + agent for the service). Keep OS-specific code behind traits in `blockit-capture` / `blockit-agent` so macOS is a new backend, not a rewrite.
+
+## Who it's for (both)
+Chosen at setup:
+- **Self mode**: I'm protecting myself. Optional accountability partner, who gets remote controls + alerts.
+- **Parent mode**: I'm protecting my child's device. The parent account holds the remote controls; the child gets no password and can only send unblock requests.
+
+Same engine. The difference is wording, defaults (parent mode = Strict, and incognito lockdown on) and who holds the keys.
+
+## Hosting, all free
+| Piece | Where | Free limits / notes |
+|-------|-------|---------------------|
+| Source code | **Private GitHub repo** (made public later) | Free. |
+| Website + partner dashboard | **Cloudflare Pages** from the private repo | GitHub Pages needs a public repo on a free account, so we only move there (or to cashroy.github.io/blockit) once the project is open. |
+| Accounts, DB, remote commands | **Supabase** free | 50k MAU, 500 MB DB. Pauses after 7 days with no activity; device heartbeats prevent this. |
+| Tamper-alert check | Supabase cron + Edge Function | Free tier. |
+| Alert emails | Supabase Auth emails + **Resend** free (3k/mo), or web push | Free. |
+| Builds | GitHub Actions | 2,000 min/mo for private repos (Windows minutes count 2×); build locally until public. |
+| Code signing | **SignPath Foundation** (free for open-source) once public | Until then, unsigned builds show a SmartScreen warning. |
+
+The Supabase anon key is safe to ship in the website and the app because all access is controlled by Row-Level Security policies. The service-role key never leaves Supabase.
+
+## Processes
+
+```
+┌──────────────────────── Windows ────────────────────────┐
+│                                                          │
+│  blockit-service.exe   (Windows Service, SYSTEM, session 0)
+│   • owns config + password hash (DPAPI-encrypted)        │
+│   • DNS / hosts / browser-policy enforcement             │
+│   • Supabase sync: heartbeats, remote commands, reports  │
+│   • launches + watches the agent in each user session    │
+│   • uninstall gate                                       │
+│        ▲  named pipe (ACL'd, authenticated)              │
+│        ▼                                                 │
+│  blockit-agent.exe     (user session, no window)         │
+│   • context watcher (window title, process, browser URL) │
+│   • UI Automation text reader                            │
+│   • DXGI capture → change gate → OCR / classifier        │
+│   • overlay (blur / block card), excluded from capture   │
+│   • watches the service                                  │
+│                                                          │
+│  Block it.exe          (Tauri UI, only when opened)      │
+│   • password-gated settings, stats, streaks, account     │
+└──────────────────────────────────────────────────────────┘
+          │ HTTPS
+          ▼
+   Supabase  ◄──── Partner dashboard (web, phone-friendly)
+```
+
+## Detection cascade (agent)
+
+```
+focus/title change ─► [A] title+process rules ─► [B] browser URL vs blocklist ─► [C] UIA text scorer
+                                                                                     │
+DXGI frame (only if dirty rects) ─► GPU downscale ─► change gate (skip if <x% changed)
+        ├─► [F] classifier 224² (whole screen + large image tiles)
+        │        └─ score > T ─► [G] detector 320² ─► region boxes
+        └─► [E] OCR on changed regions (rate-limited) ─► text scorer
+                                                     │
+                         decision engine (strictness, allowlist, schedule, hysteresis)
+                                                     │
+                     overlay blur / block card / close tab  +  log event
+```
+
+- **Text scorer**: normalised (lowercase, de-leet `p0rn→porn`, strip spacing tricks), weighted term list + phrase list, context negatives (medical/education terms) to cut false positives. Lists shipped as compressed files, updatable.
+- **Hysteresis**: need N positive frames to block, M clean frames to unblock → no flicker.
+- **Scan scheduler**: per-mode budgets (Normal / Game / Battery). Measures its own CPU and backs off.
+
+## Accuracy target: ≥ 99%
+
+**Definition** (so we can prove it): on our held-out eval set,
+- **≥ 99% of explicit incidents blocked** (recall), where an incident is an explicit image, or ≥ 1 s of explicit video, on screen;
+- **≤ 1% of normal screens wrongly blocked** (false-positive rate), measured on everyday content: games, social feeds, swimwear/beach, medical, art, memes.
+
+A single tiny model alone gets roughly 90–95%. We reach 99% without heavy models by stacking cheap, independent checks:
+1. **Cascade agreement**: classifier flags → detector confirms → block. Cuts false positives without much cost (the detector only runs on the few frames that are flagged).
+2. **Multiple signals**: URL/domain, title, page text, OCR text and pixels each give a score; the decision engine fuses them. Explicit content almost always trips more than one.
+3. **Temporal voting**: video is checked over several frames, so one missed frame doesn't miss the incident.
+4. **Tiling**: small thumbnails in a feed are classified at their own scale, not lost in a whole-screen downscale.
+5. **Distillation**: train our ~1–3 MB model with a big accurate ViT as the teacher, so the small model inherits most of its accuracy.
+6. **Thresholds tuned on the eval set** for each strictness level (Strict leans toward recall, Relaxed leans toward precision).
+
+**Eval harness first** (`tools/eval`): before any model ships, it must pass recall ≥ 99% and FPR ≤ 1% within the CPU/RAM budget. Each model change reruns it. If a cheap stack can't hit 99%, we spend more GPU (DirectML) before we lower the bar.
+
+## Crate layout
+
+```
+crates/
+  blockit-core/      shared types, config schema, IPC messages, crypto (Argon2id, DPAPI)
+  blockit-detect/    text scorer, blocklists, ONNX wrappers, decision engine (pure, testable)
+  blockit-capture/   DXGI duplication, GPU downscale, change gate
+  blockit-agent/     binary: watchers, UIA, OCR, overlay
+  blockit-service/   binary: service, enforcement, sync, watchdog, uninstall gate
+  blockit-cloud/     Supabase client (auth, heartbeat, commands, reports)
+apps/
+  desktop/           Tauri settings app (uses design/theme.css)
+  partner-web/       static partner dashboard (GitHub Pages)
+models/              ONNX models + MODELS.md (source, license, hash)
+tools/               model conversion / eval scripts (Python)
+design/              theme tokens from cashroy.github.io
+```
+
+## Accounts & remote model
+
+- **Owner account** (the person being protected, or a parent) and **Partner accounts** (accountability partner / parent). A device belongs to one owner; partners are invited by code.
+- **Local password** gates settings, pause, uninstall. Works fully offline.
+- **Remote actions** (partner, from the web dashboard): pause filter for N min, approve an unblock request, change strictness, add allowlist entry, issue a one-time **uninstall token**, reset local password.
+- Commands are written to a `commands` table, delivered by Realtime (fallback: poll every 60 s), **signed** with the partner's session + device key, single-use, expiring.
+- **Offline-first**: device applies the last known config; command queue syncs when online.
+- **Tamper alert**: device heartbeat every 5 min; a scheduled function flags devices silent for >30 min (while previously online) and notifies partners.
+
+## Data that leaves the device
+Counts, category, timestamp, app name, (optionally) domain. **Never** screenshots or screen text.

@@ -1,0 +1,14 @@
+/target/
+**/node_modules/
+**/dist/
+*.pdb
+.env
+.env.*
+!.env.example
+# eval data is sensitive and large: never commit it
+/tools/eval/data/
+/models/*.onnx
+!/models/MODELS.md
+.vscode/
+.idea/
+.claude/settings.local.json
