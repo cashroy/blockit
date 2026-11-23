@@ -17,3 +17,4 @@ Read before working: `docs/ROADMAP.md` (what's next, one milestone per session),
 - Windows first, macOS planned: keep OS code behind traits.
 - **Commit automatically** whenever a logical chunk of work is done (no need to ask). Never push to a public remote.
 - At the end of each session: tick the milestone in `docs/ROADMAP.md`, note anything the next session must know, commit, and **finish your reply with the exact prompt to paste into the next session**.
+- **Progress bar**: when a milestone is finished, show overall progress in the reply as a 20-cell bar plus percentage, counted from the ☑ milestones in `docs/ROADMAP.md` (every `S…` entry counts as one, including S14b), e.g. `Progress: ███░░░░░░░░░░░░░░░░░ 14% (3/21 milestones)`.

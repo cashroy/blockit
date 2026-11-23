@@ -1,0 +1,104 @@
+# Block it. starter adult-domain blocklist (S2).
+#
+# One registrable domain per line; every subdomain is blocked too
+# (`www.`, `de.`, `m.`). A line starting with `.` blocks a whole TLD.
+# The user's domain allowlist never overrides this list.
+# Host names that merely *contain* explicit words (`freepornsite.net`) are
+# caught by the term scorer, so this list only needs the big names.
+
+# adult-only top-level domains
+.xxx
+.porn
+.sex
+.adult
+
+# tube sites
+pornhub.com
+pornhub.org
+xvideos.com
+xvideos2.com
+xnxx.com
+xhamster.com
+xhamster.desi
+xhamster2.com
+redtube.com
+youporn.com
+tube8.com
+spankbang.com
+eporner.com
+txxx.com
+hclips.com
+porntrex.com
+motherless.com
+beeg.com
+porn.com
+tnaflix.com
+empflix.com
+drtuber.com
+sunporno.com
+4tube.com
+porntube.com
+fuq.com
+ixxx.com
+youjizz.com
+hqporner.com
+pornone.com
+thumbzilla.com
+xxxbunker.com
+porndig.com
+pornhat.com
+fapster.xxx
+daftsex.com
+noodlemagazine.com
+
+# studios and paysites
+brazzers.com
+realitykings.com
+bangbros.com
+naughtyamerica.com
+mofos.com
+digitalplayground.com
+vixen.com
+blacked.com
+tushy.com
+evilangel.com
+kink.com
+teamskeet.com
+
+# cams
+chaturbate.com
+stripchat.com
+bongacams.com
+livejasmin.com
+cam4.com
+myfreecams.com
+camsoda.com
+flirt4free.com
+imlive.com
+
+# creator platforms (adult-first)
+onlyfans.com
+fansly.com
+manyvids.com
+clips4sale.com
+justfor.fans
+
+# images, hentai, stories
+imagefap.com
+erome.com
+fapello.com
+pornpics.com
+sex.com
+rule34.xxx
+rule34.paheal.net
+gelbooru.com
+nhentai.net
+e-hentai.org
+exhentai.org
+hanime.tv
+hentaihaven.xxx
+f95zone.to
+literotica.com
+
+# dating / hookup
+adultfriendfinder.com

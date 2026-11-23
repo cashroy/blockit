@@ -1,14 +1,125 @@
 //! blockit-agent: runs in each user session with no window. Watches the
-//! foreground context, reads screen text, captures and classifies the screen,
-//! and draws the overlay. Real work starts in S2; for now it only proves the
-//! workspace links.
+//! foreground context (process, title, browser URL, UI Automation text) and
+//! decides what to block. The overlay arrives in S3, screen capture in S4,
+//! the service connection (config, events) in S8; until then it logs its
+//! verdicts to stderr and reads config from `--config <file>` if given.
+//!
+//! Usage:
+//!   blockit-agent [--config FILE] [--verbose]   watch and log verdicts
+//!   blockit-agent --probe [SECS]                wait SECS (default 3), then
+//!                                               print one context reading
 
+mod agent;
+#[cfg(windows)]
+mod win;
+
+use agent::Transition;
+use blockit_core::config::Config;
+
+/// Log a verdict change. Never logs window titles, URLs or screen text.
+pub(crate) fn log_transition(t: &Transition) {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    match t {
+        Transition::Blocked { hit, app } => eprintln!(
+            "[{ms}] BLOCK {:?} via {:?} (score {:.1}) in {app}",
+            hit.category, hit.source, hit.score
+        ),
+        Transition::Cleared => eprintln!("[{ms}] clear"),
+    }
+}
+
+fn load_config(path: Option<&str>) -> Config {
+    let Some(path) = path else {
+        return Config::default();
+    };
+    match std::fs::read_to_string(path)
+        .map_err(|e| e.to_string())
+        .and_then(|s| Config::from_json(&s).map_err(|e| e.to_string()))
+    {
+        Ok(c) => c,
+        Err(e) => {
+            // Fail closed: a broken config must not switch protection off.
+            eprintln!("blockit-agent: config {path}: {e}; using defaults");
+            Config::default()
+        }
+    }
+}
+
+#[cfg(windows)]
 fn main() {
-    let cfg = blockit_core::config::Config::default();
-    println!(
-        "blockit-agent {} (protocol {}, strictness {:?})",
-        blockit_core::VERSION,
-        blockit_core::ipc::PROTOCOL_VERSION,
-        blockit_detect::Strictness::default().max(cfg.strictness),
+    use blockit_core::platform::ContextSource;
+    use blockit_detect::{ContextChecker, Policy};
+    use std::time::Instant;
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let flag = |f: &str| args.iter().position(|a| a == f);
+    let verbose = flag("--verbose").is_some();
+    let config = load_config(
+        flag("--config")
+            .and_then(|i| args.get(i + 1))
+            .map(String::as_str),
     );
+
+    let mut ctx = match win::context::WinContext::new() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("blockit-agent: UI Automation unavailable: {e}");
+            std::process::exit(1);
+        }
+    };
+    let checker = ContextChecker::builtin();
+
+    if let Some(i) = flag("--probe") {
+        let secs: u64 = args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(3);
+        std::thread::sleep(std::time::Duration::from_secs(secs));
+        let t0 = Instant::now();
+        let fg = ctx.foreground().ok().flatten().unwrap_or_default();
+        let t_fg = t0.elapsed();
+        let t1 = Instant::now();
+        let text = ctx.visible_text(agent::MAX_TEXT_CHARS).unwrap_or_default();
+        let t_text = t1.elapsed();
+        let (day, minute) = win::usage::local_clock();
+        let p = Policy {
+            strictness: config.effective_strictness(day, minute),
+            allowlist: &config.allowlist,
+        };
+        let score = checker.terms.score(&text);
+        println!("exe        {}", fg.exe);
+        println!("title      {}", fg.title);
+        println!("url        {:?}", fg.url);
+        println!("bounds     {:?} fullscreen {}", fg.bounds, fg.fullscreen);
+        println!(
+            "foreground {:.1} ms (incl. URL)",
+            t_fg.as_secs_f64() * 1000.0
+        );
+        println!(
+            "text       {} chars, {} tokens in {:.1} ms; explicit {:.1} suggestive {:.1}",
+            text.chars().count(),
+            score.tokens,
+            t_text.as_secs_f64() * 1000.0,
+            score.explicit_score(),
+            score.suggestive_score()
+        );
+        println!("strictness {:?}", p.strictness);
+        println!("context    {:?}", checker.check_foreground(&fg, p));
+        println!("text hit   {:?}", checker.check_text(&fg, &text, p));
+        return;
+    }
+
+    eprintln!(
+        "blockit-agent {} watching (strictness {:?})",
+        blockit_core::VERSION,
+        config.strictness
+    );
+    let mut agent = agent::Agent::new(ctx, checker, config, win::usage::local_clock);
+    win::watcher::run(&mut agent, verbose);
+}
+
+#[cfg(not(windows))]
+fn main() {
+    let _ = load_config(None);
+    eprintln!("blockit-agent: only Windows is supported so far (macOS: S18)");
+    std::process::exit(1);
 }

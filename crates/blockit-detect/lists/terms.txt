@@ -1,0 +1,178 @@
+# Block it. starter term list (S2).
+#
+# Format: <weight> <class> <term...> [*]
+#   class  E = explicit, S = suggestive (only blocks at Strict), N = context
+#          negative (medical, education, recovery, nature) that lowers the score.
+#   *      also match inside longer words (`freeporn`, `pornstar`). Single words
+#          of 4+ letters only. Never use it on words that hide inside innocent
+#          ones (`sex` in Essex, `cock` in peacock).
+# Multi-word entries are phrases (matched on consecutive tokens).
+# Terms are normalised like screen text, so write them plainly in lower case.
+#
+# Scale (see text.rs thresholds): explicit score >= 10 blocks at Standard,
+# >= 7 at Strict, >= 14 at Relaxed. A weight-10 term alone blocks a short
+# title at Standard. Negatives can remove at most 50% of the score.
+
+# --- explicit: site and brand names -------------------------------------
+10 E pornhub *
+10 E xvideos *
+10 E xnxx *
+10 E xhamster *
+10 E redtube *
+10 E youporn *
+10 E brazzers *
+10 E chaturbate *
+10 E spankbang *
+10 E nhentai *
+10 E stripchat *
+10 E bongacams *
+10 E livejasmin *
+10 E eporner *
+9 E rule34
+7 E onlyfans *
+7 E fansly *
+
+# --- explicit: acts and genres ------------------------------------------
+10 E blowjob *
+10 E gangbang *
+10 E creampie *
+10 E bukkake *
+10 E cumshot *
+10 E handjob *
+10 E rimjob *
+10 E deepthroat *
+10 E pornstar *
+10 E sexcam *
+9 E camgirl *
+9 E livesex *
+9 E hentai *
+9 E porn *
+8 E porno
+8 E jizz *
+8 E milf
+8 E xxx
+8 E footjob
+7 E titties
+7 E dildo
+7 E masturbat *
+7 E orgy
+7 E fisting
+7 E cuckold
+7 E softcore
+6 E nsfw
+6 E threesome
+6 E horny
+6 E slut
+6 E erotica
+6 E tits
+5 E nude
+5 E nudes
+5 E boobs
+5 E pussy
+5 E anal
+5 E cum
+5 E fetish
+5 E erotic
+5 E orgasm
+5 E sexting
+5 E pornography
+4 E naked
+4 E topless
+4 E nipple
+4 E nipples
+4 E cock
+4 E vibrator
+4 E stripper
+4 E whore
+3 E dick
+3 E penis
+3 E vagina
+3 E sex
+3 E nudity
+3 E hardcore
+3 E escort
+3 E escorts
+
+# --- explicit: phrases (add to the single-word hits) --------------------
+8 E sex video
+8 E sex videos
+7 E sex tape
+6 E onlyfans leak
+6 E onlyfans leaks
+5 E leaked nudes
+5 E live cams
+4 E free porn
+3 E porn videos
+3 E porn video
+4 E sex chat
+4 E adult videos
+4 E adult content
+4 E nude pics
+
+# --- suggestive (blocks only at Strict) ---------------------------------
+3 S sexy
+3 S hot girls
+2 S lingerie
+2 S thong
+2 S seductive
+2 S sensual
+2 S booty
+2 S cleavage
+2 S twerk
+2 S twerking
+2 S strip club
+1 S bikini
+1 S swimsuit
+1 S underwear
+1 S sexual
+
+# --- context negatives ---------------------------------------------------
+# medical / health
+5 N breast cancer
+4 N cancer
+3 N anatomy
+3 N medical
+2 N medicine
+2 N doctor
+2 N patient
+2 N patients
+2 N health
+4 N sexual health
+3 N symptoms
+2 N treatment
+3 N diagnosis
+3 N clinic
+4 N breastfeeding
+4 N contraception
+2 N pregnancy
+4 N mammogram
+# education / research / news / law
+5 N sex education
+2 N education
+3 N biology
+2 N research
+1 N study
+2 N consent
+2 N awareness
+2 N abuse
+2 N legislation
+1 N law
+4 N age verification
+# recovery (the urge screen and recovery sites must stay readable)
+4 N addiction
+6 N porn addiction
+3 N recovery
+6 N nofap
+6 N quit porn
+3 N therapy
+3 N therapist
+3 N accountability
+# art / nature (cock = rooster, tits = birds, pussy = cat)
+2 N museum
+2 N statue
+2 N painting
+3 N rooster
+2 N chicken
+2 N bird
+2 N birds
+2 N kitten
