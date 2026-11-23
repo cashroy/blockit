@@ -204,6 +204,10 @@ mod tests {
             .unwrap();
         assert_eq!(h.category, Category::AdultDomain);
         assert!(
+            c.check_url("https://www.reddit.com/r/nsfw/", policy(&a))
+                .is_some()
+        );
+        assert!(
             c.check_url("https://www.google.com/search?q=essex+weather", policy(&a))
                 .is_none()
         );

@@ -43,6 +43,8 @@
 10 E deepthroat *
 10 E pornstar *
 10 E sexcam *
+# A channel/subreddit/tag labelled NSFW is explicit in practice.
+10 E nsfw
 9 E camgirl *
 9 E livesex *
 9 E hentai *
@@ -59,7 +61,6 @@
 7 E fisting
 7 E cuckold
 7 E softcore
-6 E nsfw
 6 E threesome
 6 E horny
 6 E slut

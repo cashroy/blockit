@@ -331,6 +331,8 @@ mod tests {
             "freepornstarsite", // glued words
             "p o r n h u b",    // spaced letters
             "porn hub",         // split word
+            "#nsfw | Some Server - Discord",
+            "NSFW-pics",
         ] {
             assert!(blocks(t, Standard), "should block: {t}");
         }
