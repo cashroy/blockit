@@ -1,0 +1,18 @@
+[package]
+name = "blockit-core"
+description = "Shared types, config schema, IPC messages, crypto and OS traits for Block it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+argon2 = { workspace = true }
+uuid = { workspace = true }
+zeroize = { workspace = true }

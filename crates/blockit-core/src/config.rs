@@ -1,0 +1,554 @@
+//! Configuration schema.
+//!
+//! The service owns the config and stores it DPAPI-sealed (S9); everything else
+//! receives copies over IPC. The format is JSON via serde. Every struct uses
+//! `#[serde(default)]` so older files load after fields are added; bump
+//! [`CONFIG_VERSION`] only for changes that need a migration.
+
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use thiserror::Error;
+use uuid::Uuid;
+
+/// Current schema version. Files with a newer version are rejected (never
+/// silently downgraded, which could drop protections).
+pub const CONFIG_VERSION: u32 = 1;
+
+/// Heartbeat interval used by tamper detection (ARCHITECTURE: every 5 min).
+pub const DEFAULT_HEARTBEAT_SECS: u32 = 300;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub version: u32,
+    pub mode: Mode,
+    /// Base strictness. Schedules can only raise it, never lower it.
+    pub strictness: Strictness,
+    pub schedules: Vec<Schedule>,
+    pub allowlist: Allowlist,
+    pub performance: Performance,
+    pub protection: Protection,
+    pub reporting: Reporting,
+    pub security: Security,
+    pub remote: RemotePairing,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self::default_for(Mode::default())
+    }
+}
+
+impl Config {
+    /// Defaults for a fresh install in the given mode. Parent mode starts at
+    /// Strict with incognito lockdown on (ARCHITECTURE "Who it's for").
+    pub fn default_for(mode: Mode) -> Self {
+        let parent = mode == Mode::Parent;
+        Self {
+            version: CONFIG_VERSION,
+            mode,
+            strictness: if parent {
+                Strictness::Strict
+            } else {
+                Strictness::Standard
+            },
+            schedules: Vec::new(),
+            allowlist: Allowlist::default(),
+            performance: Performance::default(),
+            protection: Protection {
+                block_incognito: parent,
+                ..Protection::default()
+            },
+            reporting: Reporting::default(),
+            security: Security::default(),
+            remote: RemotePairing::default(),
+        }
+    }
+
+    /// Strictness in force at a given local weekday + minute of day: the
+    /// highest of the base level and every active schedule.
+    pub fn effective_strictness(&self, day: Weekday, minute: u16) -> Strictness {
+        self.schedules
+            .iter()
+            .filter(|s| s.is_active(day, minute))
+            .map(|s| s.strictness)
+            .fold(self.strictness, Ord::max)
+    }
+
+    /// Parse and validate a config file.
+    pub fn from_json(s: &str) -> Result<Self, ConfigError> {
+        let mut cfg: Self = serde_json::from_str(s)?;
+        cfg.normalize();
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    pub fn to_json(&self) -> Result<String, ConfigError> {
+        Ok(serde_json::to_string_pretty(self)?)
+    }
+
+    /// Lower-case and trim allowlist entries, drop empties and duplicates.
+    pub fn normalize(&mut self) {
+        fn clean(list: &mut Vec<String>) {
+            for e in list.iter_mut() {
+                *e = e.trim().trim_end_matches('.').to_ascii_lowercase();
+            }
+            list.retain(|e| !e.is_empty());
+            list.sort();
+            list.dedup();
+        }
+        clean(&mut self.allowlist.apps);
+        clean(&mut self.allowlist.domains);
+    }
+
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.version == 0 || self.version > CONFIG_VERSION {
+            return Err(ConfigError::UnsupportedVersion(self.version));
+        }
+        for (i, s) in self.schedules.iter().enumerate() {
+            if s.days.is_empty() {
+                return Err(ConfigError::Invalid(format!("schedule {i} has no days")));
+            }
+        }
+        if let Some(h) = &self.security.password_hash
+            && !h.starts_with("$argon2id$")
+        {
+            return Err(ConfigError::Invalid("password hash is not Argon2id".into()));
+        }
+        if self.remote.heartbeat_secs < 60 {
+            return Err(ConfigError::Invalid(
+                "heartbeat must be at least 60 s".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("config JSON: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("unsupported config version {0} (this build supports up to {CONFIG_VERSION})")]
+    UnsupportedVersion(u32),
+    #[error("invalid config: {0}")]
+    Invalid(String),
+}
+
+/// Who the device is protecting, chosen at setup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// "I'm protecting myself", optional accountability partner.
+    #[default]
+    #[serde(rename = "self")]
+    SelfMode,
+    /// A parent protects a child's device; the child holds no password.
+    Parent,
+}
+
+/// Detection strictness. Ordered: `Relaxed < Standard < Strict`.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Strictness {
+    /// Leans toward precision: fewer false blocks.
+    Relaxed,
+    #[default]
+    Standard,
+    /// Leans toward recall; also blocks suggestive content.
+    Strict,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Weekday {
+    Mon,
+    Tue,
+    Wed,
+    Thu,
+    Fri,
+    Sat,
+    Sun,
+}
+
+impl Weekday {
+    pub const ALL: [Weekday; 7] = [
+        Weekday::Mon,
+        Weekday::Tue,
+        Weekday::Wed,
+        Weekday::Thu,
+        Weekday::Fri,
+        Weekday::Sat,
+        Weekday::Sun,
+    ];
+
+    pub fn prev(self) -> Self {
+        let i = Self::ALL.iter().position(|d| *d == self).unwrap_or(0);
+        Self::ALL[(i + 6) % 7]
+    }
+}
+
+/// Minute of the day (0..1440), serialised as `"HH:MM"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct TimeOfDay(u16);
+
+impl TimeOfDay {
+    pub const MIDNIGHT: TimeOfDay = TimeOfDay(0);
+
+    pub fn new(hour: u8, minute: u8) -> Option<Self> {
+        (hour < 24 && minute < 60).then(|| Self(hour as u16 * 60 + minute as u16))
+    }
+
+    pub fn minutes(self) -> u16 {
+        self.0
+    }
+}
+
+impl fmt::Display for TimeOfDay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:02}:{:02}", self.0 / 60, self.0 % 60)
+    }
+}
+
+impl TryFrom<String> for TimeOfDay {
+    type Error = String;
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        let bad = || format!("invalid time {s:?}, expected HH:MM");
+        let (h, m) = s.split_once(':').ok_or_else(bad)?;
+        let h: u8 = h.parse().map_err(|_| bad())?;
+        let m: u8 = m.parse().map_err(|_| bad())?;
+        TimeOfDay::new(h, m).ok_or_else(bad)
+    }
+}
+
+impl From<TimeOfDay> for String {
+    fn from(t: TimeOfDay) -> Self {
+        t.to_string()
+    }
+}
+
+/// A recurring window with a (higher) strictness, e.g. "Strict 22:00–06:00".
+///
+/// If `end <= start` the window runs overnight into the next day; `days`
+/// names the day the window *starts*. `start == end` means all day.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Schedule {
+    #[serde(default)]
+    pub name: String,
+    pub days: Vec<Weekday>,
+    pub start: TimeOfDay,
+    pub end: TimeOfDay,
+    pub strictness: Strictness,
+}
+
+impl Schedule {
+    pub fn is_active(&self, day: Weekday, minute: u16) -> bool {
+        let (s, e) = (self.start.minutes(), self.end.minutes());
+        if s == e {
+            return self.days.contains(&day);
+        }
+        if s < e {
+            self.days.contains(&day) && (s..e).contains(&minute)
+        } else {
+            (self.days.contains(&day) && minute >= s)
+                || (self.days.contains(&day.prev()) && minute < e)
+        }
+    }
+}
+
+/// Things that are never blocked by pixel/text checks (e.g. art or medical
+/// apps). Domain allowlisting never overrides the adult-domain blocklist.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Allowlist {
+    /// Executable names, case-insensitive, e.g. `blender.exe`.
+    pub apps: Vec<String>,
+    /// Domains; a subdomain matches its parent (`a.example.com` ⊂ `example.com`).
+    pub domains: Vec<String>,
+}
+
+impl Allowlist {
+    pub fn allows_app(&self, exe: &str) -> bool {
+        self.apps.iter().any(|a| a.eq_ignore_ascii_case(exe))
+    }
+
+    pub fn allows_domain(&self, host: &str) -> bool {
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        self.domains.iter().any(|d| {
+            host == *d
+                || (host.len() > d.len()
+                    && host.ends_with(d.as_str())
+                    && host.as_bytes()[host.len() - d.len() - 1] == b'.')
+        })
+    }
+}
+
+/// Off / Auto / On switch used by game and battery modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Toggle {
+    Off,
+    #[default]
+    Auto,
+    On,
+}
+
+/// Scan-budget modes. Text/URL checks always run; these slow the pixel path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Performance {
+    /// `Auto` = on while a fullscreen / exclusive game is in the foreground.
+    pub game_mode: Toggle,
+    /// `Auto` = on while running on battery.
+    pub battery_mode: Toggle,
+    /// Allow GPU inference via DirectML (off = CPU only).
+    pub use_gpu: bool,
+}
+
+/// System-level protections the service enforces (S10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Protection {
+    pub safe_search: bool,
+    pub family_dns: bool,
+    /// Turn off DNS-over-HTTPS in browsers so DNS filtering holds.
+    pub disable_browser_doh: bool,
+    pub block_incognito: bool,
+    /// Close the browser tab instead of only covering it.
+    pub close_tab: bool,
+}
+
+impl Default for Protection {
+    fn default() -> Self {
+        Self {
+            safe_search: true,
+            family_dns: false,
+            disable_browser_doh: true,
+            block_incognito: false,
+            close_tab: false,
+        }
+    }
+}
+
+/// What is reported to partners. Never screenshots or screen text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reporting {
+    pub send_block_counts: bool,
+    pub include_domains: bool,
+    pub weekly_summary: bool,
+}
+
+impl Default for Reporting {
+    fn default() -> Self {
+        Self {
+            send_block_counts: true,
+            include_domains: false,
+            weekly_summary: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Security {
+    /// Argon2id PHC string (`$argon2id$v=19$...`). `None` = not set up yet.
+    pub password_hash: Option<String>,
+}
+
+/// Link between this device and Supabase accounts (S12+). The device private
+/// key is kept in the OS secret store, never in this file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemotePairing {
+    pub enabled: bool,
+    pub device_id: Option<Uuid>,
+    /// Supabase user that owns the device (the protected person or the parent).
+    pub owner_user_id: Option<Uuid>,
+    pub partners: Vec<Partner>,
+    /// Fingerprint of the device public key registered with the backend.
+    pub device_key_id: Option<String>,
+    /// Highest remote-command sequence number applied (replay protection).
+    pub last_command_seq: u64,
+    pub heartbeat_secs: u32,
+    /// Short-lived code shown on the device while a partner pairs.
+    pub pending_pairing: Option<PairingCode>,
+}
+
+impl Default for RemotePairing {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            device_id: None,
+            owner_user_id: None,
+            partners: Vec::new(),
+            device_key_id: None,
+            last_command_seq: 0,
+            heartbeat_secs: DEFAULT_HEARTBEAT_SECS,
+            pending_pairing: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Partner {
+    pub user_id: Uuid,
+    pub display_name: String,
+    pub role: PartnerRole,
+    pub paired_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartnerRole {
+    Accountability,
+    Parent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingCode {
+    pub code: String,
+    pub expires_at_ms: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(h: u8, m: u8) -> TimeOfDay {
+        TimeOfDay::new(h, m).unwrap()
+    }
+
+    #[test]
+    fn defaults_per_mode() {
+        let s = Config::default_for(Mode::SelfMode);
+        assert_eq!(s.strictness, Strictness::Standard);
+        assert!(!s.protection.block_incognito);
+        let p = Config::default_for(Mode::Parent);
+        assert_eq!(p.strictness, Strictness::Strict);
+        assert!(p.protection.block_incognito);
+        assert_eq!(Config::default(), s);
+    }
+
+    #[test]
+    fn json_round_trip() {
+        let mut cfg = Config::default_for(Mode::Parent);
+        cfg.schedules.push(Schedule {
+            name: "night".into(),
+            days: Weekday::ALL.to_vec(),
+            start: t(22, 0),
+            end: t(6, 30),
+            strictness: Strictness::Strict,
+        });
+        cfg.allowlist.apps.push("blender.exe".into());
+        cfg.remote.partners.push(Partner {
+            user_id: Uuid::nil(),
+            display_name: "Sam".into(),
+            role: PartnerRole::Parent,
+            paired_at_ms: 1,
+        });
+        let json = cfg.to_json().unwrap();
+        assert!(json.contains("\"mode\": \"parent\""));
+        assert!(json.contains("\"start\": \"22:00\""));
+        assert_eq!(Config::from_json(&json).unwrap(), cfg);
+    }
+
+    #[test]
+    fn mode_self_serialises_as_self() {
+        assert_eq!(serde_json::to_string(&Mode::SelfMode).unwrap(), "\"self\"");
+    }
+
+    #[test]
+    fn missing_fields_take_defaults() {
+        let cfg = Config::from_json(r#"{"version":1,"mode":"parent"}"#).unwrap();
+        assert_eq!(cfg.mode, Mode::Parent);
+        assert_eq!(cfg.strictness, Strictness::Standard); // field default, not mode default
+        assert_eq!(cfg.remote.heartbeat_secs, DEFAULT_HEARTBEAT_SECS);
+    }
+
+    #[test]
+    fn rejects_newer_version_and_bad_hash() {
+        let e = Config::from_json(r#"{"version":99}"#).unwrap_err();
+        assert!(matches!(e, ConfigError::UnsupportedVersion(99)));
+        let e =
+            Config::from_json(r#"{"version":1,"security":{"password_hash":"plain"}}"#).unwrap_err();
+        assert!(matches!(e, ConfigError::Invalid(_)));
+    }
+
+    #[test]
+    fn time_of_day_parsing() {
+        assert_eq!(TimeOfDay::try_from("07:05".to_string()).unwrap(), t(7, 5));
+        assert!(TimeOfDay::try_from("24:00".to_string()).is_err());
+        assert!(TimeOfDay::try_from("7".to_string()).is_err());
+        assert_eq!(t(9, 3).to_string(), "09:03");
+    }
+
+    #[test]
+    fn schedules_only_raise_strictness() {
+        let cfg = Config {
+            schedules: vec![
+                Schedule {
+                    name: "night".into(),
+                    days: vec![Weekday::Fri],
+                    start: t(22, 0),
+                    end: t(6, 0),
+                    strictness: Strictness::Strict,
+                },
+                Schedule {
+                    name: "lower".into(),
+                    days: Weekday::ALL.to_vec(),
+                    start: TimeOfDay::MIDNIGHT,
+                    end: TimeOfDay::MIDNIGHT,
+                    strictness: Strictness::Relaxed,
+                },
+            ],
+            ..Config::default()
+        };
+        let m = |h: u16| h * 60;
+        assert_eq!(
+            cfg.effective_strictness(Weekday::Fri, m(23)),
+            Strictness::Strict
+        );
+        assert_eq!(
+            cfg.effective_strictness(Weekday::Sat, m(3)),
+            Strictness::Strict
+        );
+        assert_eq!(
+            cfg.effective_strictness(Weekday::Sat, m(6)),
+            Strictness::Standard
+        );
+        assert_eq!(
+            cfg.effective_strictness(Weekday::Fri, m(3)),
+            Strictness::Standard
+        );
+        assert_eq!(
+            cfg.effective_strictness(Weekday::Thu, m(23)),
+            Strictness::Standard
+        );
+    }
+
+    #[test]
+    fn weekday_prev_wraps() {
+        assert_eq!(Weekday::Mon.prev(), Weekday::Sun);
+        assert_eq!(Weekday::Sun.prev(), Weekday::Sat);
+    }
+
+    #[test]
+    fn allowlist_matching() {
+        let mut cfg = Config::default();
+        cfg.allowlist.apps = vec![" Blender.EXE ".into(), "".into()];
+        cfg.allowlist.domains = vec!["Example.com.".into(), "example.com".into()];
+        cfg.normalize();
+        assert_eq!(cfg.allowlist.apps, vec!["blender.exe"]);
+        assert_eq!(cfg.allowlist.domains, vec!["example.com"]);
+        let a = &cfg.allowlist;
+        assert!(a.allows_app("BLENDER.exe"));
+        assert!(!a.allows_app("chrome.exe"));
+        assert!(a.allows_domain("example.com"));
+        assert!(a.allows_domain("docs.Example.com."));
+        assert!(!a.allows_domain("badexample.com"));
+        assert!(!a.allows_domain("example.com.evil.net"));
+    }
+}

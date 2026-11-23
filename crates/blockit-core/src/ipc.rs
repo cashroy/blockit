@@ -1,0 +1,263 @@
+//! Messages on the service's named pipe (S8), and their framing.
+//!
+//! Two peers talk to the service:
+//! - the **agent** (one per user session): [`AgentToService`] / [`ServiceToAgent`]
+//! - the **settings UI**: [`UiToService`] / [`ServiceToUi`]
+//!
+//! Frames are a little-endian `u32` byte length followed by that many bytes of
+//! JSON. Each side opens with a hello carrying [`PROTOCOL_VERSION`]; the service
+//! drops peers on a mismatch. Peer identity is checked by the pipe ACL and the
+//! client's process/session id, not by anything inside these messages.
+
+use crate::config::{Config, Strictness};
+use crate::event::BlockEvent;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::io::{self, Read, Write};
+use thiserror::Error;
+
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Largest frame we accept. Config + events are a few KB; this stops a bad
+/// peer making us allocate gigabytes.
+pub const MAX_FRAME_LEN: u32 = 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AgentToService {
+    Hello {
+        protocol: u32,
+        agent_version: String,
+        /// Windows session id the agent runs in.
+        session_id: u32,
+    },
+    /// Liveness for the mutual watchdog.
+    Heartbeat {
+        uptime_ms: u64,
+    },
+    Blocked(BlockEvent),
+    /// User pressed "request unblock" on the block card.
+    UnblockRequest {
+        app: String,
+        domain: Option<String>,
+        reason: String,
+    },
+    /// User pressed "this was a false block".
+    FalseBlockReport {
+        app: String,
+        domain: Option<String>,
+    },
+    /// Agent's own resource use, for the self-throttle and stats page.
+    Usage {
+        cpu_permille: u16,
+        rss_kib: u32,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServiceToAgent {
+    Welcome {
+        protocol: u32,
+        service_version: String,
+    },
+    /// Full config without secrets (see [`Config::without_secrets`]).
+    Config(Box<Config>),
+    /// Filtering paused (by password or partner) until this Unix ms time.
+    Pause {
+        until_ms: i64,
+    },
+    Resume,
+    /// Partner approved an unblock request: allow this for a while.
+    TemporaryAllow {
+        app: String,
+        domain: Option<String>,
+        until_ms: i64,
+    },
+    Ping,
+    /// Exit cleanly (service stopping or agent being replaced).
+    Shutdown,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum UiToService {
+    Hello {
+        protocol: u32,
+        ui_version: String,
+    },
+    GetStatus,
+    /// Unlock settings for this UI connection.
+    Unlock {
+        password: String,
+    },
+    /// First-run: set the password (only allowed when none is set).
+    SetupPassword {
+        password: String,
+    },
+    ChangePassword {
+        old: String,
+        new: String,
+    },
+    GetConfig,
+    /// Requires an unlocked connection.
+    SetConfig(Box<Config>),
+    Pause {
+        minutes: u32,
+    },
+    Resume,
+    Lock,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServiceToUi {
+    Welcome {
+        protocol: u32,
+        service_version: String,
+    },
+    Status(Status),
+    Unlocked,
+    Config(Box<Config>),
+    Ok,
+    Error {
+        code: UiErrorCode,
+        message: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Status {
+    pub protecting: bool,
+    pub paused_until_ms: Option<i64>,
+    pub effective_strictness: Strictness,
+    pub password_set: bool,
+    pub paired: bool,
+    pub agents_connected: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiErrorCode {
+    Locked,
+    WrongPassword,
+    /// Too many wrong passwords; try again later.
+    RateLimited,
+    InvalidConfig,
+    /// A remote partner controls this setting.
+    ManagedRemotely,
+    ProtocolMismatch,
+    Internal,
+}
+
+impl Config {
+    /// Copy suitable for the agent/UI: the password hash never leaves the service.
+    pub fn without_secrets(&self) -> Config {
+        let mut c = self.clone();
+        c.security.password_hash = None;
+        c.remote.pending_pairing = None;
+        c
+    }
+}
+
+#[derive(Debug, Error)]
+pub enum FrameError {
+    #[error("pipe I/O: {0}")]
+    Io(#[from] io::Error),
+    #[error("frame of {0} bytes exceeds limit")]
+    TooLarge(usize),
+    #[error("bad message JSON: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+/// Serialise `msg` and write it as one frame.
+pub fn write_frame<W: Write, T: Serialize>(w: &mut W, msg: &T) -> Result<(), FrameError> {
+    let body = serde_json::to_vec(msg)?;
+    let len = u32::try_from(body.len())
+        .ok()
+        .filter(|l| *l <= MAX_FRAME_LEN)
+        .ok_or(FrameError::TooLarge(body.len()))?;
+    w.write_all(&len.to_le_bytes())?;
+    w.write_all(&body)?;
+    w.flush()?;
+    Ok(())
+}
+
+/// Read one frame and deserialise it.
+pub fn read_frame<R: Read, T: DeserializeOwned>(r: &mut R) -> Result<T, FrameError> {
+    let mut len = [0u8; 4];
+    r.read_exact(&mut len)?;
+    let len = u32::from_le_bytes(len);
+    if len > MAX_FRAME_LEN {
+        return Err(FrameError::TooLarge(len as usize));
+    }
+    let mut body = vec![0u8; len as usize];
+    r.read_exact(&mut body)?;
+    Ok(serde_json::from_slice(&body)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::{Action, Category, Source};
+    use std::io::Cursor;
+
+    #[test]
+    fn frames_round_trip() {
+        let msgs = vec![
+            AgentToService::Hello {
+                protocol: PROTOCOL_VERSION,
+                agent_version: "0.1.0".into(),
+                session_id: 1,
+            },
+            AgentToService::Blocked(BlockEvent {
+                at_ms: 1_700_000_000_000,
+                category: Category::ExplicitImage,
+                source: Source::Classifier,
+                action: Action::Blur,
+                app: "chrome.exe".into(),
+                domain: None,
+            }),
+            AgentToService::Usage {
+                cpu_permille: 4,
+                rss_kib: 30_000,
+            },
+        ];
+        let mut buf = Vec::new();
+        for m in &msgs {
+            write_frame(&mut buf, m).unwrap();
+        }
+        let mut r = Cursor::new(buf);
+        for m in &msgs {
+            let got: AgentToService = read_frame(&mut r).unwrap();
+            assert_eq!(&got, m);
+        }
+        assert!(matches!(
+            read_frame::<_, AgentToService>(&mut r),
+            Err(FrameError::Io(_))
+        ));
+    }
+
+    #[test]
+    fn tagged_json_shape() {
+        let j = serde_json::to_string(&ServiceToAgent::Pause { until_ms: 5 }).unwrap();
+        assert_eq!(j, r#"{"type":"pause","until_ms":5}"#);
+        let j = serde_json::to_string(&UiToService::GetStatus).unwrap();
+        assert_eq!(j, r#"{"type":"get_status"}"#);
+    }
+
+    #[test]
+    fn oversized_frame_rejected() {
+        let mut buf = (MAX_FRAME_LEN + 1).to_le_bytes().to_vec();
+        buf.extend_from_slice(b"{}");
+        let e = read_frame::<_, ServiceToUi>(&mut Cursor::new(buf)).unwrap_err();
+        assert!(matches!(e, FrameError::TooLarge(_)));
+    }
+
+    #[test]
+    fn config_sent_to_peers_has_no_secrets() {
+        let mut c = Config::default();
+        c.security.password_hash = Some("$argon2id$x".into());
+        let msg = ServiceToAgent::Config(Box::new(c.without_secrets()));
+        assert!(!serde_json::to_string(&msg).unwrap().contains("argon2id"));
+    }
+}

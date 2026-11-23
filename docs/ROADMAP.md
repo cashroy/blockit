@@ -6,11 +6,20 @@ Status key: ☐ not started · ◐ in progress · ☑ done
 
 ## Phase 0 — Foundations
 - ☑ **S0 Research + plan** (this session): research, architecture, theme, workspace.
-- ☐ **S1 Toolchain + skeleton**: install Rust + Node, Cargo workspace with all crates compiling, `blockit-core` config schema, CI-less `cargo test` passing, git first commit.
-  > _Prompt:_ "Block it S1: read docs/ROADMAP.md + ARCHITECTURE.md, set up the toolchain and Cargo workspace skeleton."
+- ☑ **S1 Toolchain + skeleton** (2026-11-24): Rust 1.100 stable MSVC + VS 2022 Build Tools (C++ workload) + Node 26.13; Cargo workspace with all 6 crates; `blockit-core` config schema, IPC messages + framing, Argon2id hash/verify, OS traits; 19 tests passing, no warnings (build, release, clippy).
+  > **Notes for S2+:**
+  > - Versions are pinned exactly (`=x.y.z`) in root `[workspace.dependencies]`; crates use `{ workspace = true }`. Add new deps there first.
+  > - This cargo warns on **unused dependencies** (crate and workspace level). Only add a dep (incl. `blockit-capture` → agent, `blockit-cloud` → service, and their `[workspace.dependencies]` path entries) in the session that first uses it.
+  > - Release profile: opt-level 3 (CPU budget beats size), fat LTO, codegen-units 1, strip, panic=unwind (service survives a panicking worker). Release bins are ~115 KB now.
+  > - OS traits live in `blockit_core::platform`: `ScreenCapture`, `Overlay`, `Ocr`, `ContextSource` (foreground window, URL, UIA text), `SecretStore` (DPAPI), `SystemState`. S2 implements `ContextSource` for Windows in `blockit-agent` (add the `windows` crate, pin `=0.62.2` or newer at the time).
+  > - Config: JSON, `#[serde(default)]` everywhere, `CONFIG_VERSION = 1`. Schedules can only *raise* strictness. Allowlist domains match subdomains, and never override the adult-domain blocklist (S2 decision engine must honour this).
+  > - IPC: `u32` LE length + JSON, 1 MiB max, `PROTOCOL_VERSION = 1`. Config is sent as `Config::without_secrets()`.
+  > - **License not chosen yet.** Ask the owner before the repo goes public (S17).
+  > - `apps/desktop`, `apps/partner-web`, `tools/`, `models/MODELS.md` are placeholders only.
 
 ## Phase 1 — It blocks things (local only)
 - ☐ **S2 Context + text detection**: foreground window/title/process watcher, browser URL via UI Automation, UIA text reader, text scorer + starter term/domain lists, unit tests.
+  > _Prompt:_ "Block it S2: read CLAUDE.md, docs/ROADMAP.md (S1 notes) and docs/ARCHITECTURE.md, then do milestone S2: context + text detection."
 - ☐ **S3 Overlay**: click-through topmost overlay excluded from capture, block card in house style, blur region, close-tab action, hysteresis.
 - ☐ **S4 Screen capture + change gate**: DXGI duplication, dirty rects, GPU downscale, CPU/RAM measurements.
 - ☐ **S5 Eval harness + image model**: build `tools/eval` (recall per incident, FPR, ms/frame, RAM), assemble the eval set, convert GantMan nsfw_model → ONNX int8, add NudeNet confirm stage + tiling + temporal voting, wire into agent, DirectML toggle, benchmark on RX 560 / Ryzen 3300X. **Gate: recall ≥ 99%, FPR ≤ 1%.**

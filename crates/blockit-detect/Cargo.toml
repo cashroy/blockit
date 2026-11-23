@@ -1,0 +1,13 @@
+[package]
+name = "blockit-detect"
+description = "Text scorer, blocklists, model wrappers and decision engine (pure, testable)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+blockit-core = { workspace = true }

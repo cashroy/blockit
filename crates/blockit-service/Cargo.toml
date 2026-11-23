@@ -1,0 +1,13 @@
+[package]
+name = "blockit-service"
+description = "Windows service: enforcement, sync, watchdog, uninstall gate."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+blockit-core = { workspace = true }

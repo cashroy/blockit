@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+# Every third-party version is pinned here (exact `=`) so builds are reproducible.
+# Crates use `dep = { workspace = true }`. Bump deliberately, one at a time.
+[workspace.dependencies]
+blockit-core = { path = "crates/blockit-core" }
+blockit-detect = { path = "crates/blockit-detect" }
+
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+thiserror = "=2.0.21"
+argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "password-hash", "getrandom"] }
+uuid = { version = "=1.29.3", features = ["serde"] }
+zeroize = "=1.9.2"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Release: these are background processes with a hard CPU budget (<1% avg),
+# so we optimise for speed (opt-level 3), not size. Size is still kept small by
+# fat LTO + one codegen unit (also faster code) and stripping symbols. The big
+# binary weight will be onnxruntime.dll anyway, which opt-level "s" can't touch.
+# panic stays "unwind" so the service can catch a panicking worker thread and
+# keep enforcing instead of dying.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+debug = false
+incremental = false
+
+# Argon2 is unbearably slow unoptimised; keep debug builds/tests fast.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

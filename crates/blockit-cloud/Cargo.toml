@@ -1,0 +1,13 @@
+[package]
+name = "blockit-cloud"
+description = "Supabase client: auth, heartbeats, remote commands, reports."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+blockit-core = { workspace = true }
