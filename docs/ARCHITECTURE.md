@@ -53,7 +53,7 @@ The Supabase anon key is safe to ship in the website and the app because all acc
 │   • overlay (blur / block card), excluded from capture   │
 │   • watches the service                                  │
 │                                                          │
-│  Block it.exe          (Tauri UI, only when opened)      │
+│  "Block it." app       (Tauri UI, only when opened)      │
 │   • password-gated settings, stats, streaks, account     │
 └──────────────────────────────────────────────────────────┘
           │ HTTPS
@@ -122,6 +122,19 @@ design/              theme tokens from cashroy.github.io
 - Commands are written to a `commands` table, delivered by Realtime (fallback: poll every 60 s), **signed** with the partner's session + device key, single-use, expiring.
 - **Offline-first**: device applies the last known config; command queue syncs when online.
 - **Tamper alert**: device heartbeat every 5 min; a scheduled function flags devices silent for >30 min (while previously online) and notifies partners.
+
+## Web app (manage from your phone)
+
+The website at `apps/partner-web` is a **Progressive Web App**: it uses a manifest and a service worker so it can be installed with "Add to Home Screen" (iOS Safari, Android Chrome, desktop). It opens full-screen with the Block it. icon and works on a bad connection; commands queue until the phone is back online.
+
+**App lock (every time it opens, or after 5 min in the background):**
+1. **Face ID / Touch ID / fingerprint / Windows Hello** via **WebAuthn passkeys** (platform authenticator). Works in installed web apps on iOS 16+ and Android.
+2. **PIN fallback** (6 digits). The PIN is never stored in plain text: it's checked server-side by a Supabase Edge Function against an Argon2id/PBKDF2 hash, with a lockout after 5 wrong tries.
+3. Options: biometrics, PIN, or both; set during first login.
+
+**Security model:** the passkey isn't just a screen lock. Its public key is stored in Supabase, and **sensitive actions** (pause filter, issue uninstall token, reset device password, change strictness) need a **fresh WebAuthn assertion verified by an Edge Function**, so a stolen login session alone can't turn the filter off. Routine viewing only needs the app lock.
+
+Extras: push notifications for unblock requests and tamper alerts (Web Push; iOS supports it for home-screen web apps on 16.4+).
 
 ## Data that leaves the device
 Counts, category, timestamp, app name, (optionally) domain. **Never** screenshots or screen text.

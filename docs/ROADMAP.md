@@ -26,7 +26,8 @@ Status key: ☐ not started · ◐ in progress · ☑ done
 ## Phase 3 — Accounts & remote
 - ☐ **S12 Supabase schema + auth**: tables, RLS policies, device registration, pairing code.
 - ☐ **S13 Remote commands + heartbeats**: realtime/poll, signed one-time commands, tamper alerts.
-- ☐ **S14 Website + partner dashboard**: static site on Cloudflare Pages (landing page + login + dashboard), phone-friendly, house style, approve/deny unblock requests, pause, uninstall token. Self mode and Parent mode wording.
+- ☐ **S14 Website + partner dashboard**: static site on Cloudflare Pages (landing page + login + dashboard), phone-friendly, house style, approve/deny unblock requests, pause, uninstall token. Self mode and Parent mode wording. **Installable PWA** (manifest, service worker, offline queue).
+- ☐ **S14b Web app lock + push**: WebAuthn passkeys (Face ID / Touch ID / fingerprint), PIN fallback with server-side check + lockout, fresh biometric check on sensitive actions (Edge Function verify), Web Push for unblock requests and tamper alerts.
 
 ## Phase 4 — Polish & extras
 - ☐ **S15 Streaks + urge support screen**, stats page, weekly report to partner.
@@ -43,6 +44,8 @@ Status key: ☐ not started · ◐ in progress · ☑ done
 - Platforms: Windows, then macOS.
 - Backend: Supabase. Website: Cloudflare Pages (free, works with a private repo).
 - Everything must stay on free tiers.
+- Name: **"Block it."** (red dot). The owner will supply the icon later.
+- Website is an installable phone web app, locked with Face ID / Touch ID and/or a PIN.
 
 ## Feature list
 **Core (requested)**: screen-based detection in any app, offline, lightweight · password-locked settings · accounts · remote enable/bypass/allow · uninstall protection with password + remote override.
