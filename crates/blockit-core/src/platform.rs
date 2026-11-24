@@ -75,6 +75,8 @@ pub enum PixelFormat {
 #[derive(Debug)]
 pub struct Frame<'a> {
     pub monitor: MonitorId,
+    /// The monitor's area in screen coordinates (what `image` shows).
+    pub bounds: Rect,
     pub image: ImageView<'a>,
     pub scale: f32,
     /// Regions changed since the previous frame, in screen coordinates.

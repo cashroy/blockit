@@ -2,6 +2,7 @@
 
 pub mod context;
 pub mod overlay;
+pub mod scan;
 pub mod usage;
 pub mod watcher;
 

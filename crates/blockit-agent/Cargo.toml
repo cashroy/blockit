@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 blockit-core = { workspace = true }
 blockit-detect = { workspace = true }
+blockit-capture = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true }

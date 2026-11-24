@@ -11,3 +11,6 @@ workspace = true
 
 [dependencies]
 blockit-core = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true }

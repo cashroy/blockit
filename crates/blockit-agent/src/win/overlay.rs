@@ -79,7 +79,7 @@ const WM_MOUSELEAVE_: u32 = 0x02A3;
 const RED: u32 = 0xe10600;
 const INK: u32 = 0x0b0b0b;
 const PAPER: u32 = 0xffffff;
-const TINT: u32 = 0xfff4f3;
+pub const TINT: u32 = 0xfff4f3;
 const SOFT_ALPHA: f32 = 0.64;
 
 /// Card layout in DIPs (CSS px at 100% scaling).
@@ -503,6 +503,12 @@ impl WinOverlay {
                 events: Vec::new(),
             })
         }
+    }
+
+    /// Capture exclusion for windows created from now on (`--capture-check`
+    /// turns it off once, to prove the check can see an overlay at all).
+    pub fn set_exclude_from_capture(&mut self, on: bool) {
+        self.exclude = on;
     }
 
     pub fn is_active(&self) -> bool {

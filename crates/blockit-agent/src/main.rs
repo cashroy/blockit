@@ -13,6 +13,12 @@
 //!                                               front + a blur box for SECS
 //!                                               (default 20); the flag lets
 //!                                               screenshots see the overlay
+//!   blockit-agent --capture-bench [SECS] [--interval MS] [--max-width PX]
+//!                                               run DXGI capture + change gate
+//!                                               for SECS (default 60), print
+//!                                               timings, CPU, RAM (headless)
+//!   blockit-agent --capture-check               flash a small overlay box and
+//!                                               check DXGI can't see it
 
 mod agent;
 #[cfg(windows)]
@@ -78,6 +84,25 @@ fn main() {
     let verbose = flag("--verbose").is_some();
     // Physical pixels everywhere (window bounds, overlay placement, card DPI).
     win::dpi_aware();
+
+    if let Some(i) = flag("--capture-bench") {
+        let num = |f: &str, d: u64| {
+            flag(f)
+                .and_then(|i| args.get(i + 1))
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(d)
+        };
+        let secs: u64 = args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(60);
+        win::scan::bench(
+            secs,
+            std::time::Duration::from_millis(num("--interval", 500)),
+            num("--max-width", 1024) as u32,
+        );
+        return;
+    }
+    if flag("--capture-check").is_some() {
+        std::process::exit(if win::scan::capture_check() { 0 } else { 1 });
+    }
 
     if let Some(i) = flag("--demo") {
         use blockit_core::platform::{Cover, Rect, WindowId};

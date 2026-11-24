@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 blockit-core = { path = "crates/blockit-core" }
 blockit-detect = { path = "crates/blockit-detect" }
+blockit-capture = { path = "crates/blockit-capture" }
 
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
@@ -24,9 +25,12 @@ windows-numerics = "=0.3.1"
 windows = { version = "=0.62.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_DirectWrite",
     "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_System_Com",

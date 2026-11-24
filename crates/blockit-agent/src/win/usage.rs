@@ -3,7 +3,9 @@
 use blockit_core::config::Weekday;
 use std::time::Instant;
 use windows::Win32::Foundation::FILETIME;
-use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+use windows::Win32::System::ProcessStatus::{
+    GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
@@ -12,6 +14,8 @@ pub struct Sample {
     /// Share of the whole machine (all logical cores), like Task Manager.
     pub cpu_percent: f64,
     pub rss_mb: f64,
+    /// Private (committed, not shared) memory.
+    pub private_mb: f64,
 }
 
 #[derive(Debug)]
@@ -57,12 +61,18 @@ impl Usage {
         let used = (cpu - self.cpu_100ns) as f64 / 1e7;
         self.at = now;
         self.cpu_100ns = cpu;
-        let mut pmc = PROCESS_MEMORY_COUNTERS {
-            cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+        let mut pmc = PROCESS_MEMORY_COUNTERS_EX {
+            cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
             ..Default::default()
         };
-        // SAFETY: out-pointer with its size.
-        let _ = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb) };
+        // SAFETY: out-pointer with its size (the EX struct extends the base).
+        let _ = unsafe {
+            GetProcessMemoryInfo(
+                GetCurrentProcess(),
+                (&mut pmc as *mut PROCESS_MEMORY_COUNTERS_EX).cast::<PROCESS_MEMORY_COUNTERS>(),
+                pmc.cb,
+            )
+        };
         Sample {
             cpu_percent: if wall > 0.0 {
                 used / wall / self.cores * 100.0
@@ -70,6 +80,7 @@ impl Usage {
                 0.0
             },
             rss_mb: pmc.WorkingSetSize as f64 / (1024.0 * 1024.0),
+            private_mb: pmc.PrivateUsage as f64 / (1024.0 * 1024.0),
         }
     }
 }
