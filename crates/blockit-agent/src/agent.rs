@@ -19,6 +19,7 @@ use blockit_detect::context::is_browser;
 use blockit_detect::hysteresis::{Change, Hysteresis, HysteresisConfig};
 use blockit_detect::image::{CropVerdict, Voter};
 use blockit_detect::{ContextChecker, Hit, Policy};
+use crate::recall::RecallProbes;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -126,6 +127,8 @@ pub struct Agent<C> {
     voters: BTreeMap<WindowId, (Voter, Instant)>,
     /// Counters for `--verbose` / measurements.
     pub stats: Stats,
+    /// In-use pixel recall, measured on blocklisted-domain blocks.
+    pub recall: RecallProbes,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -135,6 +138,12 @@ pub struct Stats {
     pub text_time: Duration,
     pub errors: u64,
     pub pixel_scans: u64,
+}
+
+/// A blocklisted adult domain (not a word in the host): the high-precision
+/// signal the in-use recall counter is measured against.
+pub fn is_blocklisted(h: &Hit) -> bool {
+    h.category == Category::AdultDomain && h.score.is_infinite()
 }
 
 /// Card wording for a hit. Kind, short, never shaming.
@@ -168,6 +177,7 @@ impl<C: ContextSource> Agent<C> {
             windows: BTreeMap::new(),
             voters: BTreeMap::new(),
             stats: Stats::default(),
+            recall: RecallProbes::default(),
         }
     }
 
@@ -181,7 +191,12 @@ impl<C: ContextSource> Agent<C> {
     }
 
     pub fn on_poll(&mut self) -> Option<Transition> {
-        self.evaluate(Instant::now())
+        let now = Instant::now();
+        let unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.recall.tick(now, unix);
+        self.evaluate(now)
     }
 
     /// What should be covered right now.
@@ -204,6 +219,7 @@ impl<C: ContextSource> Agent<C> {
     pub fn forget(&mut self, window: WindowId) {
         self.windows.remove(&window);
         self.voters.remove(&window);
+        self.recall.forget(window);
     }
 
     /// Effective strictness now (the scan thread picks thresholds from it).
@@ -216,7 +232,7 @@ impl<C: ContextSource> Agent<C> {
     /// rescanning the screen (a static screen yields no new frames, so it
     /// would never see that the explicit image is gone).
     pub fn wants_rescan(&self) -> bool {
-        self.windows.values().any(|t| t.pixels.is_blocked())
+        self.windows.values().any(|t| t.pixels.is_blocked()) || self.recall.active()
     }
 
     /// Results of one screen scan, one entry per window it looked at.
@@ -226,6 +242,7 @@ impl<C: ContextSource> Agent<C> {
             .retain(|_, (_, seen)| now.duration_since(*seen) < VOTER_TTL);
         let mut out = Vec::new();
         for o in obs {
+            self.recall.observe(o.window, o.verdict, now);
             if self.config.allowlist.allows_app(&o.exe) {
                 continue;
             }
@@ -360,7 +377,11 @@ impl<C: ContextSource> Agent<C> {
         if hit.is_some() {
             t.hit = hit;
         }
-        match t.hyst.observe(hit.is_some(), now) {
+        let change = t.hyst.observe(hit.is_some(), now);
+        if change == Some(Change::Blocked) && hit.is_some_and(|h| is_blocklisted(&h)) {
+            self.recall.start(window, policy.strictness, now);
+        }
+        match change {
             // Already covered because of pixels: nothing new to draw.
             Some(Change::Blocked) if pixel_blocked => None,
             Some(Change::Blocked) => Some(Transition::Blocked {
@@ -563,6 +584,25 @@ mod tests {
         set(&ctx, "vlc.exe", "gangbang.mp4", None, "");
         a.on_change();
         assert_eq!(ctx.0.borrow().text_reads, 1);
+    }
+
+    #[test]
+    fn domain_block_opens_a_recall_probe() {
+        let (mut a, ctx) = agent();
+        let t0 = Instant::now();
+        // A word in the host is not the blocklist: no probe.
+        set(&ctx, "chrome.exe", "x", Some("example-porn-words.org"), "");
+        a.evaluate(t0);
+        assert!(!a.recall.active());
+        set(&ctx, "chrome.exe", "Pornhub", Some("pornhub.com"), "");
+        assert!(a.evaluate(t0 + MS).is_some());
+        assert!(a.recall.active());
+        assert!(a.wants_rescan(), "scan thread rescans while probing");
+        a.on_pixels(&[obs(1, "chrome.exe", CropVerdict::Positive)], t0 + 2000 * MS);
+        a.recall.tick(t0 + crate::recall::PROBE + 1000 * MS, 1);
+        let s = a.recall.counts.standard;
+        assert_eq!((s.domain_blocks, s.pixel_hits), (1, 1));
+        assert!(!a.recall.active());
     }
 
     fn obs(window: u64, exe: &str, verdict: CropVerdict) -> PixelObs {

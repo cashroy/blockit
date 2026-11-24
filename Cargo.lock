@@ -63,6 +63,7 @@ dependencies = [
  "blockit-capture",
  "blockit-core",
  "blockit-detect",
+ "serde_json",
  "windows",
  "windows-numerics",
 ]

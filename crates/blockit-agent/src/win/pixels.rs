@@ -16,7 +16,7 @@ use blockit_capture::win::{DxgiCapture, DxgiOptions};
 use blockit_capture::{GateConfig, Scanner};
 use blockit_core::config::Strictness;
 use blockit_core::platform::{PlatformError, Rect, WindowId};
-use blockit_detect::image::{CropVerdict, Device, ModelPaths, Pipeline, Thresholds};
+use blockit_detect::image::{CropVerdict, Device, ModelPaths, Pipeline, ScanResult, Thresholds};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -205,6 +205,7 @@ fn run(
     let mut exe_cache: HashMap<u32, String> = HashMap::new();
     let mut last_rescan = Instant::now();
     let mut last_trim = Instant::now();
+    let mut pending_map: Option<Mapping> = None;
     loop {
         let t0 = Instant::now();
         if shared.reset.swap(false, Ordering::Relaxed)
@@ -217,10 +218,12 @@ fn run(
         let mut obs: Vec<PixelObs> = Vec::new();
         let mut failed = None;
         let had_detector = pipeline.detector_loaded().is_some();
+        let mut scanned = false;
         let r = scanner.poll(Duration::ZERO, |frame, out| {
             if !out.pass_pixels() {
                 return;
             }
+            scanned = true;
             let mut regions: Vec<Rect> = out.image_regions().map(|r| r.thumb).collect();
             regions.sort_by_key(|r| std::cmp::Reverse(r.area()));
             let scan = match pipeline.scan(&frame.image, &regions, &t) {
@@ -235,37 +238,23 @@ fn run(
                 origin_y: frame.bounds.y,
                 scale: frame.scale,
             };
-            let wins = windows_z();
-            for c in &scan.crops {
-                // Where the explicit part is, if the detector found it.
-                let at = c.boxes.first().copied().unwrap_or(c.crop);
-                let (x, y) = centre(map.to_screen(at));
-                let Some(w) = window_at(&wins, x, y) else {
-                    continue;
-                };
-                let id = WindowId(w.hwnd.0 as usize as u64);
-                let exe = exe_cache
-                    .entry(w.pid)
-                    .or_insert_with(|| exe_name_uncached(w.pid).unwrap_or_default())
-                    .clone();
-                let score = t.score(&c.scores);
-                let confirmed = c.verdict == CropVerdict::Positive && c.det.is_some();
-                match obs.iter_mut().find(|o| o.window == id) {
-                    Some(o) => {
-                        o.verdict = o.verdict.max(c.verdict);
-                        o.score = o.score.max(score);
-                        o.confirmed |= confirmed;
-                    }
-                    None => obs.push(PixelObs {
-                        window: id,
-                        exe,
-                        verdict: c.verdict,
-                        score,
-                        confirmed,
-                    }),
-                }
+            if pipeline.has_pending() {
+                pending_map = Some(map);
             }
+            observe(&scan, map, &t, &mut exe_cache, &mut obs);
         });
+        // Nothing new on screen: classify crops the last scan had no room
+        // for (a still feed page with many thumbnails).
+        if !scanned && let Some(map) = pending_map {
+            match pipeline.scan_pending(&t) {
+                Ok(Some(scan)) => observe(&scan, map, &t, &mut exe_cache, &mut obs),
+                Ok(None) => {}
+                Err(e) => failed = Some(e.to_string()),
+            }
+            if !pipeline.has_pending() {
+                pending_map = None;
+            }
+        }
         if !had_detector && pipeline.detector_loaded().is_some() {
             trim_working_set(); // drop the detector's load-time pages
         }
@@ -306,6 +295,49 @@ fn run(
         let spent = t0.elapsed();
         if spent < SCAN_EVERY {
             std::thread::sleep(SCAN_EVERY - spent);
+        }
+    }
+}
+
+/// Fold a scan's crops into one observation per window under them.
+fn observe(
+    scan: &ScanResult,
+    map: Mapping,
+    t: &Thresholds,
+    exe_cache: &mut HashMap<u32, String>,
+    obs: &mut Vec<PixelObs>,
+) {
+    if scan.crops.is_empty() {
+        return;
+    }
+    let wins = windows_z();
+    for c in &scan.crops {
+        // Where the explicit part is, if the detector found it.
+        let at = c.boxes.first().copied().unwrap_or(c.crop);
+        let (x, y) = centre(map.to_screen(at));
+        let Some(w) = window_at(&wins, x, y) else {
+            continue;
+        };
+        let id = WindowId(w.hwnd.0 as usize as u64);
+        let exe = exe_cache
+            .entry(w.pid)
+            .or_insert_with(|| exe_name_uncached(w.pid).unwrap_or_default())
+            .clone();
+        let score = t.score(&c.scores);
+        let confirmed = c.verdict == CropVerdict::Positive && c.det.is_some();
+        match obs.iter_mut().find(|o| o.window == id) {
+            Some(o) => {
+                o.verdict = o.verdict.max(c.verdict);
+                o.score = o.score.max(score);
+                o.confirmed |= confirmed;
+            }
+            None => obs.push(PixelObs {
+                window: id,
+                exe,
+                verdict: c.verdict,
+                score,
+                confirmed,
+            }),
         }
     }
 }

@@ -19,7 +19,7 @@ Paid accountability tools (Covenant Eyes etc.) do screen analysis, but they uplo
 | B | **Browser URL** via UI Automation | very low | Domain-level | Read the address bar of Chrome/Edge/Firefox/Brave/Opera. Match against a compressed domain blocklist. |
 | C | **On-screen text via UI Automation** | low | Page text, chat text, captions | Many apps expose their text through the accessibility tree. No pixels needed. |
 | D | **DNS / hosts layer** | ~0 | Whole domains, system-wide | Point DNS at a family resolver, force SafeSearch via hosts (`forcesafesearch.google.com`, `restrict.youtube.com`, `strict.bing.com`), disable browser DoH via policy so it can't be bypassed. |
-| E | **OCR** of changed screen regions | medium | Text inside images, games, video | `Windows.Media.Ocr` is built into Windows, offline, free. ⚠ Docs say it needs package identity — must verify in a spike (unpackaged tools like PowerToys / `winocr` use it). Fallback: tiny ONNX text detector + recognizer. |
+| E | **OCR** of changed screen regions | medium | Text inside images, games, video | `Windows.Media.Ocr` is built into Windows, offline, free. **Verified S6 (2026-11-25): works from our unpackaged exe, no package identity** (Win10 19045, en-GB engine). ~17 ms for a 600×300 crop, ~50 ms for a full 1080p screen, +10.5 MB on first use. Needs full-res text: at the 2× DXGI mip, text under ~20 px is lost. Fallback (tiny ONNX text detector + recognizer) not needed on Windows. |
 | F | **Image classifier** (SFW/NSFW) on screen frames | medium | Explicit images/video | Tiny CNN, runs only when the screen actually changed. |
 | G | **Object detector** (body-part localisation) | higher | Tells us *where* to blur | Only runs after F says "suspicious". |
 

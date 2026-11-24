@@ -6,6 +6,7 @@
 //!   strictness, temporal [`score::Voter`].
 //! - [`model`]: ONNX Runtime sessions + the per-frame [`model::Pipeline`].
 
+pub mod blocks;
 pub mod model;
 pub mod plan;
 pub mod prep;

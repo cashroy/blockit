@@ -4,8 +4,11 @@
 //! square tiles of the whole frame we classify every image-shaped changed
 //! region at its own scale: near-square regions become one square crop
 //! (grown around them, so the model sees some context), long strips (a row of
-//! thumbnails) are cut into squares along their length. Crops that mostly
-//! overlap an earlier one are dropped, and the total is capped (CPU budget).
+//! thumbnails) are cut into squares along their length. Inside big changed
+//! regions (a scrolling feed) [`super::blocks`] finds the image-like boxes,
+//! which are cropped the same way. Crops that mostly overlap an earlier one
+//! are dropped, and the total is capped (CPU budget); whole-frame tiles keep
+//! their slots.
 
 use blockit_core::platform::Rect;
 
@@ -23,16 +26,20 @@ pub struct PlanConfig {
     pub min_side: u32,
     /// Drop a crop whose IoU with an earlier one is above this.
     pub max_iou: f32,
+    /// Look for image-like boxes inside regions whose sides are both at
+    /// least this (thumbnail px), and in the whole frame on a full scan.
+    pub split_min_side: u32,
 }
 
 impl Default for PlanConfig {
     fn default() -> Self {
         Self {
-            max_crops: 6,
+            max_crops: 8,
             whole_frame: true,
             whole_frame_share: 0.4,
             min_side: 32,
             max_iou: 0.6,
+            split_min_side: 120,
         }
     }
 }
@@ -87,46 +94,80 @@ fn region_crops(r: Rect, w: u32, h: u32) -> Vec<Rect> {
     vec![Rect { x, y, w: side, h: side }]
 }
 
+/// Most crops kept for later ticks ([`Plan::later`]).
+pub const MAX_LATER: usize = 24;
+
+/// Crops to classify now, and the rest (over the per-scan cap) for the
+/// next idle ticks, so a still feed page is fully covered within a few
+/// scans without a CPU spike.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Plan {
+    pub now: Vec<Rect>,
+    pub later: Vec<Rect>,
+}
+
 /// Crops for a `w`×`h` frame with changed image `regions` (frame px,
-/// biggest first). Regions come first: they are what just appeared.
-pub fn plan(w: u32, h: u32, regions: &[Rect], cfg: &PlanConfig) -> Vec<Rect> {
+/// biggest first) and image-like `blocks` found inside them (biggest
+/// first). Blocks come first (each thumbnail at its own scale), then the
+/// regions, then whole-frame tiles if the change was wide (or a full scan:
+/// no regions). Whole-frame tiles are reserved before the cap.
+pub fn plan(w: u32, h: u32, regions: &[Rect], blocks: &[Rect], cfg: &PlanConfig) -> Vec<Rect> {
+    plan_all(w, h, regions, blocks, cfg).now
+}
+
+/// [`plan`], plus the crops that didn't fit under the cap.
+pub fn plan_all(w: u32, h: u32, regions: &[Rect], blocks: &[Rect], cfg: &PlanConfig) -> Plan {
     let mut out: Vec<Rect> = Vec::with_capacity(cfg.max_crops);
-    let push = |c: Rect, out: &mut Vec<Rect>| {
-        if out.len() < cfg.max_crops && out.iter().all(|o| iou(*o, c) <= cfg.max_iou) {
+    let mut later: Vec<Rect> = Vec::new();
+    if w == 0 || h == 0 {
+        return Plan::default();
+    }
+    let frame_area = w as u64 * h as u64;
+    let changed: u64 = regions.iter().map(Rect::area).sum();
+    let wide = regions.is_empty() || changed as f32 >= cfg.whole_frame_share * frame_area as f32;
+    let mut tiles = Vec::new();
+    if cfg.whole_frame {
+        let side = w.min(h);
+        if w >= h {
+            for x in squares_along(0, w, side) {
+                tiles.push(Rect { x, y: 0, w: side, h: side });
+            }
+        } else {
+            for y in squares_along(0, h, side) {
+                tiles.push(Rect { x: 0, y, w: side, h: side });
+            }
+        }
+    }
+    let reserve = if wide { tiles.len().min(cfg.max_crops) } else { 0 };
+    let cap = cfg.max_crops - reserve;
+    let push = |c: Rect, out: &mut Vec<Rect>, later: &mut Vec<Rect>, cap: usize| {
+        if !out.iter().chain(later.iter()).all(|o| iou(*o, c) <= cfg.max_iou) {
+            return;
+        }
+        if out.len() < cap {
             out.push(c);
+        } else if later.len() < MAX_LATER {
+            later.push(c);
         }
     };
-    if w == 0 || h == 0 {
-        return out;
-    }
-    for r in regions {
+    for r in blocks.iter().chain(regions) {
         if r.w.min(r.h) < cfg.min_side {
             continue;
         }
         // Most of the frame: the whole-frame tiles already cover it.
-        if cfg.whole_frame && r.area() * 10 >= (w as u64 * h as u64) * 6 {
+        if cfg.whole_frame && r.area() * 10 >= frame_area * 6 {
             continue;
         }
         for c in region_crops(*r, w, h) {
-            push(c, &mut out);
+            push(c, &mut out, &mut later, cap);
         }
     }
-    let frame_area = w as u64 * h as u64;
-    let changed: u64 = regions.iter().map(Rect::area).sum();
-    let wide = changed as f32 >= cfg.whole_frame_share * frame_area as f32;
     if cfg.whole_frame && (out.is_empty() || wide) {
-        let side = w.min(h);
-        if w >= h {
-            for x in squares_along(0, w, side) {
-                push(Rect { x, y: 0, w: side, h: side }, &mut out);
-            }
-        } else {
-            for y in squares_along(0, h, side) {
-                push(Rect { x: 0, y, w: side, h: side }, &mut out);
-            }
+        for t in tiles {
+            push(t, &mut out, &mut later, cfg.max_crops);
         }
     }
-    out
+    Plan { now: out, later }
 }
 
 #[cfg(test)]
@@ -137,28 +178,20 @@ mod tests {
 
     #[test]
     fn whole_frame_is_two_squares_for_16_9() {
-        let c = plan(960, 540, &[], &PlanConfig::default());
+        let c = plan(960, 540, &[], &[], &PlanConfig::default());
         assert_eq!(c, vec![R(0, 0, 540, 540), R(420, 0, 540, 540)]);
     }
 
     #[test]
     fn region_becomes_centred_square_inside_frame() {
-        let c = plan(
-            960,
-            540,
-            &[R(900, 10, 50, 40)],
-            &PlanConfig { whole_frame: false, ..Default::default() },
+        let c = plan(960, 540, &[R(900, 10, 50, 40)], &[], &PlanConfig { whole_frame: false, ..Default::default() },
         );
         assert_eq!(c, vec![R(900, 5, 50, 50)]);
     }
 
     #[test]
     fn strip_is_cut_into_squares() {
-        let c = plan(
-            960,
-            540,
-            &[R(0, 100, 400, 100)],
-            &PlanConfig { whole_frame: false, ..Default::default() },
+        let c = plan(960, 540, &[R(0, 100, 400, 100)], &[], &PlanConfig { whole_frame: false, ..Default::default() },
         );
         assert_eq!(
             c,
@@ -169,13 +202,13 @@ mod tests {
     #[test]
     fn overlaps_are_dropped_and_total_is_capped() {
         // A full-screen region duplicates the whole-frame tiles.
-        let c = plan(960, 540, &[R(0, 0, 960, 540)], &PlanConfig::default());
+        let c = plan(960, 540, &[R(0, 0, 960, 540)], &[], &PlanConfig::default());
         assert_eq!(c.len(), 2);
         let many: Vec<_> = (0..20).map(|i| R(i * 48, 0, 40, 40)).collect();
-        assert_eq!(plan(960, 540, &many, &PlanConfig::default()).len(), 6);
+        assert_eq!(plan(960, 540, &many, &[], &PlanConfig::default()).len(), 8);
         // Too small for its own crop.
         assert_eq!(
-            plan(960, 540, &[R(0, 0, 20, 20)], &PlanConfig { whole_frame: false, ..Default::default() }),
+            plan(960, 540, &[R(0, 0, 20, 20)], &[], &PlanConfig { whole_frame: false, ..Default::default() }),
             vec![]
         );
     }
@@ -183,11 +216,23 @@ mod tests {
     #[test]
     fn whole_frame_only_when_needed() {
         // A small changed region: just its crop.
-        let c = plan(960, 540, &[R(100, 100, 120, 120)], &PlanConfig::default());
+        let c = plan(960, 540, &[R(100, 100, 120, 120)], &[], &PlanConfig::default());
         assert_eq!(c, vec![R(100, 100, 120, 120)]);
         // A big one (window-sized video): its crop + the whole frame.
-        let c = plan(960, 540, &[R(50, 20, 600, 450)], &PlanConfig::default());
+        let c = plan(960, 540, &[R(50, 20, 600, 450)], &[], &PlanConfig::default());
         assert_eq!(c, vec![R(80, 0, 540, 540), R(420, 0, 540, 540)]);
+    }
+
+    #[test]
+    fn blocks_first_and_tiles_keep_their_slots() {
+        // A full scan of a feed: 10 thumbnails + the 2 whole-frame tiles.
+        let blocks: Vec<_> = (0..10).map(|i| R((i % 5) * 180, (i / 5) * 200, 120, 120)).collect();
+        let c = plan(960, 540, &[], &blocks, &PlanConfig::default());
+        assert_eq!(c.len(), 8);
+        assert_eq!(c[0], blocks[0]);
+        assert_eq!(&c[6..], &[R(0, 0, 540, 540), R(420, 0, 540, 540)]);
+        let p = plan_all(960, 540, &[], &blocks, &PlanConfig::default());
+        assert_eq!(p.later, blocks[6..]);
     }
 
     #[test]

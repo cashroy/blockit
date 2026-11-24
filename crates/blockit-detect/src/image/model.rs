@@ -5,13 +5,14 @@
 //! DirectML build), never the old copy Windows keeps in System32. The
 //! runtime, `DirectML.dll` and the models live in one folder ([`ModelPaths`]).
 
-use super::plan::{PlanConfig, plan};
+use super::blocks::{BlockConfig, find as find_blocks};
+use super::plan::{PlanConfig, plan_all};
 use super::prep::{Fit, Layout, Placement, sample};
 use super::score::{
     ClassScores, CropVerdict, DETECTOR_LABELS, Detection, Thresholds, explicit_by_tier,
     explicit_tier, judge, parse_yolo,
 };
-use blockit_core::platform::{ImageView, Rect};
+use blockit_core::platform::{ImageView, PixelFormat, Rect};
 use ort::ep;
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
@@ -295,6 +296,8 @@ pub struct CropResult {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ScanResult {
     pub crops: Vec<CropResult>,
+    /// Crops whose scores came from [`CleanCache`] (no model run).
+    pub cached: u32,
     pub classify_time: Duration,
     pub detect_time: Duration,
     pub detector_runs: u32,
@@ -334,12 +337,68 @@ impl DetectorSlot {
     }
 }
 
+/// 8×8 RGB fingerprint of a crop, 4 bits per channel (exact match only).
+type Key = [u8; 192];
+
+fn fingerprint(img: &ImageView<'_>, crop: Rect, buf: &mut [f32; 192]) -> Option<Key> {
+    sample(img, crop, 8, Fit::Stretch, Layout::Nhwc, buf)?;
+    let mut k = [0u8; 192];
+    for (o, v) in k.iter_mut().zip(buf.iter()) {
+        *o = (v * 15.0 + 0.5) as u8;
+    }
+    Some(k)
+}
+
+/// Recently classified crops that scored clean, by content. A scrolling
+/// feed moves the same thumbnails around every scan; this skips running
+/// the classifier on them again. Only clean scores are kept, a hit is only
+/// used while it is still below the flag threshold (else the full path
+/// runs), and entries expire, so it can only save work, never hide a flag.
+#[derive(Debug, Default)]
+struct CleanCache {
+    entries: Vec<(Key, (u32, u32), ClassScores, Instant)>,
+}
+
+const CACHE_MAX: usize = 64;
+const CACHE_TTL: Duration = Duration::from_secs(30);
+
+impl CleanCache {
+    fn get(&mut self, k: &Key, size: (u32, u32), now: Instant) -> Option<ClassScores> {
+        self.entries.retain(|e| now.duration_since(e.3) < CACHE_TTL);
+        self.entries
+            .iter()
+            .find(|e| e.1 == size && e.0 == *k)
+            .map(|e| e.2)
+    }
+
+    fn put(&mut self, k: Key, size: (u32, u32), s: ClassScores, now: Instant) {
+        if self.entries.len() >= CACHE_MAX {
+            self.entries.remove(0);
+        }
+        self.entries.push((k, size, s, now));
+    }
+}
+
+/// Crops left over from the last scan, with a copy of its frame.
+#[derive(Debug)]
+struct Pending {
+    data: Vec<u8>,
+    width: u32,
+    height: u32,
+    stride: u32,
+    format: PixelFormat,
+    crops: Vec<Rect>,
+}
+
 /// Classifier + optional detector + tiling.
 #[derive(Debug)]
 pub struct Pipeline {
+    pending: Option<Pending>,
+    cache: CleanCache,
     pub classifier: Classifier,
     detector: Option<DetectorSlot>,
     pub plan: PlanConfig,
+    pub blocks: BlockConfig,
     /// Eval: run the detector on everything above [`RECORD_FLOOR`].
     pub record: bool,
 }
@@ -364,9 +423,12 @@ impl Pipeline {
             d.loaded = Some(Detector::load(paths, &d.model, dev)?);
         }
         Ok(Self {
+            pending: None,
+            cache: CleanCache::default(),
             classifier,
             detector,
             plan: PlanConfig::default(),
+            blocks: BlockConfig::default(),
             record: false,
         })
     }
@@ -393,6 +455,21 @@ impl Pipeline {
         false
     }
 
+    /// Image-like boxes inside the big `regions` (or the whole frame on a
+    /// full scan), biggest first.
+    pub fn blocks_in(&self, img: &ImageView<'_>, regions: &[Rect]) -> Vec<Rect> {
+        let whole = [Rect { x: 0, y: 0, w: img.width, h: img.height }];
+        let areas = if regions.is_empty() { &whole[..] } else { regions };
+        let m = self.plan.split_min_side;
+        let mut v: Vec<Rect> = areas
+            .iter()
+            .filter(|r| r.w >= m && r.h >= m)
+            .flat_map(|r| find_blocks(img, *r, &self.blocks))
+            .collect();
+        v.sort_by_key(|r| std::cmp::Reverse(r.area()));
+        v
+    }
+
     /// Scan one frame. `regions` = changed image regions in frame px,
     /// biggest first (from the change gate).
     pub fn scan(
@@ -401,13 +478,92 @@ impl Pipeline {
         regions: &[Rect],
         t: &Thresholds,
     ) -> ModelResult<ScanResult> {
+        let blocks = self.blocks_in(img, regions);
+        let p = plan_all(img.width, img.height, regions, &blocks, &self.plan);
+        // A new frame replaces whatever was left of the last one.
+        self.pending = if p.later.is_empty() {
+            None
+        } else {
+            let mut data = self.pending.take().map(|p| p.data).unwrap_or_default();
+            data.clear();
+            data.extend_from_slice(&img.data[..(img.stride * img.height) as usize]);
+            Some(Pending {
+                data,
+                width: img.width,
+                height: img.height,
+                stride: img.stride,
+                format: img.format,
+                crops: p.later,
+            })
+        };
+        self.run_crops(img, &p.now, t)
+    }
+
+    /// Crops a scan left for later (feeds with more thumbnails than one
+    /// scan's cap).
+    pub fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Forget leftover crops (the screen changed, or a verdict did).
+    pub fn clear_pending(&mut self) {
+        self.pending = None;
+    }
+
+    /// Classify the next batch of leftover crops on the frame they came
+    /// from. `None` if nothing is pending.
+    pub fn scan_pending(&mut self, t: &Thresholds) -> ModelResult<Option<ScanResult>> {
+        let Some(mut p) = self.pending.take() else {
+            return Ok(None);
+        };
+        let n = self.plan.max_crops.min(p.crops.len());
+        let batch: Vec<Rect> = p.crops.drain(..n).collect();
+        let img = ImageView {
+            width: p.width,
+            height: p.height,
+            stride: p.stride,
+            format: p.format,
+            data: &p.data,
+        };
+        let r = self.run_crops(&img, &batch, t);
+        if !p.crops.is_empty() {
+            self.pending = Some(p);
+        }
+        r.map(Some)
+    }
+
+    fn run_crops(&mut self, img: &ImageView<'_>, crops: &[Rect], t: &Thresholds) -> ModelResult<ScanResult> {
         let mut r = ScanResult::default();
-        for crop in plan(img.width, img.height, regions, &self.plan) {
+        let mut fp = [0f32; 192];
+        let now = Instant::now();
+        for &crop in crops {
+            // Record mode (eval) always runs the model: it stores raw scores.
+            let key = if self.record { None } else { fingerprint(img, crop, &mut fp) };
+            let size = (crop.w, crop.h);
+            if let Some(k) = &key
+                && let Some(scores) = self.cache.get(k, size, now)
+                && t.score(&scores) < t.flag
+            {
+                r.cached += 1;
+                r.crops.push(CropResult {
+                    crop,
+                    scores,
+                    det: None,
+                    boxes: Vec::new(),
+                    verdict: judge(&scores, None, t),
+                });
+                continue;
+            }
             let t0 = Instant::now();
             let Some(scores) = self.classifier.classify(img, crop)? else {
                 continue;
             };
             r.classify_time += t0.elapsed();
+            if let Some(k) = key
+                && t.score(&scores) < t.flag
+            {
+                self.cache.put(k, size, scores, now);
+            }
             let want = if self.record {
                 scores.explicit() + 0.5 * scores.sexy >= RECORD_FLOOR
             } else {
@@ -437,5 +593,48 @@ impl Pipeline {
             });
         }
         Ok(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_cache_matches_exactly_and_expires() {
+        let mut c = CleanCache::default();
+        let now = Instant::now();
+        let s = ClassScores::from_probs(&[0.0, 0.0, 0.95, 0.02, 0.03]);
+        let k = [3u8; 192];
+        c.put(k, (100, 100), s, now);
+        assert_eq!(c.get(&k, (100, 100), now), Some(s));
+        // Same picture at another size, or one nibble off: a miss.
+        assert_eq!(c.get(&k, (100, 90), now), None);
+        let mut k2 = k;
+        k2[7] = 4;
+        assert_eq!(c.get(&k2, (100, 100), now), None);
+        assert_eq!(c.get(&k, (100, 100), now + CACHE_TTL), None);
+        for i in 0..CACHE_MAX + 5 {
+            c.put([i as u8; 192], (1, 1), s, now);
+        }
+        assert_eq!(c.entries.len(), CACHE_MAX);
+    }
+
+    #[test]
+    fn fingerprint_sees_colour() {
+        let (w, h) = (64u32, 64u32);
+        let grey = vec![128u8; (w * h * 4) as usize];
+        let mut skin = grey.clone();
+        for p in skin.as_chunks_mut::<4>().0 {
+            *p = [120, 150, 210, 255]; // BGRA: skin-ish, same luma ballpark
+        }
+        fn v(d: &[u8], w: u32, h: u32) -> ImageView<'_> {
+            ImageView { width: w, height: h, stride: w * 4, format: PixelFormat::Bgra8, data: d }
+        }
+        let r = Rect { x: 0, y: 0, w, h };
+        let mut buf = [0f32; 192];
+        let a = fingerprint(&v(&grey, w, h), r, &mut buf).unwrap();
+        let b = fingerprint(&v(&skin, w, h), r, &mut buf).unwrap();
+        assert_ne!(a, b);
     }
 }

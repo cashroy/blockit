@@ -25,10 +25,17 @@
 //!                                               run DXGI capture + change gate
 //!                                               for SECS (default 60), print
 //!                                               timings, CPU, RAM (headless)
+//!   blockit-agent --ocr-file IMG [--scale F]    OCR an image (resized by F
+//!                                               first) and print its text
+//!   blockit-agent --ocr-bench [SECS] [--max-width PX]
+//!                                               capture + gate + OCR of
+//!                                               changed regions; prints
+//!                                               counts, timings, CPU, RAM
 //!   blockit-agent --capture-check               flash a small overlay box and
 //!                                               check DXGI can't see it
 
 mod agent;
+mod recall;
 #[cfg(windows)]
 mod win;
 
@@ -106,6 +113,27 @@ fn main() {
             std::time::Duration::from_millis(num("--interval", 500)),
             num("--max-width", 1024) as u32,
         );
+        return;
+    }
+    if let Some(i) = flag("--ocr-file") {
+        let Some(path) = args.get(i + 1) else {
+            eprintln!("usage: blockit-agent --ocr-file IMG [--scale F]");
+            std::process::exit(2);
+        };
+        let scale = flag("--scale")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1.0);
+        win::ocr::ocr_file(path, scale);
+        return;
+    }
+    if let Some(i) = flag("--ocr-bench") {
+        let secs: u64 = args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(60);
+        let w = flag("--max-width")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1920);
+        win::ocr::bench(secs, w);
         return;
     }
     if flag("--capture-check").is_some() {
@@ -205,6 +233,9 @@ fn main() {
         }
     };
     let mut agent = agent::Agent::new(ctx, checker, config, win::usage::local_clock);
+    if let Some(p) = recall::default_path() {
+        agent.recall = recall::RecallProbes::new(recall::load(&p));
+    }
     // Pixel scanning is on by default (provisional gate, models/MODELS.md);
     // `performance.pixel_scan: false` or `--no-pixels` turns it off,
     // `--pixels` forces it on for testing.

@@ -12,6 +12,7 @@ pub mod crypto;
 pub mod event;
 pub mod ipc;
 pub mod platform;
+pub mod stats;
 
 /// Version of this build, shared by all crates in the workspace.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

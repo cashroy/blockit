@@ -52,6 +52,11 @@ fn sorted(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
+/// Image files directly in `dir`, sorted.
+pub fn load_dir(dir: &Path) -> Vec<PathBuf> {
+    sorted(dir).into_iter().filter(|p| is_image(p)).collect()
+}
+
 /// Every item under `root`, explicit first.
 pub fn load(root: &Path) -> Vec<Item> {
     let mut items = Vec::new();

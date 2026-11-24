@@ -78,6 +78,15 @@ missed or wrongly blocked, goes to `data/last_report.json` (local only).
 If the tuned thresholds pass, copy them into `Thresholds::for_strictness`
 and record the numbers (not file names) in `models/MODELS.md`.
 
+## Debug + worst-case tools
+
+```powershell
+target/release/blockit-eval.exe blocks SCREEN.png out.png   # draw image-like boxes (red) + crops (blue)
+target/release/blockit-eval.exe bench --int8 --low-memory --feed tools/eval/data/calib   # scrolling feed, CPU
+```
+
+Only run `blocks` on screens you're allowed to look at (it writes a copy).
+
 ## Provisional mode (no explicit set)
 
 With no `explicit/` items, `run` prints `PROVISIONAL`, checks FPR only, and

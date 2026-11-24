@@ -67,10 +67,12 @@ The Supabase anon key is safe to ship in the website and the app because all acc
 focus/title change ─► [A] title+process rules ─► [B] browser URL vs blocklist ─► [C] UIA text scorer
                                                                                      │
 DXGI frame (only if dirty rects) ─► GPU downscale ─► change gate (skip if <x% changed)
-        ├─► [F] classifier 224² (changed image regions; whole-screen squares when ≥ 40% changed)
+        ├─► [F] classifier 224² (changed image regions + image-like boxes found inside big ones (feed
+        │        thumbnails at their own scale); whole-screen squares when ≥ 40% changed; ≤ 8 crops per scan,
+        │        leftovers on the next idle ticks; clean crops cached by content while scrolling)
         │        ├─ score ≥ sure ─► block
         │        └─ score ≥ flag ─► [G] detector 320² (lazy-loaded) ─► confirmed: block · else "weak" (2 of 3 scans block)
-        └─► [E] OCR on changed regions (rate-limited) ─► text scorer
+        └─► [E] OCR on changed regions (rate-limited; needs full-res pixels, not the 2× mip) ─► text scorer
                                                      │
                          decision engine (strictness, allowlist, schedule, hysteresis)
                                                      │

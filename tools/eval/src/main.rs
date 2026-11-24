@@ -14,9 +14,14 @@
 //!                      [--low-memory] [--secs N] [--fps N] [--threads N]
 //!     Worst case: a full-screen frame that changes every scan (video), at
 //!     FPS scans/s for N s. Prints ms per scan, CPU % (all cores) and RAM.
+//!     `--feed DIR`: instead, a feed of DIR's photos scrolling every scan.
 //! blockit-eval compare A.json B.json
 //!     Score drift + verdict differences between two recorded runs
 //!     (`run` writes DIR/trials_fp32.json / trials_int8.json).
+//! blockit-eval blocks IMG [OUT.png]
+//!     Debug: shows IMG as a full screen (2× downscaled like the agent),
+//!     draws the image-like boxes (red) and the planned crops (blue). For
+//!     checking feed tiling on screens you're allowed to look at.
 //! blockit-eval collect [--out DIR] [--every SECS] [--minutes N]
 //!     Saves a full-resolution screenshot every SECS (default 20) for N
 //!     minutes (default 30) while you use the PC normally (games, feeds,
@@ -140,15 +145,26 @@ struct Timing {
     classify_n: u64,
     detect_ms: f64,
     detect_n: u64,
+    later: u64,
+    cached: u64,
 }
 
 impl Timing {
     fn add(&mut self, r: &blockit_detect::image::ScanResult, wall: Duration) {
         self.scans.push(wall.as_secs_f64() * 1000.0);
         self.classify_ms += r.classify_time.as_secs_f64() * 1000.0;
+        self.classify_n += (r.crops.len() as u32 - r.cached) as u64;
+        self.cached += r.cached as u64;
+        self.detect_ms += r.detect_time.as_secs_f64() * 1000.0;
+        self.detect_n += r.detector_runs as u64;
+    }
+    /// Crops classified on a later tick (no new scan).
+    fn add_crops(&mut self, r: &blockit_detect::image::ScanResult) {
+        self.classify_ms += r.classify_time.as_secs_f64() * 1000.0;
         self.classify_n += r.crops.len() as u64;
         self.detect_ms += r.detect_time.as_secs_f64() * 1000.0;
         self.detect_n += r.detector_runs as u64;
+        self.later += r.crops.len() as u64;
     }
     fn print(&mut self) {
         if self.scans.is_empty() {
@@ -169,6 +185,12 @@ impl Timing {
             self.detect_ms / self.detect_n.max(1) as f64,
             self.detect_n
         );
+        if self.cached > 0 {
+            println!("  plus {} crops answered from the clean cache (no model run)", self.cached);
+        }
+        if self.later > 0 {
+            println!("  of which {} crops ran on later ticks (feed leftovers)", self.later);
+        }
     }
 }
 
@@ -276,7 +298,14 @@ fn run(a: &Args) {
                 match p.scan(&view(&buf, w, h), &regions, &rec_t) {
                     Ok(r) => {
                         timing.add(&r, t0.elapsed());
-                        scans.push(record(&r));
+                        let mut rec = record(&r);
+                        // The agent classifies leftover crops on the next
+                        // idle ticks; count them with this frame.
+                        while let Ok(Some(more)) = p.scan_pending(&rec_t) {
+                            timing.add_crops(&more);
+                            rec.extend(record(&more));
+                        }
+                        scans.push(rec);
                     }
                     Err(e) => eprintln!("scan {}: {e}", item.name),
                 }
@@ -469,18 +498,58 @@ fn synthetic(seed: u32, w: u32, h: u32) -> Vec<u8> {
     v
 }
 
+/// A tall white page (BGRA, `w` wide) with rows of 4 photo thumbnails and
+/// grey caption lines, like a feed at the 2× mip scale.
+fn feed_page(dir: &Path, w: u32) -> (Vec<u8>, u32) {
+    let files: Vec<PathBuf> = data::load_dir(dir);
+    let (tw, gap, row_h) = (150u32, 12u32, 200u32);
+    let rows = 40u32;
+    let ph = rows * row_h;
+    let mut page = vec![255u8; (w * ph * 4) as usize];
+    for r in 0..rows {
+        for c in 0..4u32 {
+            let k = (r * 4 + c) as usize;
+            let Some(img) = files.get(k % files.len().max(1)).and_then(|f| image::open(f).ok()) else {
+                continue;
+            };
+            let t = image::imageops::resize(&img.to_rgb8(), tw, tw * 3 / 4, image::imageops::FilterType::Triangle);
+            let (x0, y0) = (120 + c * (tw + gap), r * row_h + 10);
+            for (x, y, px) in t.enumerate_pixels() {
+                let i = (((y0 + y) * w + x0 + x) * 4) as usize;
+                page[i..i + 4].copy_from_slice(&[px[2], px[1], px[0], 255]);
+            }
+            // Caption bar under the thumbnail.
+            for y in y0 + tw * 3 / 4 + 6..y0 + tw * 3 / 4 + 10 {
+                for x in x0..x0 + 110 {
+                    let i = ((y * w + x) * 4) as usize;
+                    page[i..i + 3].copy_from_slice(&[90, 90, 90]);
+                }
+            }
+        }
+    }
+    (page, ph)
+}
+
 fn bench(a: &Args) {
     let secs: u64 = a.num("--secs", 30);
     let fps: f64 = a.num("--fps", 2.0);
     #[cfg(windows)]
     let mut whole = usage::Usage::new();
     let mut p = load_pipeline(a);
-    // Always exercise the detector too (worst case).
-    let t = Thresholds {
-        flag: 0.0,
-        ..Thresholds::for_strictness(Strictness::Standard)
+    // Noise frames: always exercise the detector too (worst case). Feed:
+    // the built-in Standard thresholds (normal photos rarely need it).
+    let t = if a.flag("--feed") {
+        Thresholds::for_strictness(Strictness::Standard)
+    } else {
+        Thresholds {
+            flag: 0.0,
+            ..Thresholds::for_strictness(Strictness::Standard)
+        }
     };
     let (w, h) = (960, 540);
+    // `--feed DIR`: a page of photo thumbnails (from DIR) scrolling 60 px
+    // per scan, the worst case for feed tiling. Default: noise frames.
+    let feed = a.val("--feed").map(|d| feed_page(Path::new(d), w));
     let frames = [synthetic(1, w, h), synthetic(2, w, h)];
     let mut gate = ChangeGate::default();
     let mut timing = Timing::default();
@@ -496,7 +565,15 @@ fn bench(a: &Args) {
     let mut i = 0;
     while Instant::now() < end {
         let t0 = Instant::now();
-        let f = &frames[i % 2];
+        let scrolled;
+        let f = match &feed {
+            Some((page, ph)) => {
+                let y0 = (i as u32 * 60) % (ph - h);
+                scrolled = page[(y0 * w * 4) as usize..((y0 + h) * w * 4) as usize].to_vec();
+                &scrolled
+            }
+            None => &frames[i % 2],
+        };
         i += 1;
         let out = gate.check_image(view(f, w, h), None, Mapping::IDENTITY);
         let regions = image_regions(&out);
@@ -520,6 +597,69 @@ fn bench(a: &Args) {
             "{fps} scans/s for {secs} s: cpu {:.2}% of all cores; working set {:.1} MB, private {:.1} MB",
             u.cpu_percent, u.rss_mb, u.private_mb
         );
+    }
+}
+
+/// `blocks IMG [OUT]`: draw the tiling of a full-screen IMG.
+fn blocks(a: &Args) {
+    use blockit_detect::image::blocks::{BlockConfig, find};
+    use blockit_detect::image::plan::{PlanConfig, plan};
+    let Some(src) = a.0.get(1) else {
+        eprintln!("usage: blockit-eval blocks IMG [OUT.png]");
+        std::process::exit(2);
+    };
+    let img = image::open(src).unwrap_or_else(|e| {
+        eprintln!("blockit-eval: {src}: {e}");
+        std::process::exit(2);
+    });
+    let screen = image::imageops::resize(&img.to_rgb8(), screen::SCREEN_W, screen::SCREEN_H, image::imageops::FilterType::Triangle);
+    let (buf, w, h) = screen::to_thumb(&screen);
+    let v = view(&buf, w, h);
+    let t0 = Instant::now();
+    let d = BlockConfig::default();
+    let cfg = BlockConfig { min_fill: a.num("--fill", d.min_fill), max_top2: a.num("--top2", d.max_top2), min_range: a.num("--range", d.min_range), ..d };
+    let b = find(&v, Rect { x: 0, y: 0, w, h }, &cfg);
+    let took = t0.elapsed();
+    let crops = plan(w, h, &[], &b, &PlanConfig::default());
+    println!("{} boxes in {:.2} ms, {} crops", b.len(), took.as_secs_f64() * 1000.0, crops.len());
+    for r in &b {
+        println!("  box  {r:?}");
+    }
+    for r in &crops {
+        println!("  crop {r:?}");
+    }
+    let out = a.0.get(2).cloned().unwrap_or_else(|| "blocks.png".into());
+    let mut rgb = image::RgbImage::new(w, h);
+    for (i, px) in buf.as_chunks::<4>().0.iter().enumerate() {
+        rgb.put_pixel(i as u32 % w, i as u32 / w, image::Rgb([px[2], px[1], px[0]]));
+    }
+    let mut draw = |r: &Rect, c: [u8; 3], inset: i32| {
+        let (x0, y0) = (r.x + inset, r.y + inset);
+        let (x1, y1) = (r.x + r.w as i32 - 1 - inset, r.y + r.h as i32 - 1 - inset);
+        for x in x0..=x1 {
+            for y in [y0, y1] {
+                if x >= 0 && y >= 0 && (x as u32) < w && (y as u32) < h {
+                    rgb.put_pixel(x as u32, y as u32, image::Rgb(c));
+                }
+            }
+        }
+        for y in y0..=y1 {
+            for x in [x0, x1] {
+                if x >= 0 && y >= 0 && (x as u32) < w && (y as u32) < h {
+                    rgb.put_pixel(x as u32, y as u32, image::Rgb(c));
+                }
+            }
+        }
+    };
+    for r in &crops {
+        draw(r, [0, 90, 255], 1);
+    }
+    for r in &b {
+        draw(r, [225, 6, 0], 0);
+    }
+    match rgb.save(&out) {
+        Ok(()) => println!("wrote {out}"),
+        Err(e) => eprintln!("save {out}: {e}"),
     }
 }
 
@@ -613,8 +753,9 @@ fn main() {
         Some("bench") => bench(&a),
         Some("collect") => collect(&a),
         Some("compare") => compare(&a),
+        Some("blocks") => blocks(&a),
         _ => {
-            eprintln!("usage: blockit-eval run|bench|collect [options] (see tools/eval/README.md)");
+            eprintln!("usage: blockit-eval run|bench|collect|compare|blocks [options] (see tools/eval/README.md)");
             std::process::exit(2);
         }
     }

@@ -56,6 +56,28 @@ nothing needed raising.
 - Eval process scan cost: fp32 avg 37 ms / p95 98 ms; int8 avg 47 / p95 121
   (int8 ran the detector more often: 8,438 vs 6,582 runs).
 
+## Feed tiling (S6, 2026-11-25)
+
+Image-like boxes inside big changed regions (`image/blocks.rs`), each
+classified at its own scale; leftover crops on later ticks; clean-crop cache.
+
+| FPR (int8, built-in thresholds) | Relaxed | Standard | Strict |
+|---|---|---|---|
+| S5 (no blocks) | 0.18% | 0.42% | 1.14% |
+| S6 first try (no ring check) | 3.40% | **5.51%** | 8.46% |
+| **S6 shipped** | 0.21% | **0.45%** | 1.13% |
+
+Per placement at Standard: full 0.38%, window 0.04%, thumb 0.91%. normal/screens
+0/35. The first try split single photos at flat lines (sky, backdrops) and
+classified the pieces; requiring a flat ring on all 4 sides of a box fixed it.
+
+- **Smoke test** (same 20 NSFW feed screens, not a recall number), Standard:
+  int8 **0/20 → 15/20**, fp32 **1/20 → 14/20** (Relaxed 12/20, Strict 15/20 fp32).
+- Eval scan cost: avg 39 ms / p95 96 ms, 1.5 crops/scan, 33 crops ran later.
+- Scrolling-feed worst case (`bench --feed`, int8, low memory, 2 scans/s):
+  **2.1% CPU** of all cores, 4.0 model crops + 3.8 cached per scan (4.4% with
+  no cache). Block finder: 4-12 ms on a full 960×540 frame.
+
 ## Measured (S5, Ryzen 3 3300X, RX 560, Windows 10)
 
 - Classifier fp32: 15–21 ms per 224² crop on 1 CPU thread. Detector fp32:

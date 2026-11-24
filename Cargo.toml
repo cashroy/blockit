@@ -29,6 +29,13 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 # Eval tool only (decode the eval set, write collected screens).
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 windows = { version = "=0.62.2", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct3D",

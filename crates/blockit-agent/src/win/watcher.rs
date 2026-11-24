@@ -121,6 +121,14 @@ fn drain<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay) {
     }
 }
 
+fn save_recall(c: &blockit_core::stats::RecallCounts) {
+    if let Some(p) = crate::recall::default_path()
+        && let Err(e) = crate::recall::save(&p, c)
+    {
+        eprintln!("blockit-agent: recall stats: {e}");
+    }
+}
+
 /// Pixel observations arrived: let the agent vote, then tell the scan
 /// thread whether to keep rescanning and at which strictness.
 fn pixels<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay, px: &PixelThread) {
@@ -206,6 +214,10 @@ pub fn run<C: ContextSource>(
                         let _ = overlay.refresh();
                     }
                     drain(agent, overlay);
+                    if agent.recall.dirty {
+                        agent.recall.dirty = false;
+                        save_recall(&agent.recall.counts);
+                    }
                     if verbose && last_usage.elapsed() >= USAGE_EVERY {
                         last_usage = Instant::now();
                         let u = usage.sample();
@@ -222,6 +234,13 @@ pub fn run<C: ContextSource>(
                             s.pixel_scans,
                             s.errors,
                         );
+                        let r = agent.recall.counts.standard;
+                        if r.domain_blocks > 0 {
+                            eprintln!(
+                                "[recall] standard: pixels flagged {} of {} domain blocks ({} weak or more)",
+                                r.pixel_hits, r.domain_blocks, r.pixel_weak
+                            );
+                        }
                     }
                 }
                 continue;
