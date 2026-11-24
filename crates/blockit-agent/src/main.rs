@@ -6,10 +6,12 @@
 //! until then it logs verdicts to stderr and reads config from `--config`.
 //!
 //! Usage:
-//!   blockit-agent [--config FILE] [--verbose] [--pixels [--gpu] [--fp32]]
-//!                                               watch, cover and log; pixels
+//!   blockit-agent [--config FILE] [--verbose] [--pixels [--gpu] [--fp32]
+//!                 [--eager-detector]]           watch, cover and log; pixels
 //!                                               stay opt-in until the eval
-//!                                               gate passes (models/MODELS.md)
+//!                                               gate passes (models/MODELS.md);
+//!                                               --eager-detector loads the
+//!                                               detector at start (peak RAM)
 //!   blockit-agent --probe [SECS]                wait SECS (default 3), then
 //!                                               print one context reading
 //!   blockit-agent --demo [SECS] [--show-in-capture]
@@ -207,6 +209,7 @@ fn main() {
         let opts = win::pixels::Options {
             gpu: flag("--gpu").is_some() || agent.config().performance.use_gpu,
             int8: flag("--fp32").is_none(),
+            eager_detector: flag("--eager-detector").is_some(),
         };
         match win::pixels::start(tid, opts, agent.strictness()) {
             Ok(p) => Some(p),

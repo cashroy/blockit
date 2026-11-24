@@ -71,6 +71,9 @@ pub struct PixelThread {
 pub struct Options {
     pub gpu: bool,
     pub int8: bool,
+    /// Load the detector now instead of on the first flagged crop (to
+    /// measure peak RAM).
+    pub eager_detector: bool,
 }
 
 /// Load the models and start scanning. Errors (no models, no runtime) come
@@ -91,7 +94,7 @@ pub fn start(main_tid: u32, opts: Options, strictness: Strictness) -> Result<Pix
                 threads: 1,
                 low_memory: !opts.gpu,
             };
-            let pipeline = match Pipeline::load(&paths, dev, true, false) {
+            let pipeline = match Pipeline::load(&paths, dev, true, opts.eager_detector) {
                 Ok(p) => p,
                 Err(e) => {
                     let _ = ready_tx.send(Err(e.to_string()));
@@ -106,6 +109,7 @@ pub fn start(main_tid: u32, opts: Options, strictness: Strictness) -> Result<Pix
                 }
             };
             let _ = ready_tx.send(Ok(pipeline.classifier.on_gpu));
+            trim_working_set();
             run(pipeline, scanner, &sh, &tx, main_tid);
         })
         .map_err(|e| e.to_string())?;
@@ -212,6 +216,7 @@ fn run(
         let t = Thresholds::for_strictness(shared.strictness());
         let mut obs: Vec<PixelObs> = Vec::new();
         let mut failed = None;
+        let had_detector = pipeline.detector_loaded().is_some();
         let r = scanner.poll(Duration::ZERO, |frame, out| {
             if !out.pass_pixels() {
                 return;
@@ -261,6 +266,9 @@ fn run(
                 }
             }
         });
+        if !had_detector && pipeline.detector_loaded().is_some() {
+            trim_working_set(); // drop the detector's load-time pages
+        }
         if let Some(e) = failed {
             eprintln!("blockit-agent: scan: {e}");
         }
@@ -288,7 +296,9 @@ fn run(
         }
         if last_trim.elapsed() >= Duration::from_secs(10) {
             last_trim = Instant::now();
-            pipeline.trim(DETECTOR_IDLE);
+            if pipeline.trim(DETECTOR_IDLE) {
+                trim_working_set();
+            }
             if exe_cache.len() > 256 {
                 exe_cache.clear();
             }
@@ -297,5 +307,20 @@ fn run(
         if spent < SCAN_EVERY {
             std::thread::sleep(SCAN_EVERY - spent);
         }
+    }
+}
+
+/// Hand pages back to the OS once, after loading, after the detector loads
+/// and after it is freed. Loading ONNX Runtime and parsing models touches ~10-20 MB that a
+/// steady scan never uses again (kernel registration, protobuf, start-up
+/// code); without this they stay in the working set for good. Pages the
+/// scan does use come back on the next scans (soft faults, once). Never
+/// call this per scan: that would fault the models back in every time.
+fn trim_working_set() {
+    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    // SAFETY: pseudo handle for our own process.
+    unsafe {
+        let _ = EmptyWorkingSet(GetCurrentProcess());
     }
 }

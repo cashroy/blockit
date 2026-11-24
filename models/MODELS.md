@@ -35,7 +35,31 @@ own small model. Ask the owner before shipping it in an installer.
 - Worst case (full screen changing every scan, 2 scans/s, 2 crops/scan,
   classifier only, int8, no CPU arena): **1.0% CPU** of all cores, eval process
   42 MB. With the detector on *every* crop (never happens in practice): 2.5%.
-- Agent with `--pixels`, idle desktop: 0.01% CPU, **52 MB** working set (int8,
-  synthetic calibration) / 62 MB (fp32). The detector adds 12–17 MB while
-  loaded (lazy: loaded on the first flagged crop, freed after 60 s unused), so
-  the agent peaks around **64–69 MB**, over the 60 MB budget. See ROADMAP S5 notes.
+- Agent RAM (S5 finish, int8 with throwaway calibration, release build):
+  the agent **trims its working set once** after loading the models, again
+  right after the detector loads, and after the detector is freed
+  (`EmptyWorkingSet`; never per scan). Loading ONNX Runtime and parsing the
+  models touches ~20-30 MB that steady scanning never uses again; without the
+  trim it stayed resident.
+
+  | state | working set | private (commit) |
+  |---|---|---|
+  | worst case: a window changing every scan, detector loaded | **36 MB** (was 71) | 71 MB |
+  | idle desktop | **23.5 MB** | 53 MB |
+  | start-up peak, before the first trim | 45 MB | |
+  | fp32 models, worst case | 60-62 MB | 90 MB |
+
+  Same CPU with and without the trim (5.3 s per minute of constant scanning).
+  So int8 is required; fp32 is over budget. Private bytes stay above 60 MB:
+  the trimmed pages are committed but sit in the page file, not RAM.
+- Tried, no gain (measured, ±2 MB noise): skipping `DirectML.dll` on CPU
+  (kept, it's free), turning off prepacking (+8 MB), graph optimisation
+  Level1/Level2, `HeapCompact` after scans, and pre-optimised `.ort` models
+  with weights read from the model bytes (same RAM, only 2.5× faster load).
+  `D3D11_CREATE_DEVICE_SINGLETHREADED | PREVENT_INTERNAL_THREADING_OPTIMIZATIONS`
+  saves a driver thread and ~0.5 MB (kept).
+- RAM breakdown (eval process, no capture): ONNX Runtime itself with a
+  trivial model ~24 MB working set / 15 MB private; int8 classifier +10;
+  int8 detector +10. Capture (d3d11 + driver) ~18 MB / 30 MB private.
+  Untested idea: the CPU-only `onnxruntime` build instead of the DirectML
+  one (GPU is off by default and slower here) may shrink the runtime's share.

@@ -142,11 +142,13 @@ impl Default for Device {
 
 static RUNTIME: OnceLock<Result<ort::environment::Environment, String>> = OnceLock::new();
 
-/// Load ONNX Runtime once per process.
-fn runtime(paths: &ModelPaths) -> ModelResult<&'static ort::environment::Environment> {
+/// Load ONNX Runtime once per process. `DirectML.dll` is only loaded when the
+/// GPU is wanted. The device can't change without a restart, so the first
+/// caller decides.
+fn runtime(paths: &ModelPaths, gpu: bool) -> ModelResult<&'static ort::environment::Environment> {
     RUNTIME
         .get_or_init(|| {
-            if let Some(dml) = &paths.directml {
+            if gpu && let Some(dml) = &paths.directml {
                 // Must be loaded before ORT looks for it by name.
                 let _ = ort::util::preload_dylib(dml);
             }
@@ -166,7 +168,7 @@ fn session(
     dev: Device,
     dims: &[(&str, i64)],
 ) -> ModelResult<(Session, bool)> {
-    let env = runtime(paths)?;
+    let env = runtime(paths, dev.gpu)?;
     let build = |gpu: bool| -> ModelResult<Session> {
         let mut b = Session::builder(env)?
             .with_optimization_level(GraphOptimizationLevel::All)?
@@ -379,14 +381,16 @@ impl Pipeline {
         self.detector.as_ref().and_then(|d| d.loaded.as_ref())
     }
 
-    /// Free the detector if unused for `idle`.
-    pub fn trim(&mut self, idle: Duration) {
+    /// Free the detector if unused for `idle`. True if it was freed.
+    pub fn trim(&mut self, idle: Duration) -> bool {
         if let Some(d) = self.detector.as_mut()
             && d.loaded.is_some()
             && d.last_used.elapsed() >= idle
         {
             d.loaded = None;
+            return true;
         }
+        false
     }
 
     /// Scan one frame. `regions` = changed image regions in frame px,
