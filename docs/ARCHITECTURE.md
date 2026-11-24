@@ -97,6 +97,8 @@ A single tiny model alone gets roughly 90–95%. We reach 99% without heavy mode
 
 **Eval harness first** (`tools/eval`): before any model ships, it must pass recall ≥ 99% and FPR ≤ 1% within the CPU/RAM budget. Each model change reruns it. If a cheap stack can't hit 99%, we spend more GPU (DirectML) before we lower the bar.
 
+**Provisional gate (2026-11-25, owner decision):** there is no explicit eval set yet, so `tools/eval run` with no `explicit/` items checks FPR only and never lowers the built-in thresholds. Pixel scanning is on by default on that basis; recall is unmeasured until an explicit set exists.
+
 ## Crate layout
 
 ```

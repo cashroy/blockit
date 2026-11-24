@@ -3,16 +3,19 @@
 `.onnx` and `.dll` files here are git-ignored. `tools/models/setup.py` fetches,
 checks and converts them (see `tools/eval/README.md`).
 
-A model may only be **on by default** in the agent after `tools/eval` passes
-(recall ≥ 99% per incident, FPR ≤ 1% at Standard; see ARCHITECTURE "Accuracy
-target"). Until then pixel scanning is opt-in: `blockit-agent --pixels`.
+Pixel scanning is **on by default on a provisional gate** (owner decision
+2026-11-25): FPR measured on 4,700 COCO photos, **recall not measured** (no
+explicit eval set). Kill-switch: `performance.pixel_scan: false` or
+`blockit-agent --no-pixels`. The full gate (recall ≥ 99% per incident, FPR ≤ 1%
+at Standard; ARCHITECTURE "Accuracy target") still has to be run once an
+explicit set exists.
 
 | File | Source | License | SHA-256 | Input | Eval (recall / FPR / ms) |
 |------|--------|---------|---------|-------|--------------------------|
-| `nsfw_mobilenet_v2_140_224.onnx` | GantMan nsfw_model 1.2.0 `mobilenet_v2_140_224.1.zip` (zip SHA-256 `22c08926…e109f7`), converted with tf2onnx 1.17 (opset 17), batch fixed to 1. Matches TF to 4e-7. | MIT | varies per conversion (tf2onnx isn't byte-deterministic); check the zip | `[1,224,224,3]` RGB 0..1, stretched | **not run yet** (no eval set) · 15–21 ms/crop CPU 1 thread |
-| `nsfw_mobilenet_v2_140_224.int8.onnx` | `tools/models/quantize.py` (static QDQ, per-channel) | MIT | per calibration | same | **not run yet** · same speed as fp32, ~10 MB less RAM |
-| `nudenet_320n.onnx` | NudeNet 3.4.2 wheel (PyPI) `nudenet/320n.onnx` (YOLOv8n, 18 classes) | ⚠ **AGPL-3.0** | `c15d8273adad2d0a92f014cc69ab2d6c311a06777a55545f2c4eb46f51911f0f` | `[1,3,320,320]` RGB 0..1, letterboxed top-left | **not run yet** · 26–36 ms/run CPU |
-| `nudenet_320n.int8.onnx` | `tools/models/quantize.py` | ⚠ AGPL-3.0 | per calibration | same | **not run yet** · ~6 MB less RAM |
+| `nsfw_mobilenet_v2_140_224.onnx` | GantMan nsfw_model 1.2.0 `mobilenet_v2_140_224.1.zip` (zip SHA-256 `22c08926…e109f7`), converted with tf2onnx 1.17 (opset 17), batch fixed to 1. Matches TF to 4e-7. | MIT | varies per conversion (tf2onnx isn't byte-deterministic); check the zip | `[1,224,224,3]` RGB 0..1, stretched | with detector, Standard: FPR **0.33%**, recall n/a · 15.8 ms/crop |
+| `nsfw_mobilenet_v2_140_224.int8.onnx` | `tools/models/quantize.py` (static QDQ, per-channel), calibrated on 300 COCO val2017 photos (normal only) | MIT | `a8aa9f64…cac715` (this calibration) | same | with detector, Standard: FPR **0.42%**, recall n/a · 17.4 ms/crop · **shipped default** |
+| `nudenet_320n.onnx` | NudeNet 3.4.2 wheel (PyPI) `nudenet/320n.onnx` (YOLOv8n, 18 classes) | ⚠ **AGPL-3.0** | `c15d8273adad2d0a92f014cc69ab2d6c311a06777a55545f2c4eb46f51911f0f` | `[1,3,320,320]` RGB 0..1, letterboxed top-left | see classifier row · 27.4 ms/run CPU |
+| `nudenet_320n.int8.onnx` | `tools/models/quantize.py`, same calibration | ⚠ AGPL-3.0 | `ded6bb09…c69950` (this calibration) | same | see classifier row · 32.7 ms/run · **shipped default** |
 | `onnxruntime.dll` | `onnxruntime-directml` 1.24.4 (PyPI, Microsoft) | MIT | `3345de4dc2bb7a71ed615e711db3bb47b532b1e1e3ca9b3aae4eb6e02e286dd2` | — | ORT API 24 (`ort` 2.0.0-rc.15, `load-dynamic`) |
 | `DirectML.dll` | same package | MIT (redistributable) | `9f7d19ab3bec5488bbcd572942c202c8ad2cd23d4f6ecf00000a2200e574b6c9` | — | loaded by full path before ORT |
 
@@ -23,6 +26,35 @@ fine only if block it. itself is released under a compatible licence (AGPL-3.0
 or GPL-3.0 with the AGPL clause), and the licence isn't chosen yet. The detector
 is optional: `Pipeline` works without it (`--no-detector`), and S16 plans our
 own small model. Ask the owner before shipping it in an installer.
+
+## Provisional gate (S5, 2026-11-25)
+
+Normal set: COCO val2017 (CC-BY), 4,700 photos (the other 300 are the
+calibration set), each in 3 placements = 14,100 trials. Built-in thresholds,
+nothing needed raising.
+
+| FPR | Relaxed | Standard | Strict |
+|---|---|---|---|
+| fp32 | 0.14% | **0.33%** | 0.90% |
+| int8 | 0.18% | **0.42%** | 1.14% (thumb 2.1%) |
+
+- **int8 vs fp32** (`blockit-eval compare`): classifier explicit score drift
+  mean 0.030, p99 0.40, max 0.85; detector p99 0.32. int8 flags 963 crops at
+  ≥ 0.35 vs fp32's 589, and verdicts differ on 51 Standard trials. On real
+  explicit screens it goes the other way (scores *drop*, best one 0.74 → 0.27):
+  normal-only calibration clips the activation ranges explicit content needs.
+  Re-quantize with explicit images in the calibration set when one exists.
+- **Smoke test** (20 real screens of one NSFW Reddit search feed, local only,
+  not a recall number): fp32 blocked 1/20, int8 0/20. Cause: a full-screen
+  feed is planned as whole-frame squares (2 crops), so each ~130 px thumbnail
+  is ~60 px inside the 224² input. ARCHITECTURE promises feed thumbnails are
+  classified "at their own scale": **not true yet**. Context checks (URL,
+  title, UIA text) are what catch such pages today.
+- Agent (default flags = pixels on, int8, `--eager-detector`, a window
+  changing every scan, ~2 scans/s, 195 s): **26.8 MB peak working set, 22 MB
+  steady**, private 58–67 MB, **0.7% CPU**.
+- Eval process scan cost: fp32 avg 37 ms / p95 98 ms; int8 avg 47 / p95 121
+  (int8 ran the detector more often: 8,438 vs 6,582 runs).
 
 ## Measured (S5, Ryzen 3 3300X, RX 560, Windows 10)
 

@@ -9,10 +9,10 @@ use crate::data::Label;
 use crate::screen::Placement;
 use blockit_detect::image::score::{ClassScores, CropVerdict, judge};
 use blockit_detect::image::{Thresholds, Voter};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct CropRec {
     pub explicit: f32,
     pub sexy: f32,
@@ -20,7 +20,7 @@ pub struct CropRec {
 }
 
 /// One item shown in one placement: a scan per frame the gate passed.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Trial {
     pub item: usize,
     pub label: Label,
@@ -168,6 +168,42 @@ pub fn tune(trials: &[Trial], base: Thresholds, max_fpr: f64) -> Option<(Thresho
     best
 }
 
+/// Provisional tuning when there is no explicit set (recall can't be
+/// measured): keep `base` if its FPR ≤ `max_fpr`, otherwise raise thresholds
+/// as little as possible (never lower any of them, since that can't be
+/// justified without positives) until FPR ≤ `max_fpr`. `None` if even the
+/// highest grid point is too noisy.
+pub fn tune_fpr_only(trials: &[Trial], base: Thresholds, max_fpr: f64) -> Option<(Thresholds, Metrics)> {
+    let m = evaluate(trials, &base);
+    if m.fpr() <= max_fpr {
+        return Some((base, m));
+    }
+    let flags: [f32; 19] = steps(0.05, 0.05);
+    let sures: [f32; 11] = [0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 0.93, 0.95, 0.97, 0.99, 1.01];
+    let dets: [f32; 15] = steps(0.2, 0.05);
+    let mut best: Option<(f32, Thresholds, Metrics)> = None;
+    for &flag in flags.iter().filter(|&&f| f >= base.flag - 1e-4) {
+        for &sure in sures.iter().filter(|&&s| s > flag && s >= base.sure - 1e-4) {
+            for &detector in dets.iter().filter(|&&d| d >= base.detector - 1e-4) {
+                let t = Thresholds { flag, sure, detector, ..base };
+                let m = evaluate(trials, &t);
+                if m.fpr() > max_fpr {
+                    continue;
+                }
+                let raise = (flag - base.flag) + (sure - base.sure) + (detector - base.detector);
+                let better = match &best {
+                    None => true,
+                    Some((br, _, bm)) => raise < *br - 1e-6 || (raise <= *br + 1e-6 && m.fpr() < bm.fpr()),
+                };
+                if better {
+                    best = Some((raise, t, m));
+                }
+            }
+        }
+    }
+    best.map(|(_, t, m)| (t, m))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,5 +242,17 @@ mod tests {
         assert_eq!(bm.recall(), 1.0);
         assert_eq!(bm.fpr(), 0.0);
         assert!(bt.flag <= 0.36); // highest flag that still catches the weak video
+    }
+
+    #[test]
+    fn fpr_only_never_lowers() {
+        let t = Thresholds::for_strictness(Strictness::Standard);
+        let quiet = vec![trial(Label::Normal, vec![vec![c(0.05, 0.0)]])];
+        assert_eq!(tune_fpr_only(&quiet, t, 0.01).unwrap().0, t);
+        // A normal crop the built-in blocks outright (score ≥ sure).
+        let noisy = vec![trial(Label::Normal, vec![vec![c(0.95, 0.5)]]), trial(Label::Normal, vec![])];
+        let (bt, bm) = tune_fpr_only(&noisy, t, 0.0).unwrap();
+        assert_eq!(bm.fpr(), 0.0);
+        assert!(bt.flag >= t.flag && bt.sure > 0.95 && bt.detector >= t.detector);
     }
 }

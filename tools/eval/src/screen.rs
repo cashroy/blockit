@@ -15,7 +15,7 @@ use image::{RgbImage, imageops::FilterType};
 pub const SCREEN_W: u32 = 1920;
 pub const SCREEN_H: u32 = 1080;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Placement {
     Full,

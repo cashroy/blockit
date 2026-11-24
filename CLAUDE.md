@@ -8,7 +8,7 @@ Read before working: `docs/ROADMAP.md` (what's next, one milestone per session),
 
 ## Rules
 - **Budgets are requirements**: background parts < 1% avg CPU, < 60 MB RAM, must be fine while gaming. Measure, don't guess.
-- **Accuracy gate**: recall ≥ 99% per incident, FPR ≤ 1% (see ARCHITECTURE "Accuracy target"). No model ships without passing `tools/eval`.
+- **Accuracy gate**: recall ≥ 99% per incident, FPR ≤ 1% (see ARCHITECTURE "Accuracy target"). No model ships without passing `tools/eval`. **Owner decision 2026-11-25:** there is no explicit eval set (the owner won't collect one), so pixel scanning runs on a **provisional** gate: FPR measured here, recall not measured. Never claim 99% recall until a real explicit set passes; a trusted person or an access-controlled academic set (e.g. LSPD) can supply it later.
 - **Privacy**: no screenshots or screen text ever leave the device. Only counts/categories/timestamps/app names.
 - **Style**: all UI uses `design/theme.css` (cashroy.github.io look: red #e10600, ink #0b0b0b, white, LT Superior, 900-weight headings, pill buttons, 20px cards with 1.5px ink borders).
 - Rust core (`crates/`), Tauri UI (`apps/desktop`), Supabase backend, partner web in `apps/partner-web`.

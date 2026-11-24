@@ -78,6 +78,22 @@ missed or wrongly blocked, goes to `data/last_report.json` (local only).
 If the tuned thresholds pass, copy them into `Thresholds::for_strictness`
 and record the numbers (not file names) in `models/MODELS.md`.
 
+## Provisional mode (no explicit set)
+
+With no `explicit/` items, `run` prints `PROVISIONAL`, checks FPR only, and
+the tuner only ever **raises** the built-in thresholds (lowering them can't be
+justified without positives). Gate line: `PROVISIONAL PASS` / `FAIL`.
+
+`run` also writes `trials_fp32.json` / `trials_int8.json` (raw per-crop
+scores) next to the report, and
+
+```powershell
+target/release/blockit-eval.exe compare DIR/trials_fp32.json DIR/trials_int8.json
+```
+
+prints score drift and how many verdicts differ: the int8 check that works
+without positives.
+
 ## 4. int8 (smaller RAM)
 
 ```powershell

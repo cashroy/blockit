@@ -296,7 +296,7 @@ pub enum Toggle {
 }
 
 /// Scan-budget modes. Text/URL checks always run; these slow the pixel path.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Performance {
     /// `Auto` = on while a fullscreen / exclusive game is in the foreground.
@@ -305,6 +305,20 @@ pub struct Performance {
     pub battery_mode: Toggle,
     /// Allow GPU inference via DirectML (off = CPU only).
     pub use_gpu: bool,
+    /// Screen (pixel) scanning with the image models. On by default; this is
+    /// the kill-switch. Text/URL checks run either way.
+    pub pixel_scan: bool,
+}
+
+impl Default for Performance {
+    fn default() -> Self {
+        Self {
+            game_mode: Toggle::default(),
+            battery_mode: Toggle::default(),
+            use_gpu: false,
+            pixel_scan: true,
+        }
+    }
 }
 
 /// System-level protections the service enforces (S10).

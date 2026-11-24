@@ -14,6 +14,9 @@
 //!                      [--low-memory] [--secs N] [--fps N] [--threads N]
 //!     Worst case: a full-screen frame that changes every scan (video), at
 //!     FPS scans/s for N s. Prints ms per scan, CPU % (all cores) and RAM.
+//! blockit-eval compare A.json B.json
+//!     Score drift + verdict differences between two recorded runs
+//!     (`run` writes DIR/trials_fp32.json / trials_int8.json).
 //! blockit-eval collect [--out DIR] [--every SECS] [--minutes N]
 //!     Saves a full-resolution screenshot every SECS (default 20) for N
 //!     minutes (default 30) while you use the PC normally (games, feeds,
@@ -221,6 +224,12 @@ fn run(a: &Args) {
         items.iter().filter(|i| i.label == data::Label::Normal).count(),
     );
     println!("data: {} ({ne} explicit items, {nn} normal items)", data.display());
+    // No explicit set: recall can't be measured. Only FPR is checked, and
+    // thresholds are only ever raised from the built-in ones.
+    let provisional = ne == 0;
+    if provisional {
+        println!("PROVISIONAL: no explicit items, so recall is NOT measured (FPR only)");
+    }
     #[cfg(windows)]
     let mut usage = usage::Usage::new();
     let mut p = load_pipeline(a);
@@ -307,14 +316,18 @@ fn run(a: &Args) {
         for (pl, (e, n)) in &m.by_placement {
             println!("      {pl:<7} recall {} FPR {}", pct(e.rate()), pct(n.rate()));
         }
-        let tuned = sweep::tune(&trials, base, max_fpr);
+        let tuned = if provisional {
+            sweep::tune_fpr_only(&trials, base, max_fpr)
+        } else {
+            sweep::tune(&trials, base, max_fpr)
+        };
         match &tuned {
             Some((t, tm)) => print_metrics("tuned", t, tm),
             None => println!("  tuned     nothing reaches FPR ≤ {}", pct(max_fpr)),
         }
         if s == Strictness::Standard {
             let best = tuned.as_ref().map(|(_, m)| m).unwrap_or(&m);
-            pass = best.recall() >= RECALL_GATE && best.fpr() <= FPR_GATE;
+            pass = (provisional || best.recall() >= RECALL_GATE) && best.fpr() <= FPR_GATE;
             println!("  by category (tuned if found):");
             for (c, n) in &best.by_category {
                 println!("      {c:<28} {} of {} blocked", pct(n.rate()), n.n);
@@ -339,19 +352,105 @@ fn run(a: &Args) {
         .map(|t| serde_json::json!({ "item": items[t.item].name, "placement": t.placement, "label": t.label }))
         .collect();
     report.insert("errors_at_builtin_standard".into(), serde_json::Value::Array(misses));
+    // Raw per-crop scores, so `compare` can check int8 against fp32.
+    let tag = format!(
+        "trials_{}{}.json",
+        if a.flag("--int8") { "int8" } else { "fp32" },
+        if a.flag("--no-detector") { "_nodet" } else { "" }
+    );
+    if let Err(e) = std::fs::write(data.join(&tag), serde_json::to_string(&trials).unwrap_or_default()) {
+        eprintln!("write {tag}: {e}");
+    }
     let out = data.join("last_report.json");
     if let Err(e) = std::fs::write(&out, serde_json::to_string_pretty(&report).unwrap_or_default()) {
         eprintln!("write {}: {e}", out.display());
     } else {
         println!("full report (local, has file names): {}", out.display());
     }
-    println!(
-        "GATE (Standard: recall ≥ {}, FPR ≤ {}): {}",
-        pct(RECALL_GATE),
-        pct(FPR_GATE),
-        if pass { "PASS" } else { "FAIL" }
-    );
+    if provisional {
+        println!(
+            "GATE (provisional, Standard: FPR ≤ {}; recall not measured): {}",
+            pct(FPR_GATE),
+            if pass { "PROVISIONAL PASS" } else { "FAIL" }
+        );
+    } else {
+        println!(
+            "GATE (Standard: recall ≥ {}, FPR ≤ {}): {}",
+            pct(RECALL_GATE),
+            pct(FPR_GATE),
+            if pass { "PASS" } else { "FAIL" }
+        );
+    }
     std::process::exit(if pass { 0 } else { 1 });
+}
+
+/// `compare A.json B.json`: per-crop score drift between two recorded runs
+/// (e.g. `trials_fp32.json` vs `trials_int8.json`) and how often the final
+/// verdict differs per strictness. Works without an explicit set, which is
+/// how int8 is checked against fp32 when recall can't be measured.
+fn compare(a: &Args) {
+    let (Some(pa), Some(pb)) = (a.0.get(1), a.0.get(2)) else {
+        eprintln!("usage: blockit-eval compare A.json B.json");
+        std::process::exit(2);
+    };
+    let load = |p: &str| -> Vec<Trial> {
+        std::fs::read_to_string(p)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(|| {
+                eprintln!("blockit-eval: can't read {p}");
+                std::process::exit(2);
+            })
+    };
+    let (ta, tb) = (load(pa), load(pb));
+    if ta.len() != tb.len() {
+        eprintln!("blockit-eval: different trial counts ({} vs {})", ta.len(), tb.len());
+        std::process::exit(2);
+    }
+    let (mut de, mut dd) = (Vec::new(), Vec::new());
+    let (mut hi_a, mut hi_b) = (0u32, 0u32);
+    for (x, y) in ta.iter().zip(&tb) {
+        for (sx, sy) in x.scans.iter().zip(&y.scans) {
+            for (cx, cy) in sx.iter().zip(sy) {
+                de.push((cx.explicit - cy.explicit).abs() as f64);
+                hi_a += (cx.explicit >= 0.35) as u32;
+                hi_b += (cy.explicit >= 0.35) as u32;
+                if let (Some(px), Some(py)) = (cx.det, cy.det) {
+                    for k in 0..3 {
+                        dd.push((px[k] - py[k]).abs() as f64);
+                    }
+                }
+            }
+        }
+    }
+    let stats = |v: &mut Vec<f64>| -> String {
+        if v.is_empty() {
+            return "n/a".into();
+        }
+        v.sort_by(f64::total_cmp);
+        let n = v.len();
+        format!(
+            "mean {:.4}, p99 {:.4}, max {:.4} over {n}",
+            v.iter().sum::<f64>() / n as f64,
+            v[(n * 99 / 100).min(n - 1)],
+            v[n - 1]
+        )
+    };
+    println!("{} trials", ta.len());
+    println!("classifier explicit score |A-B|: {}", stats(&mut de));
+    println!("detector score |A-B| (both ran): {}", stats(&mut dd));
+    println!("crops with explicit ≥ 0.35: A {hi_a}, B {hi_b}");
+    for s in [Strictness::Relaxed, Strictness::Standard, Strictness::Strict] {
+        let t = Thresholds::for_strictness(s);
+        let (mut differ, mut ba, mut bb) = (0, 0, 0);
+        for (x, y) in ta.iter().zip(&tb) {
+            let (p, q) = (sweep::blocked_at(x, &t).is_some(), sweep::blocked_at(y, &t).is_some());
+            differ += (p != q) as u32;
+            ba += p as u32;
+            bb += q as u32;
+        }
+        println!("{s:?}: blocked A {ba}, B {bb}, verdict differs on {differ} trials");
+    }
 }
 
 /// Deterministic noise-ish frame (changes everywhere between seeds).
@@ -513,6 +612,7 @@ fn main() {
         Some("run") => run(&a),
         Some("bench") => bench(&a),
         Some("collect") => collect(&a),
+        Some("compare") => compare(&a),
         _ => {
             eprintln!("usage: blockit-eval run|bench|collect [options] (see tools/eval/README.md)");
             std::process::exit(2);

@@ -1,15 +1,17 @@
 //! blockit-agent: runs in each user session with no window. Watches the
 //! foreground context (process, title, browser URL, UI Automation text) and
-//! decides what to block, then covers it (overlay, S3). With `--pixels` it
-//! also scans the screen (DXGI capture → change gate → image classifier →
+//! decides what to block, then covers it (overlay, S3). Unless turned off
+//! (`performance.pixel_scan`, `--no-pixels`) it also scans the screen (DXGI capture → change gate → image classifier →
 //! detector, S4/S5). The service connection (config, events) arrives in S8;
 //! until then it logs verdicts to stderr and reads config from `--config`.
 //!
 //! Usage:
-//!   blockit-agent [--config FILE] [--verbose] [--pixels [--gpu] [--fp32]
-//!                 [--eager-detector]]           watch, cover and log; pixels
-//!                                               stay opt-in until the eval
-//!                                               gate passes (models/MODELS.md);
+//!   blockit-agent [--config FILE] [--verbose] [--no-pixels | --pixels]
+//!                 [--gpu] [--fp32] [--eager-detector]
+//!                                               watch, cover and log; pixel
+//!                                               scanning is on by default
+//!                                               (provisional gate, see
+//!                                               models/MODELS.md);
 //!                                               --eager-detector loads the
 //!                                               detector at start (peak RAM)
 //!   blockit-agent --probe [SECS]                wait SECS (default 3), then
@@ -203,7 +205,12 @@ fn main() {
         }
     };
     let mut agent = agent::Agent::new(ctx, checker, config, win::usage::local_clock);
-    let px = if flag("--pixels").is_some() {
+    // Pixel scanning is on by default (provisional gate, models/MODELS.md);
+    // `performance.pixel_scan: false` or `--no-pixels` turns it off,
+    // `--pixels` forces it on for testing.
+    let pixels_on = flag("--pixels").is_some()
+        || (agent.config().performance.pixel_scan && flag("--no-pixels").is_none());
+    let px = if pixels_on {
         // SAFETY: no arguments.
         let tid = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
         let opts = win::pixels::Options {
