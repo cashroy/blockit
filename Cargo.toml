@@ -1,11 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "tools/eval"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.92"
 publish = false
 
 # Every third-party version is pinned here (exact `=`) so builds are reproducible.
@@ -22,6 +22,12 @@ argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "p
 uuid = { version = "=1.29.3", features = ["serde"] }
 zeroize = "=1.9.2"
 windows-numerics = "=0.3.1"
+# ONNX Runtime, loaded at run time from our own onnxruntime.dll (never the old
+# copy in System32): no build-time download, no linking. API 24 = ORT 1.24,
+# the newest DirectML build on PyPI/NuGet.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "api-24"] }
+# Eval tool only (decode the eval set, write collected screens).
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 windows = { version = "=0.62.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct2D",

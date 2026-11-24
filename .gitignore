@@ -12,3 +12,6 @@
 .vscode/
 .idea/
 .claude/settings.local.json
+/tools/.venv/
+/models/*.dll
+/tools/models/downloads/

@@ -13,6 +13,7 @@
 
 use crate::agent::{self, Agent, POLL, Transition};
 use crate::win::overlay::{WM_APP_GEOMETRY, WM_APP_INPUT, WinOverlay, post_geometry};
+use crate::win::pixels::{PixelThread, WM_APP_PIXELS};
 use crate::win::usage::Usage;
 use blockit_core::platform::{ContextSource, Overlay, OverlayEvent};
 use std::cell::Cell;
@@ -120,8 +121,35 @@ fn drain<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay) {
     }
 }
 
+/// Pixel observations arrived: let the agent vote, then tell the scan
+/// thread whether to keep rescanning and at which strictness.
+fn pixels<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay, px: &PixelThread) {
+    let mut changed = false;
+    while let Ok(obs) = px.rx.try_recv() {
+        for t in agent.on_pixels(&obs, Instant::now()) {
+            changed = true;
+            handle(agent, overlay, Some(t));
+        }
+    }
+    sync_pixels(agent, px, changed);
+}
+
+fn sync_pixels<C: ContextSource>(agent: &Agent<C>, px: &PixelThread, changed: bool) {
+    use std::sync::atomic::Ordering;
+    px.shared.set_strictness(agent.strictness());
+    px.shared.rescan.store(agent.wants_rescan(), Ordering::Relaxed);
+    if changed {
+        px.shared.reset.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Run the watcher forever on the current thread.
-pub fn run<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay, verbose: bool) {
+pub fn run<C: ContextSource>(
+    agent: &mut Agent<C>,
+    overlay: &mut WinOverlay,
+    px: Option<&PixelThread>,
+    verbose: bool,
+) {
     let mut usage = Usage::new();
     let mut last_usage = Instant::now();
     // SAFETY: hook/timer setup on this thread, which runs the message loop.
@@ -171,6 +199,9 @@ pub fn run<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay, ver
                 } else if id == poll {
                     let t = agent.on_poll();
                     handle(agent, overlay, t);
+                    if let Some(px) = px {
+                        sync_pixels(agent, px, false);
+                    }
                     if overlay.is_active() {
                         let _ = overlay.refresh();
                     }
@@ -180,13 +211,15 @@ pub fn run<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay, ver
                         let u = usage.sample();
                         let s = agent.stats;
                         eprintln!(
-                            "[usage] cpu {:.3}% rss {:.1} MB | evals {} hook events {} text reads {} (avg {:.1} ms) errors {}",
+                            "[usage] cpu {:.3}% rss {:.1} MB private {:.1} MB | evals {} hook events {} text reads {} (avg {:.1} ms) pixel scans {} errors {}",
                             u.cpu_percent,
                             u.rss_mb,
+                            u.private_mb,
                             s.evaluations,
                             EVENTS.get(),
                             s.text_reads,
                             s.text_time.as_secs_f64() * 1000.0 / s.text_reads.max(1) as f64,
+                            s.pixel_scans,
                             s.errors,
                         );
                     }
@@ -201,6 +234,12 @@ pub fn run<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay, ver
             if msg.hwnd.is_invalid() && msg.message == WM_APP_INPUT {
                 overlay.handle_input();
                 drain(agent, overlay);
+                continue;
+            }
+            if msg.hwnd.is_invalid() && msg.message == WM_APP_PIXELS {
+                if let Some(px) = px {
+                    pixels(agent, overlay, px);
+                }
                 continue;
             }
             DispatchMessageW(&msg);

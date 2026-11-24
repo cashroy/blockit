@@ -7,12 +7,12 @@
 //! - [`domain`]: address-bar URL parsing + adult-domain blocklist (`lists/domains.txt`).
 //! - [`context`]: stages A–C (process, title, URL, UIA text) → [`context::Hit`].
 //! - [`hysteresis`]: N positives to block, M clean reads (+ hold time) to clear.
-//!
-//! Image models arrive in S5.
+//! - [`image`]: pixel classifier + detector cascade (ONNX Runtime), tiling, voting.
 
 pub mod context;
 pub mod domain;
 pub mod hysteresis;
+pub mod image;
 pub mod normalize;
 pub mod text;
 

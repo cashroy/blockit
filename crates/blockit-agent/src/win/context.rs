@@ -142,7 +142,7 @@ impl WinContext {
     }
 }
 
-fn exe_name_uncached(pid: u32) -> Option<String> {
+pub(crate) fn exe_name_uncached(pid: u32) -> Option<String> {
     // SAFETY: handle is closed before returning; buffer length is passed in.
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;

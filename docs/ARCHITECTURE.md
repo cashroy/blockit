@@ -5,7 +5,7 @@
 | Part | Choice | Why |
 |------|--------|-----|
 | Core (service + agent) | **Rust** | Native, no runtime/GC, ~10–30 MB RAM, direct Win32/WinRT access via the `windows` crate. |
-| ML inference | **ONNX Runtime** (`ort` crate), CPU + DirectML | Fast int8 inference, any GPU vendor. |
+| ML inference | **ONNX Runtime** (`ort` crate, loaded at run time from our own `onnxruntime.dll`), CPU by default + optional DirectML | Fast int8 inference, any GPU vendor. On an RX 560 DirectML was slower than 1 CPU thread for our small models, so it's a toggle. |
 | Settings / dashboard UI | **Tauri 2** (Rust + HTML/CSS) | Lets us reuse the cashroy.github.io CSS directly. Uses the system WebView2, ~5 MB installer. Fully closed when not open. |
 | Accounts / remote | **Supabase** (Auth + Postgres + Realtime + Edge Functions) | Free tier, no server to run. |
 | Website + partner dashboard | Static site (plain HTML/CSS/JS + supabase-js) on **Cloudflare Pages** | Free, deploys from a private GitHub repo, unlimited bandwidth. |
@@ -67,8 +67,9 @@ The Supabase anon key is safe to ship in the website and the app because all acc
 focus/title change ─► [A] title+process rules ─► [B] browser URL vs blocklist ─► [C] UIA text scorer
                                                                                      │
 DXGI frame (only if dirty rects) ─► GPU downscale ─► change gate (skip if <x% changed)
-        ├─► [F] classifier 224² (whole screen + large image tiles)
-        │        └─ score > T ─► [G] detector 320² ─► region boxes
+        ├─► [F] classifier 224² (changed image regions; whole-screen squares when ≥ 40% changed)
+        │        ├─ score ≥ sure ─► block
+        │        └─ score ≥ flag ─► [G] detector 320² (lazy-loaded) ─► confirmed: block · else "weak" (2 of 3 scans block)
         └─► [E] OCR on changed regions (rate-limited) ─► text scorer
                                                      │
                          decision engine (strictness, allowlist, schedule, hysteresis)

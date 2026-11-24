@@ -1,11 +1,15 @@
 //! blockit-agent: runs in each user session with no window. Watches the
 //! foreground context (process, title, browser URL, UI Automation text) and
-//! decides what to block, then covers it (overlay, S3). Screen capture
-//! arrives in S4, the service connection (config, events) in S8; until then
-//! it logs verdicts to stderr and reads config from `--config <file>`.
+//! decides what to block, then covers it (overlay, S3). With `--pixels` it
+//! also scans the screen (DXGI capture → change gate → image classifier →
+//! detector, S4/S5). The service connection (config, events) arrives in S8;
+//! until then it logs verdicts to stderr and reads config from `--config`.
 //!
 //! Usage:
-//!   blockit-agent [--config FILE] [--verbose]   watch, cover and log
+//!   blockit-agent [--config FILE] [--verbose] [--pixels [--gpu] [--fp32]]
+//!                                               watch, cover and log; pixels
+//!                                               stay opt-in until the eval
+//!                                               gate passes (models/MODELS.md)
 //!   blockit-agent --probe [SECS]                wait SECS (default 3), then
 //!                                               print one context reading
 //!   blockit-agent --demo [SECS] [--show-in-capture]
@@ -197,7 +201,25 @@ fn main() {
         }
     };
     let mut agent = agent::Agent::new(ctx, checker, config, win::usage::local_clock);
-    win::watcher::run(&mut agent, &mut overlay, verbose);
+    let px = if flag("--pixels").is_some() {
+        // SAFETY: no arguments.
+        let tid = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+        let opts = win::pixels::Options {
+            gpu: flag("--gpu").is_some() || agent.config().performance.use_gpu,
+            int8: flag("--fp32").is_none(),
+        };
+        match win::pixels::start(tid, opts, agent.strictness()) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                // Context checks still protect; say why pixels are off.
+                eprintln!("blockit-agent: pixel scan off: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    win::watcher::run(&mut agent, &mut overlay, px.as_ref(), verbose);
 }
 
 #[cfg(not(windows))]

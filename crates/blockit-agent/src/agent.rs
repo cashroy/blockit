@@ -6,12 +6,18 @@
 //! A blocked window stays covered when you switch away from it; it is only
 //! re-judged (and uncovered) once it is in front again and reads clean, or
 //! when it closes ([`Agent::forget`]).
+//!
+//! Pixels (S5) arrive separately from the scan thread as per-window
+//! observations ([`Agent::on_pixels`]). They have their own voter and
+//! hysteresis per window, so a clean title never uncovers an explicit image
+//! and a clean screen never uncovers a blocked URL.
 
 use blockit_core::config::{Config, Weekday};
-use blockit_core::event::Category;
+use blockit_core::event::{Category, Source};
 use blockit_core::platform::{CardText, ContextSource, Cover, ForegroundInfo, Overlay, WindowId};
 use blockit_detect::context::is_browser;
 use blockit_detect::hysteresis::{Change, Hysteresis, HysteresisConfig};
+use blockit_detect::image::{CropVerdict, Voter};
 use blockit_detect::{ContextChecker, Hit, Policy};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -27,6 +33,28 @@ pub const TEXT_RESCAN: Duration = Duration::from_secs(10);
 pub const MAX_TEXT_CHARS: usize = 20_000;
 /// More covered windows than this are not tracked (each costs two windows).
 const MAX_BLOCKED: usize = 16;
+/// Pixel verdicts: the voter already asked for agreement, so block at once;
+/// clear only after 3 clean scans and 3 s (the scan thread rescans a blocked
+/// screen every second, see [`Agent::wants_rescan`]).
+pub const PIXEL_HYSTERESIS: HysteresisConfig = HysteresisConfig {
+    block_after: 1,
+    clear_after: 3,
+    clear_hold: Duration::from_secs(3),
+};
+/// Voters of windows not seen by a scan for this long are dropped.
+const VOTER_TTL: Duration = Duration::from_secs(30);
+
+/// What one scan saw in one window (worst crop wins).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PixelObs {
+    pub window: WindowId,
+    pub exe: String,
+    pub verdict: CropVerdict,
+    /// Highest classifier explicit score in this window.
+    pub score: f32,
+    /// The detector confirmed it.
+    pub confirmed: bool,
+}
 
 /// What changed in the verdict after an evaluation.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +80,33 @@ struct Tracked {
     /// Last positive hit (what the card is about).
     hit: Option<Hit>,
     browser: bool,
+    pixels: Hysteresis,
+    pixel_hit: Option<Hit>,
+}
+
+impl Tracked {
+    fn new(browser: bool) -> Self {
+        Self {
+            hyst: Hysteresis::new(HysteresisConfig::CONTEXT),
+            hit: None,
+            browser,
+            pixels: Hysteresis::new(PIXEL_HYSTERESIS),
+            pixel_hit: None,
+        }
+    }
+
+    fn blocked(&self) -> bool {
+        self.hyst.is_blocked() || self.pixels.is_blocked()
+    }
+
+    /// What the card is about (context first: it names the site).
+    fn reason(&self) -> Option<Hit> {
+        if self.hyst.is_blocked() {
+            self.hit.or(self.pixel_hit)
+        } else {
+            self.pixel_hit.or(self.hit)
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -67,6 +122,8 @@ pub struct Agent<C> {
     settle_at: Option<Instant>,
     /// The foreground window plus every blocked window.
     windows: BTreeMap<WindowId, Tracked>,
+    /// Pixel voters per window, with when the window was last scanned.
+    voters: BTreeMap<WindowId, (Voter, Instant)>,
     /// Counters for `--verbose` / measurements.
     pub stats: Stats,
 }
@@ -77,6 +134,7 @@ pub struct Stats {
     pub text_reads: u64,
     pub text_time: Duration,
     pub errors: u64,
+    pub pixel_scans: u64,
 }
 
 /// Card wording for a hit. Kind, short, never shaming.
@@ -108,6 +166,7 @@ impl<C: ContextSource> Agent<C> {
             last_text: None,
             settle_at: None,
             windows: BTreeMap::new(),
+            voters: BTreeMap::new(),
             stats: Stats::default(),
         }
     }
@@ -129,9 +188,9 @@ impl<C: ContextSource> Agent<C> {
     pub fn covers(&self) -> Vec<Cover> {
         self.windows
             .iter()
-            .filter(|(_, t)| t.hyst.is_blocked())
+            .filter(|(_, t)| t.blocked())
             .filter_map(|(w, t)| {
-                let hit = t.hit?;
+                let hit = t.reason()?;
                 Some(Cover::BlockCard {
                     window: *w,
                     browser: t.browser,
@@ -144,6 +203,81 @@ impl<C: ContextSource> Agent<C> {
     /// A covered window closed: drop its state.
     pub fn forget(&mut self, window: WindowId) {
         self.windows.remove(&window);
+        self.voters.remove(&window);
+    }
+
+    /// Effective strictness now (the scan thread picks thresholds from it).
+    pub fn strictness(&self) -> blockit_core::config::Strictness {
+        let (day, minute) = (self.clock)();
+        self.config.effective_strictness(day, minute)
+    }
+
+    /// Some window is covered because of pixels: the scan thread should keep
+    /// rescanning the screen (a static screen yields no new frames, so it
+    /// would never see that the explicit image is gone).
+    pub fn wants_rescan(&self) -> bool {
+        self.windows.values().any(|t| t.pixels.is_blocked())
+    }
+
+    /// Results of one screen scan, one entry per window it looked at.
+    pub fn on_pixels(&mut self, obs: &[PixelObs], now: Instant) -> Vec<Transition> {
+        self.stats.pixel_scans += 1;
+        self.voters
+            .retain(|_, (_, seen)| now.duration_since(*seen) < VOTER_TTL);
+        let mut out = Vec::new();
+        for o in obs {
+            if self.config.allowlist.allows_app(&o.exe) {
+                continue;
+            }
+            let (voter, seen) = self
+                .voters
+                .entry(o.window)
+                .or_insert_with(|| (Voter::default(), now));
+            *seen = now;
+            let positive = voter.push(o.verdict);
+            let blocked_count = self.windows.values().filter(|t| t.blocked()).count();
+            if let std::collections::btree_map::Entry::Vacant(e) = self.windows.entry(o.window) {
+                if !positive || blocked_count >= MAX_BLOCKED {
+                    continue; // nothing to track for a clean background window
+                }
+                e.insert(Tracked::new(is_browser(&o.exe)));
+            }
+            let Some(t) = self.windows.get_mut(&o.window) else {
+                continue;
+            };
+            let was_blocked = t.blocked();
+            let hit = Hit {
+                category: Category::ExplicitImage,
+                source: if o.confirmed {
+                    Source::Detector
+                } else {
+                    Source::Classifier
+                },
+                score: o.score,
+            };
+            if positive {
+                t.pixel_hit = Some(hit);
+            }
+            match t.pixels.observe(positive, now) {
+                Some(Change::Blocked) if !was_blocked => out.push(Transition::Blocked {
+                    window: o.window,
+                    hit,
+                    app: o.exe.clone(),
+                    browser: t.browser,
+                }),
+                Some(Change::Cleared) => {
+                    t.pixel_hit = None;
+                    if let Some(v) = self.voters.get_mut(&o.window) {
+                        v.0.reset();
+                    }
+                    if !t.blocked() {
+                        out.push(Transition::Cleared { window: o.window });
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
     }
 
     fn evaluate(&mut self, now: Instant) -> Option<Transition> {
@@ -205,27 +339,20 @@ impl<C: ContextSource> Agent<C> {
         // The window we just left keeps its state only if it is covered.
         if let Some(prev) = self.last.as_ref().map(|l| l.window)
             && prev != window
-            && self
-                .windows
-                .get(&prev)
-                .is_some_and(|t| !t.hyst.is_blocked())
+            && self.windows.get(&prev).is_some_and(|t| !t.blocked())
         {
             self.windows.remove(&prev);
         }
         self.last = Some(fg);
 
-        let blocked_count = self
+        let blocked_count = self.windows.values().filter(|t| t.blocked()).count();
+        let t = self
             .windows
-            .values()
-            .filter(|t| t.hyst.is_blocked())
-            .count();
-        let t = self.windows.entry(window).or_insert_with(|| Tracked {
-            hyst: Hysteresis::new(HysteresisConfig::CONTEXT),
-            hit: None,
-            browser,
-        });
+            .entry(window)
+            .or_insert_with(|| Tracked::new(browser));
         t.browser = browser;
         let was_blocked = t.hyst.is_blocked();
+        let pixel_blocked = t.pixels.is_blocked();
         if !was_blocked && hit.is_some() && blocked_count >= MAX_BLOCKED {
             return None;
         }
@@ -234,6 +361,8 @@ impl<C: ContextSource> Agent<C> {
             t.hit = hit;
         }
         match t.hyst.observe(hit.is_some(), now) {
+            // Already covered because of pixels: nothing new to draw.
+            Some(Change::Blocked) if pixel_blocked => None,
             Some(Change::Blocked) => Some(Transition::Blocked {
                 window,
                 hit: hit?,
@@ -242,7 +371,8 @@ impl<C: ContextSource> Agent<C> {
             }),
             Some(Change::Cleared) => {
                 t.hit = None;
-                Some(Transition::Cleared { window })
+                // Stays covered while the pixels say so.
+                (!pixel_blocked).then_some(Transition::Cleared { window })
             }
             None => match (old, hit) {
                 (Some(o), Some(h))
@@ -433,6 +563,86 @@ mod tests {
         set(&ctx, "vlc.exe", "gangbang.mp4", None, "");
         a.on_change();
         assert_eq!(ctx.0.borrow().text_reads, 1);
+    }
+
+    fn obs(window: u64, exe: &str, verdict: CropVerdict) -> PixelObs {
+        PixelObs {
+            window: WindowId(window),
+            exe: exe.into(),
+            verdict,
+            score: 0.9,
+            confirmed: verdict == CropVerdict::Positive,
+        }
+    }
+
+    #[test]
+    fn pixels_block_vote_and_clear() {
+        use CropVerdict::*;
+        let (mut a, ctx) = agent();
+        let t0 = Instant::now();
+        set(&ctx, "notepad.exe", "notes", None, "");
+        assert_eq!(a.evaluate(t0), None);
+        // One weak scan of a background window: nothing.
+        assert!(a.on_pixels(&[obs(7, "chrome.exe", Weak)], t0).is_empty());
+        assert!(!a.wants_rescan());
+        // A second weak scan inside the vote window: blocked (classifier).
+        let t = a.on_pixels(&[obs(7, "chrome.exe", Weak)], t0 + 500 * MS);
+        assert!(matches!(
+            &t[..],
+            [Transition::Blocked {
+                window: WindowId(7),
+                hit: Hit { category: Category::ExplicitImage, source: Source::Classifier, .. },
+                browser: true,
+                ..
+            }]
+        ));
+        assert!(a.wants_rescan());
+        assert!(matches!(
+            &a.covers()[0],
+            Cover::BlockCard { window: WindowId(7), text, .. } if text.heading == "Explicit content blocked."
+        ));
+        // Context evaluations of the foreground window don't uncover it.
+        for i in 1..4 {
+            assert_eq!(a.evaluate(t0 + i * 1000 * MS), None);
+        }
+        assert_eq!(a.covers().len(), 1);
+        // Three clean scans, the last after the hold: cleared.
+        for i in 0..2 {
+            let at = t0 + (1000 + i * 1000) * MS;
+            assert!(a.on_pixels(&[obs(7, "chrome.exe", Clean)], at).is_empty());
+        }
+        let t = a.on_pixels(&[obs(7, "chrome.exe", Clean)], t0 + 4000 * MS);
+        assert_eq!(t, vec![Transition::Cleared { window: WindowId(7) }]);
+        assert!(a.covers().is_empty());
+        assert!(!a.wants_rescan());
+    }
+
+    #[test]
+    fn pixels_respect_allowlist_and_keep_context_blocks() {
+        use CropVerdict::*;
+        let ctx = FakeCtx::default();
+        let clock: Clock = || (Weekday::Mon, 12 * 60);
+        let mut cfg = Config::default();
+        cfg.allowlist.apps.push("anatomy.exe".into());
+        let mut a = Agent::new(ctx.clone(), ContextChecker::builtin(), cfg, clock);
+        let t0 = Instant::now();
+        assert!(a.on_pixels(&[obs(3, "anatomy.exe", Positive)], t0).is_empty());
+        // A context block (domain) isn't cleared by clean pixel scans...
+        set(&ctx, "chrome.exe", "Pornhub", Some("pornhub.com"), "");
+        assert!(a.evaluate(t0).is_some());
+        for i in 0..5 {
+            let at = t0 + i * 2000 * MS;
+            assert!(a.on_pixels(&[obs(1, "chrome.exe", Clean)], at).is_empty());
+        }
+        assert_eq!(a.covers().len(), 1);
+        // ...and a positive scan on it isn't announced twice.
+        let at = t0 + 11 * 1000 * MS;
+        assert!(a.on_pixels(&[obs(1, "chrome.exe", Positive)], at).is_empty());
+        // When the page turns clean, the pixel verdict keeps it covered.
+        set(&ctx, "chrome.exe", "Weather", Some("bbc.co.uk/weather"), "sunny");
+        assert_eq!(a.evaluate(at + 100 * MS), None);
+        assert_eq!(a.evaluate(at + 1500 * MS), None);
+        assert_eq!(a.covers().len(), 1);
     }
 
     #[test]
