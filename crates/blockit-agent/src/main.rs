@@ -6,7 +6,8 @@
 //! each user session and talks to it over the named pipe (`win::ipc`):
 //! config comes from the service, blocks / recall samples / usage go to it,
 //! and the agent restarts a stopped service. Verdicts are still logged to
-//! stderr (nowhere when the service started us) for development.
+//! stderr for development; when the service started us (`--managed`) that
+//! goes to `%LOCALAPPDATA%\blockit\agent.log` (`agent.verbose` there = verbose).
 //!
 //! Usage:
 //!   blockit-agent [--managed] [--verbose] [--no-pixels | --pixels]
@@ -107,7 +108,8 @@ fn main() {
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |f: &str| args.iter().position(|a| a == f);
-    let verbose = flag("--verbose").is_some();
+    let verbose_file = flag("--managed").is_some() && win::log_to_file();
+    let verbose = verbose_file || flag("--verbose").is_some();
     // Physical pixels everywhere (window bounds, overlay placement, card DPI).
     win::dpi_aware();
 

@@ -42,7 +42,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId,
-    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, WaitNamedPipeW,
+    GetNamedPipeServerSessionId, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, WaitNamedPipeW,
 };
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::Threading::{
@@ -270,6 +270,16 @@ impl Pipe {
         // SAFETY: out-pointer to a local.
         unsafe { GetNamedPipeServerProcessId(self.h, &mut pid) }.map_err(win_io)?;
         Ok(pid)
+    }
+
+    /// Session of the server (client side), read from the pipe itself: a
+    /// user can't open a SYSTEM service's process, so `process_session`
+    /// on [`Pipe::server_pid`] fails with access denied.
+    pub fn server_session(&self) -> io::Result<u32> {
+        let mut s = 0;
+        // SAFETY: out-pointer to a local.
+        unsafe { GetNamedPipeServerSessionId(self.h, &mut s) }.map_err(win_io)?;
+        Ok(s)
     }
 
     /// Write one frame, giving up after `timeout_ms` (a hung peer).

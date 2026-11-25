@@ -140,12 +140,13 @@ fn wake(s: &Shared) {
 /// The server must be the service: a session-0 process, or (dev) our own
 /// `blockit-service.exe` next to this exe.
 fn trusted(p: &Pipe) -> bool {
+    // From the pipe, not the process: users can't open the SYSTEM service.
+    if p.server_session().ok() == Some(0) {
+        return true;
+    }
     let Ok(pid) = p.server_pid() else {
         return false;
     };
-    if process_session(pid) == Some(0) {
-        return true;
-    }
     let sibling = std::env::current_exe()
         .ok()
         .map(|e| e.with_file_name("blockit-service.exe"));

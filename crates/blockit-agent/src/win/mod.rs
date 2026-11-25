@@ -35,6 +35,35 @@ pub fn ensure_message_queue() {
     }
 }
 
+/// Agents the service starts have no console, so their stderr went nowhere.
+/// Send it to `%LOCALAPPDATA%\blockit\agent.log` (started fresh each run,
+/// the previous run kept as `agent.old.log`). Same content as the console:
+/// never titles, URLs or screen text. Returns `true` when an `agent.verbose`
+/// file sits next to it (turns on `--verbose` without a new command line).
+pub fn log_to_file() -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
+    let Some(dir) =
+        std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("blockit"))
+    else {
+        return false;
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    let log = dir.join("agent.log");
+    let _ = std::fs::rename(&log, dir.join("agent.old.log"));
+    if let Ok(f) = std::fs::File::create(&log) {
+        // Rust's stderr looks the handle up on every write, so this
+        // redirects `eprintln!` too. The file stays open for the process.
+        let f = std::mem::ManuallyDrop::new(f);
+        // SAFETY: valid handle that is never closed.
+        unsafe {
+            let _ = SetStdHandle(STD_ERROR_HANDLE, HANDLE(f.as_raw_handle()));
+        }
+    }
+    dir.join("agent.verbose").exists()
+}
+
 /// Current foreground window as a raw id.
 pub fn foreground_window() -> u64 {
     // SAFETY: no arguments.
