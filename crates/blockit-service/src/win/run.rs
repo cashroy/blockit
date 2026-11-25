@@ -10,7 +10,7 @@
 
 use crate::slog;
 use crate::state::{ConfigFile, EventLog, Hung, RecallStore, Record, Watch, redact, unix_ms};
-use crate::win::launch::{Child, KILLED_HUNG, Launcher};
+use crate::win::launch::{Child, KILLED_HUNG, Launcher, adopt, running_agents};
 use blockit_core::config::Config;
 use blockit_core::ipc::{
     AGENT_EXIT_RESTART, AgentToService, PIPE_NAME, PROTOCOL_VERSION, ServiceToAgent,
@@ -140,8 +140,12 @@ pub fn run(ctx: Arc<Ctx>) {
             .spawn(move || accept_loop(ctx))
             .ok()
     };
+    if ctx.launch {
+        adopt_running(&ctx);
+    }
     let mut last_sessions: Option<Instant> = None;
     let mut last_config = Instant::now();
+    let mut first = true;
     loop {
         let mut handles = vec![ctx.stop.raw(), ctx.wake.raw()];
         handles.extend(
@@ -151,7 +155,9 @@ pub fn run(ctx: Arc<Ctx>) {
                 .filter_map(|s| s.child.as_ref().map(Child::raw))
                 .take(60),
         );
-        let w = wait_any(&handles, TICK_MS);
+        // First pass at once: start agents without waiting a tick.
+        let w = wait_any(&handles, if first { 0 } else { TICK_MS });
+        first = false;
         if ctx.stop.is_set() {
             break;
         }
@@ -179,6 +185,25 @@ pub fn run(ctx: Arc<Ctx>) {
         let _ = t.join();
     }
     slog!("blockit-service stopped");
+}
+
+/// Agents still running from before this service process started (a stop
+/// or crash leaves them protecting): watch them instead of starting a
+/// second agent in the same session. They reconnect within seconds.
+fn adopt_running(ctx: &Ctx) {
+    let found = running_agents(&ctx.agent_exe);
+    let mut st = ctx.lock();
+    let now = Instant::now();
+    for (session, child) in found {
+        let slot = st.slots.entry(session).or_default();
+        if slot.child.is_some() {
+            // Two in one session: keep the first, the other is refused.
+            continue;
+        }
+        slog!("adopted running agent in session {session} (pid {})", child.pid);
+        slot.watch.launched(child.pid, now);
+        slot.child = Some(child);
+    }
 }
 
 /// Reap exited agents, follow sessions, (re)launch, kill hung agents.
@@ -426,12 +451,29 @@ fn serve(ctx: &Ctx, pipe: Arc<Pipe>) {
             .iter()
             .find(|(_, s)| s.watch.pid == Some(pid))
             .map(|(k, _)| *k);
+        let genuine = || process_image(pid).is_some_and(|p| same_path(&p, &ctx.agent_exe));
         let session = match ours {
             Some(s) => Some(s),
-            None if !ctx.launch
-                && process_image(pid).is_some_and(|p| same_path(&p, &ctx.agent_exe)) =>
+            // `--no-launch`: any genuine agent may connect.
+            None if !ctx.launch && genuine() => Some(session),
+            // Our agent exe that we didn't start (it outlived an earlier
+            // service process): adopt it if its session has none of ours.
+            None if genuine()
+                && st
+                    .slots
+                    .get(&session)
+                    .is_none_or(|s| s.child.is_none() && s.conn.is_none()) =>
             {
-                Some(session)
+                match adopt(pid) {
+                    Some(child) => {
+                        slog!("adopted agent in session {session} (pid {pid})");
+                        let slot = st.slots.entry(session).or_default();
+                        slot.watch.launched(pid, Instant::now());
+                        slot.child = Some(child);
+                        Some(session)
+                    }
+                    None => None,
+                }
             }
             None => None,
         };

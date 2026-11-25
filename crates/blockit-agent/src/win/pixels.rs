@@ -127,6 +127,11 @@ pub struct Shared {
     pub reset: AtomicBool,
     /// Game window in front (game mode), 0 = none.
     game: AtomicU64,
+    /// The watcher has worked out the modes (game/stream/battery) once.
+    /// Until then the scan thread takes no frames: an agent started (or
+    /// restarted by the service's watchdog) while a game is in front must
+    /// not scan the game at full rate before game mode is known.
+    modes_ready: AtomicBool,
     pub battery: AtomicBool,
     /// `--verbose`: log each game check (time + duration) for lining up
     /// with frame-time traces.
@@ -150,6 +155,7 @@ impl Shared {
     }
     pub fn set_game(&self, window: Option<WindowId>) {
         self.game.store(window.map_or(0, |w| w.0), Ordering::Relaxed);
+        self.modes_ready.store(true, Ordering::Release);
     }
     pub fn game(&self) -> Option<WindowId> {
         match self.game.load(Ordering::Relaxed) {
@@ -488,6 +494,10 @@ impl<'a> Scan<'a> {
         let mut last_trim = Instant::now();
         let mut next_game_check: Option<Instant> = None;
         loop {
+            if !self.shared.modes_ready.load(Ordering::Acquire) {
+                std::thread::sleep(GAME_TICK);
+                continue;
+            }
             let t0 = Instant::now();
             let t = Thresholds::for_strictness(self.shared.strictness());
             if let Some(game) = self.shared.game() {

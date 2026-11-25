@@ -11,7 +11,7 @@
 //! resumes it, so the agent can't connect to the pipe before the service
 //! knows it launched that pid.
 
-use blockit_core::pipe::{process_session, wide};
+use blockit_core::pipe::{process_image, process_session, same_path, wide};
 use std::io;
 use std::path::Path;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, STILL_ACTIVE};
@@ -20,10 +20,15 @@ use windows::Win32::System::RemoteDesktop::{
     WTS_SESSION_INFOW, WTSActive, WTSConnected, WTSDisconnected, WTSEnumerateSessionsW,
     WTSFreeMemory, WTSQueryUserToken,
 };
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+    TH32CS_SNAPPROCESS,
+};
 use windows::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW,
-    CreateProcessW, GetExitCodeProcess, PROCESS_INFORMATION, ResumeThread, STARTUPINFOW,
-    TerminateProcess,
+    CreateProcessW, GetExitCodeProcess, OpenProcess, PROCESS_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, ResumeThread,
+    STARTUPINFOW, TerminateProcess,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -199,6 +204,56 @@ impl Launcher {
             thread: pi.hThread,
         })
     }
+}
+
+/// Take over an agent we didn't start (it outlived a previous service
+/// process: a plain stop or a crash leaves agents protecting).
+pub fn adopt(pid: u32) -> Option<Child> {
+    // SAFETY: plain open; the handle is owned by the returned Child.
+    let h = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE,
+            false,
+            pid,
+        )
+    }
+    .ok()?;
+    let c = Child { process: h, pid };
+    c.exit_code().is_none().then_some(c)
+}
+
+/// Running copies of `exe` (by full path), with their sessions.
+pub fn running_agents(exe: &Path) -> Vec<(u32, Child)> {
+    let mut out = Vec::new();
+    let name = exe
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    // SAFETY: snapshot handle closed below; entry has dwSize set.
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return out;
+        };
+        let mut e = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut ok = Process32FirstW(snap, &mut e).is_ok();
+        while ok {
+            let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(0);
+            let exe_name = String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase();
+            let pid = e.th32ProcessID;
+            if exe_name == name
+                && process_image(pid).is_some_and(|p| same_path(&p, exe))
+                && let (Some(session), Some(child)) = (process_session(pid), adopt(pid))
+            {
+                out.push((session, child));
+            }
+            ok = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    out
 }
 
 fn user_sessions() -> Vec<u32> {
