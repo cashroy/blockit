@@ -78,10 +78,16 @@ pub const OCR_MAX_REGIONS: usize = 3;
 /// Re-read OCR-blocked windows this often (to notice the text is gone).
 const OCR_RESCAN: Duration = Duration::from_millis(2000);
 /// Free the OCR engine after this long unused.
-const OCR_IDLE: Duration = Duration::from_secs(60);
-/// Biggest rect OCR reads at once (full-res screen px).
+const OCR_IDLE: Duration = Duration::from_secs(20);
+/// Biggest rect OCR reads per region (full-res screen px), in tiles of
+/// at most `OCR_TILE_*` that overlap by `OCR_OVERLAP` (so a line cut by one
+/// tile edge is whole in the next), at most `OCR_MAX_TILES` per pass.
 const OCR_MAX_W: u32 = 1920;
 const OCR_MAX_H: u32 = 1080;
+const OCR_TILE_W: u32 = 960;
+const OCR_TILE_H: u32 = 540;
+const OCR_OVERLAP: u32 = 32;
+const OCR_MAX_TILES: usize = 8;
 /// OCR candidates smaller than this (screen px) hold no readable line.
 const OCR_MIN_W: u32 = 40;
 const OCR_MIN_H: u32 = 14;
@@ -122,6 +128,9 @@ pub struct Shared {
     /// Game window in front (game mode), 0 = none.
     game: AtomicU64,
     pub battery: AtomicBool,
+    /// `--verbose`: log each game check (time + duration) for lining up
+    /// with frame-time traces.
+    pub verbose: AtomicBool,
     pub ocr: AtomicBool,
     /// Windows covered because of OCR text (re-read to see it go).
     pub ocr_windows: Mutex<Vec<u64>>,
@@ -180,6 +189,14 @@ pub fn start(main_tid: u32, opts: Options, strictness: Strictness) -> Result<Pix
     std::thread::Builder::new()
         .name("pixels".into())
         .spawn(move || {
+            // Below normal: model loads and scans never compete with a game
+            // or the encoder for a core (Windows still boosts a starved
+            // thread, so scanning never stops for good).
+            // SAFETY: pseudo handle for this thread.
+            unsafe {
+                use windows::Win32::System::Threading::{SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            }
             let dev = Device {
                 gpu: opts.gpu,
                 threads: 1,
@@ -315,6 +332,35 @@ fn union(a: Rect, b: Rect) -> Rect {
     }
 }
 
+/// Cut an OCR region (capped at `OCR_MAX_*`) into overlapping tiles.
+fn ocr_tiles(r: Rect) -> Vec<Rect> {
+    let (w, h) = (r.w.min(OCR_MAX_W), r.h.min(OCR_MAX_H));
+    // Even split into ceil(len / tile) parts, each grown by half the
+    // overlap at inner edges.
+    let step = |len: u32, tile: u32| -> Vec<(u32, u32)> {
+        let n = len.div_ceil(tile).max(1);
+        (0..n)
+            .map(|i| {
+                let a = (i * len / n).saturating_sub(if i > 0 { OCR_OVERLAP / 2 } else { 0 });
+                let b = ((i + 1) * len / n + if i + 1 < n { OCR_OVERLAP / 2 } else { 0 }).min(len);
+                (a, b - a)
+            })
+            .collect()
+    };
+    let mut out = Vec::new();
+    for (y, th) in step(h, OCR_TILE_H) {
+        for (x, tw) in step(w, OCR_TILE_W) {
+            out.push(Rect {
+                x: r.x + x as i32,
+                y: r.y + y as i32,
+                w: tw,
+                h: th,
+            });
+        }
+    }
+    out
+}
+
 /// CPU time of the calling thread (kernel + user).
 fn thread_cpu() -> Duration {
     let (mut c, mut e, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
@@ -445,18 +491,38 @@ impl<'a> Scan<'a> {
             let t0 = Instant::now();
             let t = Thresholds::for_strictness(self.shared.strictness());
             if let Some(game) = self.shared.game() {
-                // Game mode: no duplication at all between checks.
-                if scanner.take().is_some() {
+                // Game mode: no duplication at all between checks (the
+                // device and textures stay, so a check costs no new RAM).
+                if next_game_check.is_none() {
+                    if let Some(sc) = scanner.as_mut() {
+                        sc.capture().release();
+                    }
                     self.deferred = None;
                     self.candidates.clear();
                     self.pending_map = None;
                     trim_working_set();
                 }
                 let due = *next_game_check.get_or_insert(t0 + GAME_FIRST_CHECK);
-                if t0 >= due {
+                if t0 >= due
+                    && let Some(sc) = scanner.as_mut()
+                {
                     next_game_check = Some(t0 + game_check_every(self.shared.strictness()));
                     self.shared.stats.game_checks.fetch_add(1, Ordering::Relaxed);
-                    match self.game_check(game, &t) {
+                    let had_detector = self.pipeline.detector_loaded().is_some();
+                    let tc = Instant::now();
+                    let r = self.game_check(sc.capture(), game, &t);
+                    sc.capture().release();
+                    if self.shared.verbose.load(Ordering::Relaxed) {
+                        eprintln!(
+                            "[{}] game check {:.1} ms",
+                            crate::now_ms(),
+                            tc.elapsed().as_secs_f64() * 1000.0
+                        );
+                    }
+                    if !had_detector && self.pipeline.detector_loaded().is_some() {
+                        trim_working_set();
+                    }
+                    match r {
                         Ok(obs) if !obs.is_empty() => {
                             if !self.send(ScanMsg::Pixels(obs)) {
                                 return;
@@ -470,7 +536,11 @@ impl<'a> Scan<'a> {
                 std::thread::sleep(GAME_TICK);
                 continue;
             }
-            next_game_check = None;
+            if next_game_check.take().is_some()
+                && let Some(sc) = scanner.as_mut()
+            {
+                sc.reset(None); // back from a game: look at everything
+            }
             let Some(sc) = scanner.as_mut() else {
                 match new_scanner() {
                     Ok(s) => {
@@ -678,24 +748,22 @@ impl<'a> Scan<'a> {
         }
     }
 
-    /// Game mode: duplicate the game's monitor only, take one frame,
-    /// classify it whole, release everything.
-    fn game_check(&mut self, game: WindowId, t: &Thresholds) -> Result<Vec<PixelObs>, String> {
+    /// Game mode: duplicate the game's monitor only, take one frame and
+    /// classify it whole. The caller releases the duplication right after.
+    fn game_check(
+        &mut self,
+        cap: &mut DxgiCapture,
+        game: WindowId,
+        t: &Thresholds,
+    ) -> Result<Vec<PixelObs>, String> {
         let hwnd = HWND(game.0 as usize as *mut _);
         let Some(r) = window_rect(hwnd) else {
             return Ok(Vec::new());
         };
-        let mut cap = DxgiCapture::new(DxgiOptions {
-            only_at: Some(centre(r)),
-            ..DxgiOptions::default()
-        })
-        .map_err(|e| e.to_string())?;
-        let id = cap
-            .monitors()
-            .map_err(|e| e.to_string())?
-            .first()
-            .map(|m| m.id)
-            .ok_or("no monitor")?;
+        let (x, y) = centre(r);
+        let Some(id) = cap.monitor_at(x, y) else {
+            return Ok(Vec::new());
+        };
         let mut result = None;
         for _ in 0..6 {
             if let Some(frame) = cap.next_frame(id, Duration::from_millis(50)).map_err(|e| e.to_string())? {
@@ -709,7 +777,6 @@ impl<'a> Scan<'a> {
                 break;
             }
         }
-        drop(cap); // release the duplication before anything else
         // Leftover crops would need this frame later: not in a game.
         while self.pipeline.has_pending() {
             if self.pipeline.scan_pending(t).map_err(|e| e.to_string())?.is_none() {
@@ -778,15 +845,26 @@ impl<'a> Scan<'a> {
         }
         let mut texts: Vec<(WindowId, String, String)> = Vec::new();
         let mut regions = 0;
+        let mut tiles_left = OCR_MAX_TILES;
+        // The engine just loaded: drop its load-time pages after this pass.
+        let mut fresh = false;
+        // Big regions are read as tiles, one at a time: a whole 1080p crop
+        // goes through ~4 copies on its way into the engine (~30 MB peak).
+        let jobs: Vec<(WindowId, u32, Rect)> = jobs
+            .into_iter()
+            .take(OCR_MAX_REGIONS + rescan.len().min(OCR_MAX_REGIONS))
+            .flat_map(|(id, pid, r)| ocr_tiles(r).into_iter().map(move |t| (id, pid, t)))
+            .collect();
+        let mut counted: Vec<Rect> = Vec::new();
         for (id, pid, rect) in jobs {
-            if regions >= OCR_MAX_REGIONS + rescan.len().min(OCR_MAX_REGIONS) {
+            if tiles_left == 0 {
                 break;
             }
             let exe = self.exe(pid);
             if is_browser(&exe) {
                 continue; // URL + UIA text cover browsers
             }
-            match cap.read_full(rect, OCR_MAX_W, OCR_MAX_H, &mut self.crop) {
+            match cap.read_full(rect, OCR_TILE_W + OCR_OVERLAP, OCR_TILE_H + OCR_OVERLAP, &mut self.crop) {
                 Ok(true) => {}
                 Ok(false) => continue,
                 Err(e) => {
@@ -796,7 +874,10 @@ impl<'a> Scan<'a> {
             }
             if self.ocr.is_none() {
                 match WinOcr::new() {
-                    Ok(o) => self.ocr = Some(o),
+                    Ok(o) => {
+                        self.ocr = Some(o);
+                        fresh = true;
+                    }
                     Err(e) => {
                         eprintln!("blockit-agent: OCR off: {e}");
                         self.ocr_failed = true;
@@ -806,7 +887,11 @@ impl<'a> Scan<'a> {
             }
             let Some(ocr) = self.ocr.as_mut() else { return out };
             self.ocr_used = now;
-            regions += 1;
+            tiles_left -= 1;
+            if !counted.iter().any(|c| intersects(*c, rect)) {
+                regions += 1;
+            }
+            counted.push(rect);
             let view = ImageView {
                 width: self.crop.width,
                 height: self.crop.height,
@@ -854,9 +939,13 @@ impl<'a> Scan<'a> {
                 score: s.explicit_score().max(s.suggestive_score()),
             });
         }
-        // Keep the crop buffer small between passes.
-        if self.crop.data.capacity() > 2 << 20 {
-            self.crop.data = Vec::new();
+        // No buffers kept between passes.
+        self.crop.data = Vec::new();
+        if let Some(o) = self.ocr.as_mut() {
+            o.release_buffers();
+        }
+        if fresh {
+            trim_working_set();
         }
         out
     }
@@ -914,6 +1003,22 @@ mod tests {
 
     fn r(x: i32, y: i32, w: u32, h: u32) -> Rect {
         Rect { x, y, w, h }
+    }
+
+    #[test]
+    fn ocr_tiles_cover_with_overlap() {
+        assert_eq!(ocr_tiles(r(5, 5, 400, 100)), vec![r(5, 5, 400, 100)]);
+        let t = ocr_tiles(r(0, 0, 1920, 1080));
+        assert_eq!(t.len(), 4, "2 across × 2 down");
+        let (mw, mh) = (OCR_TILE_W + OCR_OVERLAP / 2, OCR_TILE_H + OCR_OVERLAP / 2);
+        assert!(t.iter().all(|x| x.w <= mw && x.h <= mh));
+        let right = t.iter().map(|x| x.x + x.w as i32).max().unwrap();
+        let bottom = t.iter().map(|x| x.y + x.h as i32).max().unwrap();
+        assert_eq!((right, bottom), (1920, 1080));
+        // Neighbours overlap, so a line on a seam is whole in one of them.
+        assert_eq!(t[1].x, 960 - OCR_OVERLAP as i32 / 2);
+        // Capped: a 4K region reads its first 1920×1080 only.
+        assert_eq!(ocr_tiles(r(0, 0, 3840, 2160)).len(), 4);
     }
 
     #[test]

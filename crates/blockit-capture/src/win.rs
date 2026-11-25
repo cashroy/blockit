@@ -50,17 +50,11 @@ use windows::core::Interface;
 pub struct DxgiOptions {
     /// Downscale (by powers of two) until the image is at most this wide.
     pub max_width: u32,
-    /// Only duplicate the monitor containing this screen point (Game mode's
-    /// one-frame check: leave the other monitors alone).
-    pub only_at: Option<(i32, i32)>,
 }
 
 impl Default for DxgiOptions {
     fn default() -> Self {
-        Self {
-            max_width: 1024,
-            only_at: None,
-        }
+        Self { max_width: 1024 }
     }
 }
 
@@ -436,11 +430,6 @@ impl DxgiCapture {
                     w: (r.right - r.left).max(0) as u32,
                     h: (r.bottom - r.top).max(0) as u32,
                 };
-                if let Some((px, py)) = opts.only_at
-                    && !(px >= r.left && px < r.right && py >= r.top && py < r.bottom)
-                {
-                    continue;
-                }
                 let dup = duplicate(&output, &device)?;
                 outputs.push(Output {
                     info: MonitorInfo {
@@ -465,6 +454,29 @@ impl DxgiCapture {
             return Err(PlatformError::Unsupported("no desktop outputs".into()));
         }
         Ok(Self { outputs, opts })
+    }
+
+    /// Drop every monitor's duplication but keep the devices and textures
+    /// (Game mode: duplication can stop a fullscreen game from using
+    /// independent flip; making a new device per check costs ~30 MB of
+    /// transient RAM). The next [`ScreenCapture::next_frame`] of a monitor
+    /// duplicates it again.
+    pub fn release(&mut self) {
+        for o in &mut self.outputs {
+            o.dup = None;
+            o.primed = false;
+        }
+    }
+
+    /// The monitor containing a screen point.
+    pub fn monitor_at(&self, x: i32, y: i32) -> Option<MonitorId> {
+        self.outputs
+            .iter()
+            .find(|o| {
+                let b = o.info.bounds;
+                x >= b.x && x < b.x + b.w as i32 && y >= b.y && y < b.y + b.h as i32
+            })
+            .map(|o| o.info.id)
     }
 
     /// Screen ↔ thumbnail mapping of the last frame from `monitor`.

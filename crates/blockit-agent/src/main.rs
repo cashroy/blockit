@@ -262,6 +262,11 @@ fn main() {
     } else {
         None
     };
+    if let Some(p) = &px {
+        p.shared
+            .verbose
+            .store(verbose, std::sync::atomic::Ordering::Relaxed);
+    }
     win::watcher::run(&mut agent, &mut overlay, px.as_ref(), verbose);
 }
 

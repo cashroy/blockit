@@ -78,6 +78,25 @@ classified the pieces; requiring a flat ring on all 4 sides of a box fixed it.
   **2.1% CPU** of all cores, 4.0 model crops + 3.8 cached per scan (4.4% with
   no cache). Block finder: 4-12 ms on a full 960×540 frame.
 
+## Agent with OCR + Game mode (S7, 2026-11-25)
+
+Whole agent (int8, release, defaults incl. OCR), working set. Full table with
+game frame times in `docs/ROADMAP.md` S7.
+
+| state | CPU (all cores) | working set |
+|---|---|---|
+| game mode (Muck fullscreen, OBS recording) | 0.04–0.10% | 13–18 MB, peak 45.7 (start-up) |
+| busy desktop window, OCR on | — | 20–27 MB steady, peak 46 MB |
+| same, `--no-ocr` | — | 26–31 MB, peak 47 MB |
+| scrolling photo feed, constant | 0.68% | 28.6 avg / 41.5 max |
+| feed bursts (3 s scroll / 2 s still), with 4 FP blocks | 0.88% | 41.8 avg / 56.9 max |
+
+- One whole 1080p crop through `Windows.Media.Ocr` peaked at ~81 MB (the
+  BGRA copy, `DataWriter`, `SoftwareBitmap` and the engine's own copies);
+  reading big regions as ≤ 976×556 tiles one at a time cut the peak to 46 MB.
+- In game mode the detector can load during a one-frame check; the working
+  set is trimmed after that too (it wasn't at first: 81 MB peak).
+
 ## Measured (S5, Ryzen 3 3300X, RX 560, Windows 10)
 
 - Classifier fp32: 15–21 ms per 224² crop on 1 CPU thread. Detector fp32:

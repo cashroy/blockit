@@ -57,6 +57,12 @@ impl WinOcr {
         })
     }
 
+    /// Free the copy buffer between passes (the agent keeps no image data
+    /// around while idle).
+    pub fn release_buffers(&mut self) {
+        self.buf = Vec::new();
+    }
+
     /// BCP-47 tag of the recognizer language, e.g. `en-US`.
     pub fn language(&self) -> String {
         self.engine
@@ -280,7 +286,7 @@ pub fn bench(secs: u64, max_width: u32) {
         "after engine load: working set {:.1} MB, private {:.1} MB",
         after_engine.rss_mb, after_engine.private_mb
     );
-    let mut s = match DxgiCapture::new(DxgiOptions { max_width, ..Default::default() })
+    let mut s = match DxgiCapture::new(DxgiOptions { max_width })
         .and_then(|c| Scanner::new(c, GateConfig::default()))
     {
         Ok(s) => s,
