@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 fn scanner(max_width: u32) -> PlatformResult<Scanner<DxgiCapture>> {
     Scanner::new(
-        DxgiCapture::new(DxgiOptions { max_width })?,
+        DxgiCapture::new(DxgiOptions { max_width, ..Default::default() })?,
         GateConfig::default(),
     )
 }

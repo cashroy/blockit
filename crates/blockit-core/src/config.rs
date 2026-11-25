@@ -296,27 +296,44 @@ pub enum Toggle {
 }
 
 /// Scan-budget modes. Text/URL checks always run; these slow the pixel path.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Performance {
-    /// `Auto` = on while a fullscreen / exclusive game is in the foreground.
+    /// `Auto` = on while a *recognised* game is fullscreen in front (Game
+    /// Bar's known games, Steam/Epic/Xbox/GOG library folders, or
+    /// [`Self::games`]). `On` = also any other fullscreen app that isn't a
+    /// browser or video/photo app. `Off` = never. Game mode releases screen
+    /// capture and checks the game's pixels only every several seconds.
     pub game_mode: Toggle,
+    /// Apps the user marked as games (exe names, e.g. `eldenring.exe`).
+    pub games: Vec<String>,
     /// `Auto` = on while running on battery.
     pub battery_mode: Toggle,
+    /// Block card visible to screen capture: `Auto` = while a streaming or
+    /// recording app (OBS, Streamlabs, Game Bar recording...) runs, so a
+    /// stream shows the card, not what it covers. While visible, pixels
+    /// can't see under the card, so a pixel or OCR block clears when the
+    /// window's title/URL changes or it is closed/hidden.
+    pub card_in_capture: Toggle,
     /// Allow GPU inference via DirectML (off = CPU only).
     pub use_gpu: bool,
     /// Screen (pixel) scanning with the image models. On by default; this is
     /// the kill-switch. Text/URL checks run either way.
     pub pixel_scan: bool,
+    /// Read text in screen regions (Windows OCR) outside browsers.
+    pub ocr: bool,
 }
 
 impl Default for Performance {
     fn default() -> Self {
         Self {
             game_mode: Toggle::default(),
+            games: Vec::new(),
             battery_mode: Toggle::default(),
+            card_in_capture: Toggle::default(),
             use_gpu: false,
             pixel_scan: true,
+            ocr: true,
         }
     }
 }

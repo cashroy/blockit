@@ -13,9 +13,10 @@
 
 use crate::agent::{self, Agent, POLL, Transition};
 use crate::win::overlay::{WM_APP_GEOMETRY, WM_APP_INPUT, WinOverlay, post_geometry};
-use crate::win::pixels::{PixelThread, WM_APP_PIXELS};
+use crate::win::game::{Facts, on_battery};
+use crate::win::pixels::{PixelThread, ScanMsg, WM_APP_PIXELS};
 use crate::win::usage::Usage;
-use blockit_core::platform::{ContextSource, Overlay, OverlayEvent};
+use blockit_core::platform::{ContextSource, Overlay, OverlayEvent, WindowId};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
@@ -101,15 +102,69 @@ unsafe extern "system" fn on_event(
     schedule();
 }
 
-fn handle<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay, t: Option<Transition>) {
-    if let Some(t) = t {
-        crate::log_transition(&t);
-        if agent::apply(agent, overlay, &t) {
-            crate::log_event(&OverlayEvent::Closed(match t {
-                Transition::Blocked { window, .. } | Transition::Cleared { window } => window,
-            }));
+/// Apply a transition. A blocked game in game mode is minimised: the card
+/// can't be drawn over an exclusive-fullscreen game. Returns whether
+/// anything changed.
+fn handle<C: ContextSource>(
+    agent: &mut Agent<C>,
+    overlay: &mut WinOverlay,
+    t: Option<Transition>,
+    game: Option<WindowId>,
+) -> bool {
+    let Some(t) = t else {
+        return false;
+    };
+    crate::log_transition(&t);
+    let closed = agent::apply(agent, overlay, &t);
+    if let Transition::Blocked { window, .. } = t {
+        if closed {
+            crate::log_event(&OverlayEvent::Closed(window));
+        } else if game == Some(window) && overlay.close(window, false).is_ok() {
+            eprintln!("[{}] game minimised (blocked in game mode)", crate::now_ms());
         }
     }
+    true
+}
+
+/// Game / stream / battery modes from the latest foreground reading.
+/// Returns the game window when game mode is on.
+fn update_modes<C: ContextSource>(
+    agent: &mut Agent<C>,
+    overlay: &mut WinOverlay,
+    px: Option<&PixelThread>,
+    facts: &mut Facts,
+) -> Option<WindowId> {
+    use crate::game;
+    let perf = agent.config().performance.clone();
+    let game_win = agent.foreground().and_then(|fg| {
+        // Only look the process up when it could matter (fullscreen).
+        let recognised = fg.fullscreen && facts.is_game(fg.pid, &perf.games);
+        game::game_mode(perf.game_mode, fg.fullscreen, &fg.exe, recognised).then_some(fg.window)
+    });
+    let visible = game::card_in_capture(perf.card_in_capture, facts.capture_app());
+    if visible != !overlay.excludes_from_capture() {
+        agent.set_capture_visible(visible);
+        overlay.set_exclude_from_capture(!visible);
+        eprintln!(
+            "[{}] stream mode {}",
+            crate::now_ms(),
+            if visible { "on: card visible to capture" } else { "off" }
+        );
+    }
+    if let Some(px) = px {
+        use std::sync::atomic::Ordering;
+        if px.shared.game() != game_win {
+            eprintln!(
+                "[{}] game mode {}",
+                crate::now_ms(),
+                if game_win.is_some() { "on" } else { "off" }
+            );
+        }
+        px.shared.set_game(game_win);
+        let battery = game::battery_mode(perf.battery_mode, on_battery());
+        px.shared.battery.store(battery, Ordering::Relaxed);
+    }
+    game_win
 }
 
 fn drain<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay) {
@@ -133,10 +188,14 @@ fn save_recall(c: &blockit_core::stats::RecallCounts) {
 /// thread whether to keep rescanning and at which strictness.
 fn pixels<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay, px: &PixelThread) {
     let mut changed = false;
-    while let Ok(obs) = px.rx.try_recv() {
-        for t in agent.on_pixels(&obs, Instant::now()) {
-            changed = true;
-            handle(agent, overlay, Some(t));
+    let game = px.shared.game();
+    while let Ok(msg) = px.rx.try_recv() {
+        let ts = match msg {
+            ScanMsg::Pixels(obs) => agent.on_pixels(&obs, Instant::now()),
+            ScanMsg::Text(obs) => agent.on_ocr(&obs, Instant::now()),
+        };
+        for t in ts {
+            changed |= handle(agent, overlay, Some(t), game);
         }
     }
     sync_pixels(agent, px, changed);
@@ -146,6 +205,10 @@ fn sync_pixels<C: ContextSource>(agent: &Agent<C>, px: &PixelThread, changed: bo
     use std::sync::atomic::Ordering;
     px.shared.set_strictness(agent.strictness());
     px.shared.rescan.store(agent.wants_rescan(), Ordering::Relaxed);
+    if let Ok(mut w) = px.shared.ocr_windows.lock() {
+        w.clear();
+        w.extend(agent.ocr_windows().iter().map(|w| w.0));
+    }
     if changed {
         px.shared.reset.store(true, Ordering::Relaxed);
     }
@@ -192,8 +255,10 @@ pub fn run<C: ContextSource>(
         });
         rehook_names(GetForegroundWindow());
         let poll = SetTimer(None, 0, POLL.as_millis() as u32, None);
+        let mut facts = Facts::new();
         let t = agent.on_change();
-        handle(agent, overlay, t);
+        let game = update_modes(agent, overlay, px, &mut facts);
+        handle(agent, overlay, t, game);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -203,12 +268,17 @@ pub fn run<C: ContextSource>(
                     let _ = KillTimer(None, id);
                     DEBOUNCE.set(0);
                     let t = agent.on_change();
-                    handle(agent, overlay, t);
+                    let game = update_modes(agent, overlay, px, &mut facts);
+                    let changed = handle(agent, overlay, t, game);
+                    if let Some(px) = px {
+                        sync_pixels(agent, px, changed);
+                    }
                 } else if id == poll {
                     let t = agent.on_poll();
-                    handle(agent, overlay, t);
+                    let game = update_modes(agent, overlay, px, &mut facts);
+                    let changed = handle(agent, overlay, t, game);
                     if let Some(px) = px {
-                        sync_pixels(agent, px, false);
+                        sync_pixels(agent, px, changed);
                     }
                     if overlay.is_active() {
                         let _ = overlay.refresh();
@@ -234,6 +304,21 @@ pub fn run<C: ContextSource>(
                             s.pixel_scans,
                             s.errors,
                         );
+                        if let Some(px) = px {
+                            use std::sync::atomic::Ordering::Relaxed;
+                            let st = &px.shared.stats;
+                            eprintln!(
+                                "[scan] classified {} deferred (motion) {} game checks {} ocr passes {} regions {} throttle {} game {} battery {}",
+                                st.classified.load(Relaxed),
+                                st.deferred.load(Relaxed),
+                                st.game_checks.load(Relaxed),
+                                st.ocr_passes.load(Relaxed),
+                                st.ocr_regions.load(Relaxed),
+                                st.throttle.load(Relaxed),
+                                px.shared.game().is_some(),
+                                px.shared.battery.load(Relaxed),
+                            );
+                        }
                         let r = agent.recall.counts.standard;
                         if r.domain_blocks > 0 {
                             eprintln!(

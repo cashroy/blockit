@@ -35,6 +35,7 @@
 //!                                               check DXGI can't see it
 
 mod agent;
+mod game;
 mod recall;
 #[cfg(windows)]
 mod win;
@@ -248,6 +249,7 @@ fn main() {
             gpu: flag("--gpu").is_some() || agent.config().performance.use_gpu,
             int8: flag("--fp32").is_none(),
             eager_detector: flag("--eager-detector").is_some(),
+            ocr: agent.config().performance.ocr && flag("--no-ocr").is_none(),
         };
         match win::pixels::start(tid, opts, agent.strictness()) {
             Ok(p) => Some(p),

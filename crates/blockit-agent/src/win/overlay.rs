@@ -505,10 +505,34 @@ impl WinOverlay {
         }
     }
 
-    /// Capture exclusion for windows created from now on (`--capture-check`
-    /// turns it off once, to prove the check can see an overlay at all).
+    /// Capture exclusion, for existing windows and the ones made later.
+    /// Off while streaming/recording (`performance.card_in_capture`), so a
+    /// stream shows the card; `--capture-check` also turns it off once, to
+    /// prove the check can see an overlay at all.
     pub fn set_exclude_from_capture(&mut self, on: bool) {
+        if self.exclude == on {
+            return;
+        }
         self.exclude = on;
+        let hs = self
+            .entries
+            .iter()
+            .flat_map(|e| [e.veil, e.card])
+            .chain(self.blur);
+        for h in hs {
+            if on {
+                exclude_from_capture(h);
+            } else {
+                // SAFETY: our own window.
+                unsafe {
+                    let _ = SetWindowDisplayAffinity(h, WDA_NONE);
+                }
+            }
+        }
+    }
+
+    pub fn excludes_from_capture(&self) -> bool {
+        self.exclude
     }
 
     pub fn is_active(&self) -> bool {

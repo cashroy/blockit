@@ -28,7 +28,7 @@ use windows::Win32::Graphics::Direct3D::{
     D3D_FEATURE_LEVEL_11_0,
 };
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_READ,
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_CPU_ACCESS_READ,
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS, D3D11_CREATE_DEVICE_SINGLETHREADED, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
     D3D11_RESOURCE_MISC_GENERATE_MIPS, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
     D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
@@ -50,12 +50,28 @@ use windows::core::Interface;
 pub struct DxgiOptions {
     /// Downscale (by powers of two) until the image is at most this wide.
     pub max_width: u32,
+    /// Only duplicate the monitor containing this screen point (Game mode's
+    /// one-frame check: leave the other monitors alone).
+    pub only_at: Option<(i32, i32)>,
 }
 
 impl Default for DxgiOptions {
     fn default() -> Self {
-        Self { max_width: 1024 }
+        Self {
+            max_width: 1024,
+            only_at: None,
+        }
     }
+}
+
+/// A full-resolution BGRA crop read back by [`DxgiCapture::read_full`].
+#[derive(Debug, Default)]
+pub struct FullCrop {
+    pub data: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    /// Screen rect actually read (clamped to the monitor).
+    pub screen: Rect,
 }
 
 fn map_err(e: windows::core::Error) -> PlatformError {
@@ -420,6 +436,11 @@ impl DxgiCapture {
                     w: (r.right - r.left).max(0) as u32,
                     h: (r.bottom - r.top).max(0) as u32,
                 };
+                if let Some((px, py)) = opts.only_at
+                    && !(px >= r.left && px < r.right && py >= r.top && py < r.bottom)
+                {
+                    continue;
+                }
                 let dup = duplicate(&output, &device)?;
                 outputs.push(Output {
                     info: MonitorInfo {
@@ -455,6 +476,110 @@ impl DxgiCapture {
             origin_y: o.info.bounds.y,
             scale: s.w as f32 / s.src_w as f32,
         })
+    }
+
+    /// Read `screen` (clamped to its monitor, capped at `max_w`×`max_h`) at
+    /// full resolution from the last frame the monitor delivered. Only
+    /// that rectangle crosses to the CPU (a small staging texture made for
+    /// this call and dropped after), never the whole desktop. For OCR,
+    /// which needs full-res pixels (text under ~20 px is lost in the mip).
+    pub fn read_full(
+        &mut self,
+        screen: Rect,
+        max_w: u32,
+        max_h: u32,
+        out: &mut FullCrop,
+    ) -> PlatformResult<bool> {
+        let (cx, cy) = (screen.x + screen.w as i32 / 2, screen.y + screen.h as i32 / 2);
+        let Some(o) = self.outputs.iter().find(|o| {
+            let b = o.info.bounds;
+            cx >= b.x && cx < b.x + b.w as i32 && cy >= b.y && cy < b.y + b.h as i32
+        }) else {
+            return Ok(false);
+        };
+        let Some(s) = &o.scaler else {
+            return Ok(false);
+        };
+        if !o.primed {
+            return Ok(false);
+        }
+        let b = o.info.bounds;
+        // Desktop-texture coordinates.
+        let x0 = (screen.x - b.x).clamp(0, s.src_w as i32) as u32;
+        let y0 = (screen.y - b.y).clamp(0, s.src_h as i32) as u32;
+        let x1 = ((screen.x + screen.w as i32 - b.x).clamp(0, s.src_w as i32) as u32).min(x0 + max_w);
+        let y1 = ((screen.y + screen.h as i32 - b.y).clamp(0, s.src_h as i32) as u32).min(y0 + max_h);
+        if x1 <= x0 + 8 || y1 <= y0 + 8 {
+            return Ok(false);
+        }
+        let (w, h) = (x1 - x0, y1 - y0);
+        out.width = w;
+        out.height = h;
+        out.screen = Rect {
+            x: b.x + x0 as i32,
+            y: b.y + y0 as i32,
+            w,
+            h,
+        };
+        out.data.clear();
+        out.data.resize((w * h * 4) as usize, 0);
+        let row = (w * 4) as usize;
+        let Some((mip, _)) = &s.mip else {
+            // No downscale: the readback buffer is already full-res.
+            for y in 0..h as usize {
+                let src = ((y0 as usize + y) * s.w as usize + x0 as usize) * 4;
+                out.data[y * row..(y + 1) * row].copy_from_slice(&o.buf[src..src + row]);
+            }
+            return Ok(true);
+        };
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            MiscFlags: 0,
+        };
+        // SAFETY: valid descriptor; the box is inside mip level 0 of a
+        // texture on the same device; mapped rows are read within RowPitch.
+        unsafe {
+            let mut staging = None;
+            o.device
+                .CreateTexture2D(&desc, None, Some(&mut staging))
+                .map_err(map_err)?;
+            let staging = staging.ok_or_else(|| PlatformError::Other("no staging".into()))?;
+            let bx = D3D11_BOX {
+                left: x0,
+                top: y0,
+                front: 0,
+                right: x1,
+                bottom: y1,
+                back: 1,
+            };
+            o.ctx
+                .CopySubresourceRegion(&staging, 0, 0, 0, 0, mip, 0, Some(&bx));
+            let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+            o.ctx
+                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut m))
+                .map_err(map_err)?;
+            let src = m.pData as *const u8;
+            for y in 0..h as usize {
+                std::ptr::copy_nonoverlapping(
+                    src.add(y * m.RowPitch as usize),
+                    out.data.as_mut_ptr().add(y * row),
+                    row,
+                );
+            }
+            o.ctx.Unmap(&staging, 0);
+        }
+        Ok(true)
     }
 }
 

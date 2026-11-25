@@ -1,6 +1,7 @@
 //! Windows backends for the agent.
 
 pub mod context;
+pub mod game;
 pub mod ocr;
 pub mod overlay;
 pub mod pixels;

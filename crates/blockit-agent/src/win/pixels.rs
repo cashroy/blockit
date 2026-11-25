@@ -1,30 +1,54 @@
-//! Pixel scan thread: DXGI capture → change gate → tiling → classifier →
+//! Scan thread: DXGI capture → change gate → tiling → classifier →
 //! detector (flagged crops only) → one observation per window, posted to the
 //! watcher thread ([`WM_APP_PIXELS`]), where [`crate::agent::Agent::on_pixels`]
-//! votes and decides.
+//! votes and decides. The same thread reads text in settled screen regions
+//! with Windows OCR ([`crate::agent::Agent::on_ocr`]).
 //!
 //! Runs next to the watcher thread so a slow inference never delays focus
 //! events or the overlay. Polls every [`SCAN_EVERY`]; a frame is only
 //! classified when the gate saw an image-shaped change. While a window is
 //! covered because of pixels, the agent asks for a full rescan every
 //! [`RESCAN_EVERY`] so it notices when the image is gone.
+//!
+//! Budget rules (S7):
+//! - **Motion**: while most of a screen keeps changing (a scrolling feed, a
+//!   video, a windowed game) frames are not classified one by one; the
+//!   latest is classified once the motion pauses, or every
+//!   [`MOTION_MAX_WAIT`] if it never does.
+//! - **Game mode** ([`Shared::set_game`]): capture is released entirely
+//!   (duplication can stop a fullscreen game from using independent flip)
+//!   and only one frame of the game's monitor is taken every
+//!   [`crate::game::game_check_every`].
+//! - **Battery mode** doubles the poll interval; **self-throttle** doubles
+//!   it again (up to 4×) while the thread's own CPU use is over budget.
+//! - **OCR**: regions that changed and then stayed still for [`OCR_SETTLE`],
+//!   ≤ 1 pass per [`OCR_EVERY`], ≤ [`OCR_MAX_REGIONS`] regions, full-res
+//!   pixels read back for those rects only, browsers skipped (URL + UIA
+//!   text cover them), engine loaded lazily and freed after [`OCR_IDLE`].
 
-use crate::agent::PixelObs;
+use crate::agent::{PixelObs, TextObs};
+use crate::game::game_check_every;
 use crate::win::context::exe_name_uncached;
+use crate::win::ocr::WinOcr;
 use blockit_capture::gate::Mapping;
-use blockit_capture::win::{DxgiCapture, DxgiOptions};
+use blockit_capture::win::{DxgiCapture, DxgiOptions, FullCrop};
 use blockit_capture::{GateConfig, Scanner};
 use blockit_core::config::Strictness;
-use blockit_core::platform::{PlatformError, Rect, WindowId};
+use blockit_core::platform::{
+    ImageView, PixelFormat, PlatformError, Rect, ScreenCapture, WindowId,
+};
+use blockit_detect::context::is_browser;
 use blockit_detect::image::{CropVerdict, Device, ModelPaths, Pipeline, ScanResult, Thresholds};
+use blockit_detect::text::{TermList, TextVerdict};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
-use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThread, GetThreadTimes};
+use windows::Win32::Foundation::FILETIME;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
     IsWindowVisible, PostThreadMessageW, WM_APP, WS_EX_TRANSPARENT,
@@ -37,6 +61,55 @@ pub const SCAN_EVERY: Duration = Duration::from_millis(500);
 pub const RESCAN_EVERY: Duration = Duration::from_millis(1000);
 /// Drop the detector from memory after this long unused.
 const DETECTOR_IDLE: Duration = Duration::from_secs(60);
+/// A frame where at least this share of the gate cells changed is "moving".
+const MOTION_FRACTION: f32 = 0.25;
+/// Moving frames in a row before classification waits for a pause.
+const MOTION_STREAK: u32 = 2;
+/// Longest wait for a pause: constant motion is still classified this often.
+pub const MOTION_MAX_WAIT: Duration = Duration::from_millis(2000);
+/// Game mode: how often to look whether game mode is still on.
+const GAME_TICK: Duration = Duration::from_millis(250);
+/// Game mode: first one-frame check this long after the game came in front.
+const GAME_FIRST_CHECK: Duration = Duration::from_secs(3);
+/// A changed region is OCR'd once it has been still this long.
+pub const OCR_SETTLE: Duration = Duration::from_millis(1000);
+pub const OCR_EVERY: Duration = Duration::from_millis(1000);
+pub const OCR_MAX_REGIONS: usize = 3;
+/// Re-read OCR-blocked windows this often (to notice the text is gone).
+const OCR_RESCAN: Duration = Duration::from_millis(2000);
+/// Free the OCR engine after this long unused.
+const OCR_IDLE: Duration = Duration::from_secs(60);
+/// Biggest rect OCR reads at once (full-res screen px).
+const OCR_MAX_W: u32 = 1920;
+const OCR_MAX_H: u32 = 1080;
+/// OCR candidates smaller than this (screen px) hold no readable line.
+const OCR_MIN_W: u32 = 40;
+const OCR_MIN_H: u32 = 14;
+const OCR_MAX_CANDIDATES: usize = 24;
+/// Self-throttle: share of *all* cores the scan thread may use, measured
+/// over [`THROTTLE_WINDOW`]. Over `HIGH` the interval doubles (up to 4×),
+/// under `LOW` it halves again.
+const THROTTLE_HIGH: f64 = 0.006;
+const THROTTLE_LOW: f64 = 0.003;
+const THROTTLE_WINDOW: Duration = Duration::from_secs(20);
+
+/// Messages to the watcher thread.
+#[derive(Debug)]
+pub enum ScanMsg {
+    Pixels(Vec<PixelObs>),
+    Text(Vec<TextObs>),
+}
+
+/// Counters for `--verbose` (cumulative).
+#[derive(Debug, Default)]
+pub struct ScanStats {
+    pub classified: AtomicU64,
+    pub deferred: AtomicU64,
+    pub game_checks: AtomicU64,
+    pub ocr_passes: AtomicU64,
+    pub ocr_regions: AtomicU64,
+    pub throttle: AtomicU8,
+}
 
 /// State shared between the watcher (writer) and the scan thread (reader).
 #[derive(Debug, Default)]
@@ -46,6 +119,13 @@ pub struct Shared {
     pub rescan: AtomicBool,
     /// Scan the next frame in full (after a verdict change).
     pub reset: AtomicBool,
+    /// Game window in front (game mode), 0 = none.
+    game: AtomicU64,
+    pub battery: AtomicBool,
+    pub ocr: AtomicBool,
+    /// Windows covered because of OCR text (re-read to see it go).
+    pub ocr_windows: Mutex<Vec<u64>>,
+    pub stats: ScanStats,
 }
 
 impl Shared {
@@ -59,11 +139,20 @@ impl Shared {
             _ => Strictness::Standard,
         }
     }
+    pub fn set_game(&self, window: Option<WindowId>) {
+        self.game.store(window.map_or(0, |w| w.0), Ordering::Relaxed);
+    }
+    pub fn game(&self) -> Option<WindowId> {
+        match self.game.load(Ordering::Relaxed) {
+            0 => None,
+            w => Some(WindowId(w)),
+        }
+    }
 }
 
 #[derive(Debug)]
 pub struct PixelThread {
-    pub rx: Receiver<Vec<PixelObs>>,
+    pub rx: Receiver<ScanMsg>,
     pub shared: Arc<Shared>,
 }
 
@@ -74,6 +163,7 @@ pub struct Options {
     /// Load the detector now instead of on the first flagged crop (to
     /// measure peak RAM).
     pub eager_detector: bool,
+    pub ocr: bool,
 }
 
 /// Load the models and start scanning. Errors (no models, no runtime) come
@@ -83,6 +173,7 @@ pub fn start(main_tid: u32, opts: Options, strictness: Strictness) -> Result<Pix
     let paths = ModelPaths::find(&ModelPaths::default_dirs(), opts.int8).map_err(|e| e.to_string())?;
     let shared = Arc::new(Shared::default());
     shared.set_strictness(strictness);
+    shared.ocr.store(opts.ocr, Ordering::Relaxed);
     let (tx, rx) = channel();
     let (ready_tx, ready_rx) = mpsc::sync_channel(1);
     let sh = shared.clone();
@@ -110,7 +201,7 @@ pub fn start(main_tid: u32, opts: Options, strictness: Strictness) -> Result<Pix
             };
             let _ = ready_tx.send(Ok(pipeline.classifier.on_gpu));
             trim_working_set();
-            run(pipeline, scanner, &sh, &tx, main_tid);
+            Scan::new(pipeline, &sh, tx, main_tid).run(Some(scanner));
         })
         .map_err(|e| e.to_string())?;
     match ready_rx.recv() {
@@ -195,149 +286,609 @@ fn centre(r: Rect) -> (i32, i32) {
     (r.x + r.w as i32 / 2, r.y + r.h as i32 / 2)
 }
 
-fn run(
-    mut pipeline: Pipeline,
-    mut scanner: Scanner<DxgiCapture>,
-    shared: &Shared,
-    tx: &Sender<Vec<PixelObs>>,
-    main_tid: u32,
-) {
-    let mut exe_cache: HashMap<u32, String> = HashMap::new();
-    let mut last_rescan = Instant::now();
-    let mut last_trim = Instant::now();
-    let mut pending_map: Option<Mapping> = None;
-    loop {
-        let t0 = Instant::now();
-        if shared.reset.swap(false, Ordering::Relaxed)
-            || (shared.rescan.load(Ordering::Relaxed) && last_rescan.elapsed() >= RESCAN_EVERY)
-        {
-            scanner.reset(None);
-            last_rescan = Instant::now();
+fn window_rect(hwnd: HWND) -> Option<Rect> {
+    let mut r = RECT::default();
+    // SAFETY: out-pointer to a local.
+    unsafe { GetWindowRect(hwnd, &mut r) }.ok()?;
+    (r.right > r.left && r.bottom > r.top).then(|| Rect {
+        x: r.left,
+        y: r.top,
+        w: (r.right - r.left) as u32,
+        h: (r.bottom - r.top) as u32,
+    })
+}
+
+fn intersects(a: Rect, b: Rect) -> bool {
+    a.x < b.x + b.w as i32 && b.x < a.x + a.w as i32 && a.y < b.y + b.h as i32 && b.y < a.y + a.h as i32
+}
+
+fn union(a: Rect, b: Rect) -> Rect {
+    let x0 = a.x.min(b.x);
+    let y0 = a.y.min(b.y);
+    let x1 = (a.x + a.w as i32).max(b.x + b.w as i32);
+    let y1 = (a.y + a.h as i32).max(b.y + b.h as i32);
+    Rect {
+        x: x0,
+        y: y0,
+        w: (x1 - x0) as u32,
+        h: (y1 - y0) as u32,
+    }
+}
+
+/// CPU time of the calling thread (kernel + user).
+fn thread_cpu() -> Duration {
+    let (mut c, mut e, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+    // SAFETY: pseudo handle for this thread; out-pointers to locals.
+    if unsafe { GetThreadTimes(GetCurrentThread(), &mut c, &mut e, &mut k, &mut u) }.is_err() {
+        return Duration::ZERO;
+    }
+    let t = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
+    Duration::from_nanos((t(k) + t(u)) * 100)
+}
+
+/// A moving frame waiting for the motion to pause.
+struct Deferred {
+    data: Vec<u8>,
+    width: u32,
+    height: u32,
+    map: Mapping,
+}
+
+/// A changed screen region waiting to be still long enough for OCR.
+#[derive(Debug, Clone, Copy)]
+struct Candidate {
+    screen: Rect,
+    changed: Instant,
+}
+
+/// Add `r` to the OCR candidates (merging overlapping ones).
+fn add_candidate(cands: &mut Vec<Candidate>, r: Rect, now: Instant) {
+    if r.w < OCR_MIN_W || r.h < OCR_MIN_H {
+        return;
+    }
+    let mut merged = Candidate { screen: r, changed: now };
+    cands.retain(|c| {
+        if intersects(c.screen, merged.screen) {
+            merged.screen = union(c.screen, merged.screen);
+            false
+        } else {
+            true
         }
-        let t = Thresholds::for_strictness(shared.strictness());
+    });
+    cands.push(merged);
+    if cands.len() > OCR_MAX_CANDIDATES {
+        cands.remove(0);
+    }
+}
+
+struct Scan<'a> {
+    pipeline: Pipeline,
+    shared: &'a Shared,
+    tx: Sender<ScanMsg>,
+    main_tid: u32,
+    exe_cache: HashMap<u32, String>,
+    pending_map: Option<Mapping>,
+    // Motion.
+    streak: u32,
+    last_classify: Instant,
+    deferred: Option<Deferred>,
+    // OCR.
+    ocr: Option<WinOcr>,
+    ocr_failed: bool,
+    ocr_used: Instant,
+    last_ocr: Instant,
+    last_ocr_rescan: Instant,
+    candidates: Vec<Candidate>,
+    crop: FullCrop,
+    terms: TermList,
+    // Budget.
+    throttle: u32,
+    cpu_at: (Instant, Duration),
+    cores: f64,
+}
+
+impl<'a> Scan<'a> {
+    fn new(pipeline: Pipeline, shared: &'a Shared, tx: Sender<ScanMsg>, main_tid: u32) -> Self {
+        let now = Instant::now();
+        Self {
+            pipeline,
+            shared,
+            tx,
+            main_tid,
+            exe_cache: HashMap::new(),
+            pending_map: None,
+            streak: 0,
+            last_classify: now,
+            deferred: None,
+            ocr: None,
+            ocr_failed: false,
+            ocr_used: now,
+            last_ocr: now,
+            last_ocr_rescan: now,
+            candidates: Vec::new(),
+            crop: FullCrop::default(),
+            terms: TermList::builtin(),
+            throttle: 0,
+            cpu_at: (now, thread_cpu()),
+            cores: std::thread::available_parallelism().map_or(4, |n| n.get()) as f64,
+        }
+    }
+
+    fn send(&self, m: ScanMsg) -> bool {
+        if self.tx.send(m).is_err() {
+            return false; // watcher gone
+        }
+        // SAFETY: posting a plain message to the watcher thread's queue.
+        unsafe {
+            let _ = PostThreadMessageW(self.main_tid, WM_APP_PIXELS, WPARAM(0), LPARAM(0));
+        }
+        true
+    }
+
+    fn exe(&mut self, pid: u32) -> String {
+        self.exe_cache
+            .entry(pid)
+            .or_insert_with(|| exe_name_uncached(pid).unwrap_or_default())
+            .clone()
+    }
+
+    fn interval(&self) -> Duration {
+        let battery = self.shared.battery.load(Ordering::Relaxed) as u32;
+        SCAN_EVERY * (1 << (battery + self.throttle))
+    }
+
+    fn run(mut self, mut scanner: Option<Scanner<DxgiCapture>>) {
+        let mut last_rescan = Instant::now();
+        let mut last_trim = Instant::now();
+        let mut next_game_check: Option<Instant> = None;
+        loop {
+            let t0 = Instant::now();
+            let t = Thresholds::for_strictness(self.shared.strictness());
+            if let Some(game) = self.shared.game() {
+                // Game mode: no duplication at all between checks.
+                if scanner.take().is_some() {
+                    self.deferred = None;
+                    self.candidates.clear();
+                    self.pending_map = None;
+                    trim_working_set();
+                }
+                let due = *next_game_check.get_or_insert(t0 + GAME_FIRST_CHECK);
+                if t0 >= due {
+                    next_game_check = Some(t0 + game_check_every(self.shared.strictness()));
+                    self.shared.stats.game_checks.fetch_add(1, Ordering::Relaxed);
+                    match self.game_check(game, &t) {
+                        Ok(obs) if !obs.is_empty() => {
+                            if !self.send(ScanMsg::Pixels(obs)) {
+                                return;
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(e) => eprintln!("blockit-agent: game check: {e}"),
+                    }
+                }
+                self.housekeeping(&mut last_trim);
+                std::thread::sleep(GAME_TICK);
+                continue;
+            }
+            next_game_check = None;
+            let Some(sc) = scanner.as_mut() else {
+                match new_scanner() {
+                    Ok(s) => {
+                        scanner = Some(s);
+                        self.shared.reset.store(false, Ordering::Relaxed);
+                    }
+                    Err(e) => {
+                        eprintln!("blockit-agent: capture: {e}");
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                }
+                continue;
+            };
+            if self.shared.reset.swap(false, Ordering::Relaxed)
+                || (self.shared.rescan.load(Ordering::Relaxed) && last_rescan.elapsed() >= RESCAN_EVERY)
+            {
+                sc.reset(None);
+                last_rescan = Instant::now();
+            }
+            match self.tick(sc, &t) {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(e) => {
+                    eprintln!("blockit-agent: capture: {e}");
+                    std::thread::sleep(Duration::from_secs(1));
+                    if matches!(e, PlatformError::Lost(_) | PlatformError::AccessDenied(_)) {
+                        scanner = new_scanner().ok();
+                    }
+                    continue;
+                }
+            }
+            self.housekeeping(&mut last_trim);
+            let spent = t0.elapsed();
+            let every = self.interval();
+            if spent < every {
+                std::thread::sleep(every - spent);
+            }
+        }
+    }
+
+    /// One poll of every monitor. `Ok(false)` = the watcher is gone.
+    fn tick(&mut self, sc: &mut Scanner<DxgiCapture>, t: &Thresholds) -> Result<bool, PlatformError> {
+        let now = Instant::now();
+        let ocr_on = self.shared.ocr.load(Ordering::Relaxed) && !self.ocr_failed;
         let mut obs: Vec<PixelObs> = Vec::new();
         let mut failed = None;
-        let had_detector = pipeline.detector_loaded().is_some();
-        let mut scanned = false;
-        let r = scanner.poll(Duration::ZERO, |frame, out| {
+        let had_detector = self.pipeline.detector_loaded().is_some();
+        let mut saw_pixels = false;
+        let mut classified = false;
+        // Split borrows for the poll callback.
+        let Self {
+            pipeline,
+            candidates,
+            streak,
+            last_classify,
+            deferred,
+            pending_map,
+            shared,
+            ..
+        } = self;
+        let mut scans: Vec<(ScanResult, Mapping)> = Vec::new();
+        sc.poll(Duration::ZERO, |frame, out| {
+            if ocr_on {
+                for r in &out.regions {
+                    add_candidate(candidates, r.screen, now);
+                }
+            }
             if !out.pass_pixels() {
                 return;
             }
-            scanned = true;
-            let mut regions: Vec<Rect> = out.image_regions().map(|r| r.thumb).collect();
-            regions.sort_by_key(|r| std::cmp::Reverse(r.area()));
-            let scan = match pipeline.scan(&frame.image, &regions, &t) {
-                Ok(s) => s,
-                Err(e) => {
-                    failed = Some(e.to_string());
-                    return;
-                }
-            };
+            saw_pixels = true;
             let map = Mapping {
                 origin_x: frame.bounds.x,
                 origin_y: frame.bounds.y,
                 scale: frame.scale,
             };
-            if pipeline.has_pending() {
-                pending_map = Some(map);
+            let moving = out.changed_fraction() >= MOTION_FRACTION;
+            *streak = if moving { *streak + 1 } else { 0 };
+            if moving && *streak >= MOTION_STREAK && last_classify.elapsed() < MOTION_MAX_WAIT {
+                // Keep the latest moving frame; classify it when motion pauses.
+                let d = deferred.get_or_insert_with(|| Deferred {
+                    data: Vec::new(),
+                    width: 0,
+                    height: 0,
+                    map,
+                });
+                d.data.clear();
+                d.data.extend_from_slice(frame.image.data);
+                d.width = frame.image.width;
+                d.height = frame.image.height;
+                d.map = map;
+                shared.stats.deferred.fetch_add(1, Ordering::Relaxed);
+                return;
             }
-            observe(&scan, map, &t, &mut exe_cache, &mut obs);
-        });
-        // Nothing new on screen: classify crops the last scan had no room
-        // for (a still feed page with many thumbnails).
-        if !scanned && let Some(map) = pending_map {
-            match pipeline.scan_pending(&t) {
-                Ok(Some(scan)) => observe(&scan, map, &t, &mut exe_cache, &mut obs),
+            // After deferred motion, look at the whole (now still) frame.
+            let mut regions: Vec<Rect> = if deferred.take().is_some() {
+                Vec::new()
+            } else {
+                out.image_regions().map(|r| r.thumb).collect()
+            };
+            regions.sort_by_key(|r| std::cmp::Reverse(r.area()));
+            match pipeline.scan(&frame.image, &regions, t) {
+                Ok(s) => {
+                    if pipeline.has_pending() {
+                        *pending_map = Some(map);
+                    }
+                    classified = true;
+                    scans.push((s, map));
+                }
+                Err(e) => failed = Some(e.to_string()),
+            }
+        })?;
+        if classified {
+            self.last_classify = now;
+        }
+        // Motion paused (nothing image-shaped changed this poll): classify
+        // the last moving frame in full.
+        if !saw_pixels && let Some(d) = self.deferred.take() {
+            self.streak = 0;
+            let view = ImageView {
+                width: d.width,
+                height: d.height,
+                stride: d.width * 4,
+                format: PixelFormat::Bgra8,
+                data: &d.data,
+            };
+            match self.pipeline.scan(&view, &[], t) {
+                Ok(s) => {
+                    if self.pipeline.has_pending() {
+                        self.pending_map = Some(d.map);
+                    }
+                    self.last_classify = now;
+                    classified = true;
+                    scans.push((s, d.map));
+                }
+                Err(e) => failed = Some(e.to_string()),
+            }
+        } else if !saw_pixels && let Some(map) = self.pending_map {
+            // Nothing new on screen: classify crops the last scan had no
+            // room for (a still feed page with many thumbnails).
+            match self.pipeline.scan_pending(t) {
+                Ok(Some(s)) => scans.push((s, map)),
                 Ok(None) => {}
                 Err(e) => failed = Some(e.to_string()),
             }
-            if !pipeline.has_pending() {
-                pending_map = None;
+            if !self.pipeline.has_pending() {
+                self.pending_map = None;
             }
         }
-        if !had_detector && pipeline.detector_loaded().is_some() {
+        if classified {
+            self.shared.stats.classified.fetch_add(1, Ordering::Relaxed);
+        }
+        for (s, map) in &scans {
+            self.observe(s, *map, t, &mut obs);
+        }
+        if !had_detector && self.pipeline.detector_loaded().is_some() {
             trim_working_set(); // drop the detector's load-time pages
         }
         if let Some(e) = failed {
             eprintln!("blockit-agent: scan: {e}");
         }
-        match r {
-            Ok(_) => {}
-            Err(e) => {
-                eprintln!("blockit-agent: capture: {e}");
-                std::thread::sleep(Duration::from_secs(1));
-                if matches!(e, PlatformError::Lost(_) | PlatformError::AccessDenied(_))
-                    && let Ok(s) = new_scanner()
-                {
-                    scanner = s;
-                }
-                continue;
+        if !obs.is_empty() && !self.send(ScanMsg::Pixels(obs)) {
+            return Ok(false);
+        }
+        if ocr_on {
+            let text = self.ocr_tick(sc.capture(), now);
+            if !text.is_empty() && !self.send(ScanMsg::Text(text)) {
+                return Ok(false);
             }
         }
-        if !obs.is_empty() {
-            if tx.send(obs).is_err() {
-                return; // watcher gone
-            }
-            // SAFETY: posting a plain message to the watcher thread's queue.
-            unsafe {
-                let _ = PostThreadMessageW(main_tid, WM_APP_PIXELS, WPARAM(0), LPARAM(0));
-            }
-        }
-        if last_trim.elapsed() >= Duration::from_secs(10) {
-            last_trim = Instant::now();
-            if pipeline.trim(DETECTOR_IDLE) {
-                trim_working_set();
-            }
-            if exe_cache.len() > 256 {
-                exe_cache.clear();
-            }
-        }
-        let spent = t0.elapsed();
-        if spent < SCAN_EVERY {
-            std::thread::sleep(SCAN_EVERY - spent);
-        }
+        Ok(true)
     }
-}
 
-/// Fold a scan's crops into one observation per window under them.
-fn observe(
-    scan: &ScanResult,
-    map: Mapping,
-    t: &Thresholds,
-    exe_cache: &mut HashMap<u32, String>,
-    obs: &mut Vec<PixelObs>,
-) {
-    if scan.crops.is_empty() {
-        return;
-    }
-    let wins = windows_z();
-    for c in &scan.crops {
-        // Where the explicit part is, if the detector found it.
-        let at = c.boxes.first().copied().unwrap_or(c.crop);
-        let (x, y) = centre(map.to_screen(at));
-        let Some(w) = window_at(&wins, x, y) else {
-            continue;
-        };
-        let id = WindowId(w.hwnd.0 as usize as u64);
-        let exe = exe_cache
-            .entry(w.pid)
-            .or_insert_with(|| exe_name_uncached(w.pid).unwrap_or_default())
-            .clone();
-        let score = t.score(&c.scores);
-        let confirmed = c.verdict == CropVerdict::Positive && c.det.is_some();
-        match obs.iter_mut().find(|o| o.window == id) {
-            Some(o) => {
-                o.verdict = o.verdict.max(c.verdict);
-                o.score = o.score.max(score);
-                o.confirmed |= confirmed;
+    /// Fold a scan's crops into one observation per window under them.
+    fn observe(&mut self, scan: &ScanResult, map: Mapping, t: &Thresholds, obs: &mut Vec<PixelObs>) {
+        if scan.crops.is_empty() {
+            return;
+        }
+        let wins = windows_z();
+        for c in &scan.crops {
+            // Where the explicit part is, if the detector found it.
+            let at = c.boxes.first().copied().unwrap_or(c.crop);
+            let (x, y) = centre(map.to_screen(at));
+            let Some(w) = window_at(&wins, x, y) else {
+                continue;
+            };
+            let id = WindowId(w.hwnd.0 as usize as u64);
+            let exe = self.exe(w.pid);
+            let score = t.score(&c.scores);
+            let confirmed = c.verdict == CropVerdict::Positive && c.det.is_some();
+            match obs.iter_mut().find(|o| o.window == id) {
+                Some(o) => {
+                    o.verdict = o.verdict.max(c.verdict);
+                    o.score = o.score.max(score);
+                    o.confirmed |= confirmed;
+                }
+                None => obs.push(PixelObs {
+                    window: id,
+                    exe,
+                    verdict: c.verdict,
+                    score,
+                    confirmed,
+                }),
             }
-            None => obs.push(PixelObs {
-                window: id,
+        }
+    }
+
+    /// Game mode: duplicate the game's monitor only, take one frame,
+    /// classify it whole, release everything.
+    fn game_check(&mut self, game: WindowId, t: &Thresholds) -> Result<Vec<PixelObs>, String> {
+        let hwnd = HWND(game.0 as usize as *mut _);
+        let Some(r) = window_rect(hwnd) else {
+            return Ok(Vec::new());
+        };
+        let mut cap = DxgiCapture::new(DxgiOptions {
+            only_at: Some(centre(r)),
+            ..DxgiOptions::default()
+        })
+        .map_err(|e| e.to_string())?;
+        let id = cap
+            .monitors()
+            .map_err(|e| e.to_string())?
+            .first()
+            .map(|m| m.id)
+            .ok_or("no monitor")?;
+        let mut result = None;
+        for _ in 0..6 {
+            if let Some(frame) = cap.next_frame(id, Duration::from_millis(50)).map_err(|e| e.to_string())? {
+                let map = Mapping {
+                    origin_x: frame.bounds.x,
+                    origin_y: frame.bounds.y,
+                    scale: frame.scale,
+                };
+                let s = self.pipeline.scan(&frame.image, &[], t).map_err(|e| e.to_string())?;
+                result = Some((s, map));
+                break;
+            }
+        }
+        drop(cap); // release the duplication before anything else
+        // Leftover crops would need this frame later: not in a game.
+        while self.pipeline.has_pending() {
+            if self.pipeline.scan_pending(t).map_err(|e| e.to_string())?.is_none() {
+                break;
+            }
+        }
+        let mut obs = Vec::new();
+        if let Some((s, map)) = result {
+            self.observe(&s, map, t, &mut obs);
+        }
+        Ok(obs)
+    }
+
+    /// OCR settled regions (≤ 1 pass per [`OCR_EVERY`]) and re-read
+    /// OCR-blocked windows.
+    fn ocr_tick(&mut self, cap: &mut DxgiCapture, now: Instant) -> Vec<TextObs> {
+        let every = OCR_EVERY * (1 + self.shared.battery.load(Ordering::Relaxed) as u32);
+        let mut out = Vec::new();
+        let rescan: Vec<u64> = if now.duration_since(self.last_ocr_rescan) >= OCR_RESCAN {
+            self.shared.ocr_windows.lock().map(|v| v.clone()).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let settled = now.duration_since(self.last_ocr) >= every
+            && self.candidates.iter().any(|c| now.duration_since(c.changed) >= OCR_SETTLE);
+        if !settled && rescan.is_empty() {
+            return out;
+        }
+        let wins = windows_z();
+        // (window, exe, rect) jobs.
+        let mut jobs: Vec<(WindowId, u32, Rect)> = Vec::new();
+        if !rescan.is_empty() {
+            self.last_ocr_rescan = now;
+            for w in rescan.iter().take(OCR_MAX_REGIONS) {
+                let hwnd = HWND(*w as usize as *mut _);
+                let Some(r) = window_rect(hwnd) else { continue };
+                let pid = wins.iter().find(|x| x.hwnd == hwnd).map_or(0, |x| x.pid);
+                jobs.push((WindowId(*w), pid, r));
+            }
+        }
+        if settled {
+            self.last_ocr = now;
+            let mut ready: Vec<Candidate> = Vec::new();
+            self.candidates.retain(|c| {
+                if now.duration_since(c.changed) >= OCR_SETTLE {
+                    ready.push(*c);
+                    false
+                } else {
+                    true
+                }
+            });
+            ready.sort_by_key(|c| std::cmp::Reverse(c.screen.area()));
+            for c in ready {
+                if jobs.len() >= OCR_MAX_REGIONS * 2 {
+                    break;
+                }
+                let (x, y) = centre(c.screen);
+                let Some(w) = window_at(&wins, x, y) else { continue };
+                let id = WindowId(w.hwnd.0 as usize as u64);
+                // A window already being re-read covers this one.
+                if jobs.iter().any(|j| j.0 == id && rescan.contains(&id.0)) {
+                    continue;
+                }
+                jobs.push((id, w.pid, c.screen));
+            }
+        }
+        let mut texts: Vec<(WindowId, String, String)> = Vec::new();
+        let mut regions = 0;
+        for (id, pid, rect) in jobs {
+            if regions >= OCR_MAX_REGIONS + rescan.len().min(OCR_MAX_REGIONS) {
+                break;
+            }
+            let exe = self.exe(pid);
+            if is_browser(&exe) {
+                continue; // URL + UIA text cover browsers
+            }
+            match cap.read_full(rect, OCR_MAX_W, OCR_MAX_H, &mut self.crop) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(e) => {
+                    eprintln!("blockit-agent: ocr readback: {e}");
+                    continue;
+                }
+            }
+            if self.ocr.is_none() {
+                match WinOcr::new() {
+                    Ok(o) => self.ocr = Some(o),
+                    Err(e) => {
+                        eprintln!("blockit-agent: OCR off: {e}");
+                        self.ocr_failed = true;
+                        return out;
+                    }
+                }
+            }
+            let Some(ocr) = self.ocr.as_mut() else { return out };
+            self.ocr_used = now;
+            regions += 1;
+            let view = ImageView {
+                width: self.crop.width,
+                height: self.crop.height,
+                stride: self.crop.width * 4,
+                format: PixelFormat::Bgra8,
+                data: &self.crop.data,
+            };
+            let all = Rect {
+                x: 0,
+                y: 0,
+                w: view.width,
+                h: view.height,
+            };
+            let lines = match ocr.recognize_rect(&view, all) {
+                Ok(l) => l,
+                Err(e) => {
+                    eprintln!("blockit-agent: ocr: {e}");
+                    continue;
+                }
+            };
+            let entry = match texts.iter_mut().position(|t| t.0 == id) {
+                Some(i) => &mut texts[i],
+                None => {
+                    texts.push((id, exe, String::new()));
+                    texts.last_mut().expect("just pushed")
+                }
+            };
+            for l in lines {
+                entry.2.push_str(&l.text);
+                entry.2.push('\n');
+            }
+        }
+        if regions > 0 {
+            self.shared.stats.ocr_passes.fetch_add(1, Ordering::Relaxed);
+            self.shared.stats.ocr_regions.fetch_add(regions as u64, Ordering::Relaxed);
+        }
+        let strictness = self.shared.strictness();
+        for (window, exe, text) in texts {
+            let s = self.terms.score(&text);
+            let explicit = s.verdict(strictness) != TextVerdict::Clean;
+            out.push(TextObs {
+                window,
                 exe,
-                verdict: c.verdict,
-                score,
-                confirmed,
-            }),
+                explicit,
+                score: s.explicit_score().max(s.suggestive_score()),
+            });
+        }
+        // Keep the crop buffer small between passes.
+        if self.crop.data.capacity() > 2 << 20 {
+            self.crop.data = Vec::new();
+        }
+        out
+    }
+
+    /// Every ~10 s: free idle models/engines, self-throttle, caches.
+    fn housekeeping(&mut self, last_trim: &mut Instant) {
+        if last_trim.elapsed() < Duration::from_secs(10) {
+            return;
+        }
+        *last_trim = Instant::now();
+        let mut trim = self.pipeline.trim(DETECTOR_IDLE);
+        if self.ocr.is_some() && self.ocr_used.elapsed() >= OCR_IDLE {
+            self.ocr = None;
+            trim = true;
+        }
+        if trim {
+            trim_working_set();
+        }
+        if self.exe_cache.len() > 256 {
+            self.exe_cache.clear();
+        }
+        let (at, cpu0) = self.cpu_at;
+        if at.elapsed() >= THROTTLE_WINDOW {
+            let cpu = thread_cpu();
+            let share = (cpu - cpu0).as_secs_f64() / at.elapsed().as_secs_f64() / self.cores;
+            if share > THROTTLE_HIGH && self.throttle < 2 {
+                self.throttle += 1;
+            } else if share < THROTTLE_LOW && self.throttle > 0 {
+                self.throttle -= 1;
+            }
+            self.shared.stats.throttle.store(self.throttle as u8, Ordering::Relaxed);
+            self.cpu_at = (Instant::now(), cpu);
         }
     }
 }
@@ -354,5 +905,30 @@ fn trim_working_set() {
     // SAFETY: pseudo handle for our own process.
     unsafe {
         let _ = EmptyWorkingSet(GetCurrentProcess());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(x: i32, y: i32, w: u32, h: u32) -> Rect {
+        Rect { x, y, w, h }
+    }
+
+    #[test]
+    fn ocr_candidates_merge_and_skip_tiny() {
+        let t0 = Instant::now();
+        let mut c = Vec::new();
+        add_candidate(&mut c, r(0, 0, 10, 10), t0); // too small
+        assert!(c.is_empty());
+        add_candidate(&mut c, r(0, 0, 100, 20), t0);
+        add_candidate(&mut c, r(500, 500, 100, 20), t0);
+        let t1 = t0 + Duration::from_millis(300);
+        add_candidate(&mut c, r(50, 10, 100, 40), t1); // overlaps the first
+        assert_eq!(c.len(), 2);
+        let m = c.iter().find(|x| x.screen.x == 0).unwrap();
+        assert_eq!((m.screen.w, m.screen.h), (150, 50));
+        assert_eq!(m.changed, t1, "a merge restarts the settle clock");
     }
 }

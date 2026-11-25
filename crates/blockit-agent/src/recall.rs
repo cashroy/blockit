@@ -64,6 +64,12 @@ impl RecallProbes {
         }
     }
 
+    /// Drop every open probe uncounted (stream mode: the scan can't see
+    /// under a capture-visible card).
+    pub fn cancel_all(&mut self) {
+        self.open.clear();
+    }
+
     /// The window closed: drop its probe uncounted.
     pub fn forget(&mut self, window: WindowId) {
         self.open.remove(&window);

@@ -42,6 +42,13 @@ pub const PIXEL_HYSTERESIS: HysteresisConfig = HysteresisConfig {
     clear_after: 3,
     clear_hold: Duration::from_secs(3),
 };
+/// OCR verdicts: the term scorer already thresholds, so block at once;
+/// clear after 2 clean re-reads of the window and 3 s.
+pub const OCR_HYSTERESIS: HysteresisConfig = HysteresisConfig {
+    block_after: 1,
+    clear_after: 2,
+    clear_hold: Duration::from_secs(3),
+};
 /// Voters of windows not seen by a scan for this long are dropped.
 const VOTER_TTL: Duration = Duration::from_secs(30);
 
@@ -55,6 +62,16 @@ pub struct PixelObs {
     pub score: f32,
     /// The detector confirmed it.
     pub confirmed: bool,
+}
+
+/// What OCR read in one window (all settled regions of one pass).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextObs {
+    pub window: WindowId,
+    pub exe: String,
+    /// The term scorer says explicit at the current strictness.
+    pub explicit: bool,
+    pub score: f32,
 }
 
 /// What changed in the verdict after an evaluation.
@@ -83,6 +100,8 @@ struct Tracked {
     browser: bool,
     pixels: Hysteresis,
     pixel_hit: Option<Hit>,
+    ocr: Hysteresis,
+    ocr_hit: Option<Hit>,
 }
 
 impl Tracked {
@@ -93,19 +112,38 @@ impl Tracked {
             browser,
             pixels: Hysteresis::new(PIXEL_HYSTERESIS),
             pixel_hit: None,
+            ocr: Hysteresis::new(OCR_HYSTERESIS),
+            ocr_hit: None,
         }
     }
 
     fn blocked(&self) -> bool {
-        self.hyst.is_blocked() || self.pixels.is_blocked()
+        self.hyst.is_blocked() || self.screen_blocked()
+    }
+
+    /// Blocked because of what the screen showed (pixels or OCR).
+    fn screen_blocked(&self) -> bool {
+        self.pixels.is_blocked() || self.ocr.is_blocked()
+    }
+
+    /// Stream mode: the card is visible to capture, so the screen can't
+    /// tell when the content is gone. A title/URL change ends the screen
+    /// verdict instead (a new scan re-blocks if the new page is explicit).
+    fn release_screen(&mut self) {
+        self.pixels = Hysteresis::new(PIXEL_HYSTERESIS);
+        self.pixel_hit = None;
+        self.ocr = Hysteresis::new(OCR_HYSTERESIS);
+        self.ocr_hit = None;
     }
 
     /// What the card is about (context first: it names the site).
     fn reason(&self) -> Option<Hit> {
         if self.hyst.is_blocked() {
-            self.hit.or(self.pixel_hit)
+            self.hit.or(self.pixel_hit).or(self.ocr_hit)
+        } else if self.pixels.is_blocked() {
+            self.pixel_hit.or(self.ocr_hit).or(self.hit)
         } else {
-            self.pixel_hit.or(self.hit)
+            self.ocr_hit.or(self.pixel_hit).or(self.hit)
         }
     }
 }
@@ -129,6 +167,8 @@ pub struct Agent<C> {
     pub stats: Stats,
     /// In-use pixel recall, measured on blocklisted-domain blocks.
     pub recall: RecallProbes,
+    /// The card is visible to screen capture (stream mode).
+    capture_visible: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -178,7 +218,36 @@ impl<C: ContextSource> Agent<C> {
             voters: BTreeMap::new(),
             stats: Stats::default(),
             recall: RecallProbes::default(),
+            capture_visible: false,
         }
+    }
+
+    /// The last foreground reading.
+    pub fn foreground(&self) -> Option<&ForegroundInfo> {
+        self.last.as_ref()
+    }
+
+    /// Stream mode on/off: the card is visible to capture, so the scan
+    /// can't see under it. Screen verdicts then stop clearing from scans,
+    /// and recall probes (which need to see under the card) are dropped.
+    pub fn set_capture_visible(&mut self, on: bool) {
+        if on && !self.capture_visible {
+            self.recall.cancel_all();
+        }
+        self.capture_visible = on;
+    }
+
+    /// Windows covered because of OCR text: the scan thread re-reads them
+    /// so it notices when the text is gone (not in stream mode).
+    pub fn ocr_windows(&self) -> Vec<WindowId> {
+        if self.capture_visible {
+            return Vec::new();
+        }
+        self.windows
+            .iter()
+            .filter(|(_, t)| t.ocr.is_blocked())
+            .map(|(w, _)| *w)
+            .collect()
     }
 
     pub fn config(&self) -> &Config {
@@ -232,7 +301,62 @@ impl<C: ContextSource> Agent<C> {
     /// rescanning the screen (a static screen yields no new frames, so it
     /// would never see that the explicit image is gone).
     pub fn wants_rescan(&self) -> bool {
+        if self.capture_visible {
+            return false; // the scan would only see our own card
+        }
         self.windows.values().any(|t| t.pixels.is_blocked()) || self.recall.active()
+    }
+
+    /// Screen observations of a window already covered because of the
+    /// screen are ignored while the card is visible to capture: they'd be
+    /// of the card, not the content.
+    fn sees_own_card(&self, w: WindowId) -> bool {
+        self.capture_visible && self.windows.get(&w).is_some_and(|t| t.screen_blocked())
+    }
+
+    /// Results of one OCR pass, one entry per window it read.
+    pub fn on_ocr(&mut self, obs: &[TextObs], now: Instant) -> Vec<Transition> {
+        let mut out = Vec::new();
+        for o in obs {
+            if self.config.allowlist.allows_app(&o.exe) || self.sees_own_card(o.window) {
+                continue;
+            }
+            let blocked_count = self.windows.values().filter(|t| t.blocked()).count();
+            if let std::collections::btree_map::Entry::Vacant(e) = self.windows.entry(o.window) {
+                if !o.explicit || blocked_count >= MAX_BLOCKED {
+                    continue;
+                }
+                e.insert(Tracked::new(is_browser(&o.exe)));
+            }
+            let Some(t) = self.windows.get_mut(&o.window) else {
+                continue;
+            };
+            let was_blocked = t.blocked();
+            let hit = Hit {
+                category: Category::ExplicitText,
+                source: Source::Ocr,
+                score: o.score,
+            };
+            if o.explicit {
+                t.ocr_hit = Some(hit);
+            }
+            match t.ocr.observe(o.explicit, now) {
+                Some(Change::Blocked) if !was_blocked => out.push(Transition::Blocked {
+                    window: o.window,
+                    hit,
+                    app: o.exe.clone(),
+                    browser: t.browser,
+                }),
+                Some(Change::Cleared) => {
+                    t.ocr_hit = None;
+                    if !t.blocked() {
+                        out.push(Transition::Cleared { window: o.window });
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
     }
 
     /// Results of one screen scan, one entry per window it looked at.
@@ -242,6 +366,9 @@ impl<C: ContextSource> Agent<C> {
             .retain(|_, (_, seen)| now.duration_since(*seen) < VOTER_TTL);
         let mut out = Vec::new();
         for o in obs {
+            if self.sees_own_card(o.window) {
+                continue;
+            }
             self.recall.observe(o.window, o.verdict, now);
             if self.config.allowlist.allows_app(&o.exe) {
                 continue;
@@ -319,6 +446,10 @@ impl<C: ContextSource> Agent<C> {
                 || l.title != fg.title
                 || l.url != fg.url
         });
+        // Same window, new title or URL (navigated, opened another file).
+        let retitled = self.last.as_ref().is_some_and(|l| {
+            l.window == fg.window && (l.title != fg.title || l.url != fg.url)
+        });
         if changed {
             self.fg_hit = self.checker.check_foreground(&fg, policy);
             self.text_hit = None;
@@ -368,8 +499,13 @@ impl<C: ContextSource> Agent<C> {
             .entry(window)
             .or_insert_with(|| Tracked::new(browser));
         t.browser = browser;
+        let mut released = false;
+        if retitled && self.capture_visible && t.screen_blocked() {
+            t.release_screen();
+            released = true;
+        }
         let was_blocked = t.hyst.is_blocked();
-        let pixel_blocked = t.pixels.is_blocked();
+        let pixel_blocked = t.screen_blocked();
         if !was_blocked && hit.is_some() && blocked_count >= MAX_BLOCKED {
             return None;
         }
@@ -378,7 +514,10 @@ impl<C: ContextSource> Agent<C> {
             t.hit = hit;
         }
         let change = t.hyst.observe(hit.is_some(), now);
-        if change == Some(Change::Blocked) && hit.is_some_and(|h| is_blocklisted(&h)) {
+        if change == Some(Change::Blocked)
+            && !self.capture_visible
+            && hit.is_some_and(|h| is_blocklisted(&h))
+        {
             self.recall.start(window, policy.strictness, now);
         }
         match change {
@@ -406,7 +545,7 @@ impl<C: ContextSource> Agent<C> {
                         browser,
                     })
                 }
-                _ => None,
+                _ => (released && !t.blocked()).then_some(Transition::Cleared { window }),
             },
         }
     }
@@ -683,6 +822,78 @@ mod tests {
         assert_eq!(a.evaluate(at + 100 * MS), None);
         assert_eq!(a.evaluate(at + 1500 * MS), None);
         assert_eq!(a.covers().len(), 1);
+    }
+
+    fn text(window: u64, exe: &str, explicit: bool) -> TextObs {
+        TextObs {
+            window: WindowId(window),
+            exe: exe.into(),
+            explicit,
+            score: if explicit { 9.0 } else { 0.0 },
+        }
+    }
+
+    #[test]
+    fn ocr_blocks_then_clears_on_clean_rereads() {
+        let (mut a, ctx) = agent();
+        let t0 = Instant::now();
+        set(&ctx, "notepad.exe", "notes", None, "");
+        a.evaluate(t0);
+        assert!(a.on_ocr(&[text(5, "game.exe", false)], t0).is_empty());
+        let t = a.on_ocr(&[text(5, "game.exe", true)], t0);
+        assert!(matches!(
+            &t[..],
+            [Transition::Blocked { window: WindowId(5), hit: Hit { source: Source::Ocr, category: Category::ExplicitText, .. }, .. }]
+        ));
+        assert_eq!(a.ocr_windows(), vec![WindowId(5)]);
+        assert!(matches!(&a.covers()[0], Cover::BlockCard { text, .. } if text.heading == "This page is blocked."));
+        // Clean pixels don't clear an OCR block, clean re-reads do.
+        assert!(a.on_pixels(&[obs(5, "game.exe", CropVerdict::Clean)], t0 + 1000 * MS).is_empty());
+        assert!(a.on_ocr(&[text(5, "game.exe", false)], t0 + 2000 * MS).is_empty());
+        let t = a.on_ocr(&[text(5, "game.exe", false)], t0 + 4000 * MS);
+        assert_eq!(t, vec![Transition::Cleared { window: WindowId(5) }]);
+        assert!(a.ocr_windows().is_empty());
+    }
+
+    #[test]
+    fn stream_mode_clears_screen_blocks_by_title_not_pixels() {
+        use CropVerdict::*;
+        let (mut a, ctx) = agent();
+        let t0 = Instant::now();
+        set(&ctx, "vlc.exe", "holiday.mp4", None, "");
+        assert_eq!(a.evaluate(t0), None);
+        a.set_capture_visible(true);
+        let t = a.on_pixels(&[obs(1, "vlc.exe", Positive)], t0 + 100 * MS);
+        assert_eq!(t.len(), 1);
+        assert!(!a.wants_rescan(), "a rescan would only see our card");
+        // The scan sees the visible card: clean, but that's not evidence.
+        for i in 1..6 {
+            assert!(a.on_pixels(&[obs(1, "vlc.exe", Clean)], t0 + i * 1000 * MS).is_empty());
+        }
+        assert_eq!(a.covers().len(), 1);
+        // A new file in the same window ends the pixel verdict.
+        set(&ctx, "vlc.exe", "cats.mp4", None, "");
+        assert_eq!(
+            a.evaluate(t0 + 7000 * MS),
+            Some(Transition::Cleared { window: WindowId(1) })
+        );
+        assert!(a.covers().is_empty());
+        // Not in stream mode: a retitle alone doesn't uncover pixels.
+        a.set_capture_visible(false);
+        assert_eq!(a.on_pixels(&[obs(1, "vlc.exe", Positive)], t0 + 8000 * MS).len(), 1);
+        set(&ctx, "vlc.exe", "dogs.mp4", None, "");
+        assert_eq!(a.evaluate(t0 + 9000 * MS), None);
+        assert_eq!(a.covers().len(), 1);
+    }
+
+    #[test]
+    fn stream_mode_drops_recall_probes() {
+        let (mut a, ctx) = agent();
+        let t0 = Instant::now();
+        a.set_capture_visible(true);
+        set(&ctx, "chrome.exe", "Pornhub", Some("pornhub.com"), "");
+        assert!(a.evaluate(t0).is_some());
+        assert!(!a.recall.active(), "no probe: pixels would only see the card");
     }
 
     #[test]

@@ -280,7 +280,7 @@ pub fn bench(secs: u64, max_width: u32) {
         "after engine load: working set {:.1} MB, private {:.1} MB",
         after_engine.rss_mb, after_engine.private_mb
     );
-    let mut s = match DxgiCapture::new(DxgiOptions { max_width })
+    let mut s = match DxgiCapture::new(DxgiOptions { max_width, ..Default::default() })
         .and_then(|c| Scanner::new(c, GateConfig::default()))
     {
         Ok(s) => s,

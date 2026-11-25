@@ -677,7 +677,7 @@ fn collect(a: &Args) {
         eprintln!("blockit-eval: {}: {e}", out.display());
         std::process::exit(2);
     }
-    let mut cap = DxgiCapture::new(DxgiOptions { max_width: 1920 }).unwrap_or_else(|e| {
+    let mut cap = DxgiCapture::new(DxgiOptions { max_width: 1920, ..Default::default() }).unwrap_or_else(|e| {
         eprintln!("blockit-eval: capture: {e}");
         std::process::exit(2);
     });
@@ -705,7 +705,7 @@ fn collect(a: &Args) {
             Err(e) => {
                 eprintln!("capture: {e}");
                 std::thread::sleep(Duration::from_secs(1));
-                if let Ok(c) = DxgiCapture::new(DxgiOptions { max_width: 1920 }) {
+                if let Ok(c) = DxgiCapture::new(DxgiOptions { max_width: 1920, ..Default::default() }) {
                     cap = c;
                 }
                 continue;
