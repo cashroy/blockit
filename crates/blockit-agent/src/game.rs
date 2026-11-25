@@ -15,6 +15,7 @@
 //! not what it covers.
 
 use blockit_core::config::{Strictness, Toggle};
+use blockit_core::event::Source;
 use blockit_detect::context::is_browser;
 use std::time::Duration;
 
@@ -159,9 +160,29 @@ pub fn battery_mode(toggle: Toggle, on_battery: bool) -> bool {
     }
 }
 
+/// Minimise a game that was blocked while in game mode? Only when the block
+/// came from its title, process or page (sure signals). Screen-only blocks
+/// (classifier, detector, OCR) never minimise a game (owner decision
+/// 2026-11-25, S8): a false positive must not throw someone out of a match
+/// while pixel recall/precision on games is unmeasured. The card still
+/// covers it where it can be drawn.
+pub fn minimise_blocked_game(source: Source) -> bool {
+    !matches!(source, Source::Classifier | Source::Detector | Source::Ocr)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screen_only_blocks_never_minimise_a_game() {
+        assert!(!minimise_blocked_game(Source::Classifier));
+        assert!(!minimise_blocked_game(Source::Detector));
+        assert!(!minimise_blocked_game(Source::Ocr));
+        assert!(minimise_blocked_game(Source::WindowTitle));
+        assert!(minimise_blocked_game(Source::Process));
+        assert!(minimise_blocked_game(Source::BrowserUrl));
+    }
 
     #[test]
     fn games_need_positive_evidence() {

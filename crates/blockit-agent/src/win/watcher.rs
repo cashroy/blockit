@@ -120,9 +120,10 @@ impl Service<'_> {
     }
 }
 
-/// Apply a transition and report a block to the service. A blocked game in
-/// game mode is minimised: the card can't be drawn over an
-/// exclusive-fullscreen game. Returns whether anything changed.
+/// Apply a transition and report a block to the service. A game blocked in
+/// game mode by its title/process is minimised (the card can't be drawn over
+/// an exclusive-fullscreen game); a screen-only block isn't
+/// ([`crate::game::minimise_blocked_game`]). Returns whether anything changed.
 fn handle<C: ContextSource>(
     agent: &mut Agent<C>,
     overlay: &mut WinOverlay,
@@ -141,11 +142,18 @@ fn handle<C: ContextSource>(
     {
         if closed {
             crate::log_event(&OverlayEvent::Closed(*window));
-        } else if game == Some(*window) && overlay.close(*window, false).is_ok() {
-            eprintln!(
-                "[{}] game minimised (blocked in game mode)",
-                crate::now_ms()
-            );
+        } else if game == Some(*window) {
+            if !crate::game::minimise_blocked_game(hit.source) {
+                eprintln!(
+                    "[{}] game not minimised (screen-only block in game mode)",
+                    crate::now_ms()
+                );
+            } else if overlay.close(*window, false).is_ok() {
+                eprintln!(
+                    "[{}] game minimised (blocked in game mode)",
+                    crate::now_ms()
+                );
+            }
         }
         // Category, source, action and app only: never title, URL or text.
         // (Domains, when the owner allows them, come with S13.)
