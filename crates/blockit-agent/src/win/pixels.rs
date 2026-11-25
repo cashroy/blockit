@@ -61,6 +61,10 @@ pub const SCAN_EVERY: Duration = Duration::from_millis(500);
 pub const RESCAN_EVERY: Duration = Duration::from_millis(1000);
 /// Drop the detector from memory after this long unused.
 const DETECTOR_IDLE: Duration = Duration::from_secs(60);
+/// The detector and the OCR engine are the two big lazy loads. Before one
+/// loads, the other is freed if unused this long (S8 measured 64-68 MB
+/// peaks with both resident next to the classifier and a card).
+const HEAVY_YIELD: Duration = Duration::from_secs(5);
 /// A frame where at least this share of the gate cells changed is "moving".
 const MOTION_FRACTION: f32 = 0.25;
 /// Moving frames in a row before classification waits for a pause.
@@ -707,6 +711,11 @@ impl<'a> Scan<'a> {
             self.observe(s, *map, t, &mut obs);
         }
         if !had_detector && self.pipeline.detector_loaded().is_some() {
+            // One heavy model at a time (see `HEAVY_YIELD`): an idle OCR
+            // engine goes when the detector comes in; it reloads lazily.
+            if self.ocr.is_some() && self.ocr_used.elapsed() >= HEAVY_YIELD {
+                self.ocr = None;
+            }
             trim_working_set(); // drop the detector's load-time pages
         }
         if let Some(e) = failed {
@@ -883,6 +892,10 @@ impl<'a> Scan<'a> {
                 }
             }
             if self.ocr.is_none() {
+                // One heavy model at a time: the detector (kept 60 s after
+                // a hit) + OCR engine + classifier + card went past 60 MB.
+                // (The working set is trimmed after the load below.)
+                self.pipeline.trim(HEAVY_YIELD);
                 match WinOcr::new() {
                     Ok(o) => {
                         self.ocr = Some(o);
