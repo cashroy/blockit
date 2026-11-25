@@ -61,6 +61,15 @@ The Supabase anon key is safe to ship in the website and the app because all acc
    Supabase  ◄──── Partner dashboard (web, phone-friendly)
 ```
 
+## Service ↔ agent (S8)
+
+- **Pipe** `\\.\pipe\blockit` (`blockit_core::pipe`): byte mode, frames = `u32` LE length + JSON (`ipc.rs`, protocol 2), **overlapped** handles so one thread reads while any thread writes (writes time out: a hung peer never blocks the agent's UI thread). DACL: deny network, SYSTEM/Administrators/owner full, interactive users read/write data only (no `FILE_CREATE_PIPE_INSTANCE`), remote clients rejected, first instance created with `FILE_FLAG_FIRST_PIPE_INSTANCE` (squatting is logged). Clients connect with `SECURITY_IDENTIFICATION`.
+- **Who talks to whom**: the service only accepts agents **it launched** (pid recorded while the agent is still suspended) or adopted (a running copy of its own `blockit-agent.exe` that outlived an earlier service process). The agent only trusts a pipe server in **session 0** (or, in `--console` dev mode, `blockit-service.exe` next to it).
+- **Launch**: one agent per logged-on session (`WTSEnumerateSessions` + `WTSQueryUserToken` + `CreateProcessAsUser` on `winsta0\default`, `--managed`), rescanned on session-change notifications and every 15 s.
+- **Mutual watchdog**: service waits on every agent's process handle → restart after 1, 2, 4 … 30 s (reset after 2 min alive; exit code 3 = "restart me", immediate); a connected agent silent for 45 s or one that never connects within 60 s is killed (`0xB10C`) and restarted. Agent: heartbeat every 10 s (answered by a ping), reconnect every 2 s, **starts a stopped service** every 10 s (service DACL grants interactive users `SERVICE_START`, not stop), keeps protecting with its last config meanwhile, and reports `ServiceGap {from, to}` when back. A plain service stop leaves agents running; the dev `uninstall` sends control 128 first so they exit.
+- **What flows**: service → agent: `Welcome`, `Config` (without secrets; pushed again when `config.json` changes), `Ping`, `Shutdown`. Agent → service: `Hello`, `Heartbeat`, `Blocked` (category/source/action/app), `RecallSample`, `RecallImport` (old local counts, once), `ServiceGap`, `Usage` (CPU ppm, working set).
+- **Service data** (`%ProgramData%\blockit`, SYSTEM + Administrators only, owner SYSTEM, protected DACL): `config.json` (plain JSON until S9's DPAPI; a broken file keeps the last good config), `recall.json`, `events.jsonl` (blocks, gaps, agent exits, start/stop; rotated at 1 MB), `service.log` (512 KB). `--console` uses `%LOCALAPPDATA%\blockit\service`.
+
 ## Detection cascade (agent)
 
 ```
