@@ -219,16 +219,18 @@ pub fn start(main_tid: u32, opts: Options, strictness: Strictness) -> Result<Pix
                     return;
                 }
             };
+            // Capture can be refused for a while (access denied at logon,
+            // while the secure desktop is up): start anyway, `run` retries.
             let scanner = match new_scanner() {
-                Ok(s) => s,
+                Ok(s) => Some(s),
                 Err(e) => {
-                    let _ = ready_tx.send(Err(format!("capture: {e}")));
-                    return;
+                    eprintln!("blockit-agent: capture: {e}; retrying");
+                    None
                 }
             };
             let _ = ready_tx.send(Ok(pipeline.classifier.on_gpu));
             trim_working_set();
-            Scan::new(pipeline, &sh, tx, main_tid).run(Some(scanner));
+            Scan::new(pipeline, &sh, tx, main_tid).run(scanner);
         })
         .map_err(|e| e.to_string())?;
     match ready_rx.recv() {
@@ -497,6 +499,8 @@ impl<'a> Scan<'a> {
         let mut last_rescan = Instant::now();
         let mut last_trim = Instant::now();
         let mut next_game_check: Option<Instant> = None;
+        // Log a capture failure once per run of failures, not every second.
+        let mut capture_failing = scanner.is_none();
         loop {
             if !self.shared.modes_ready.load(Ordering::Acquire) {
                 std::thread::sleep(GAME_TICK);
@@ -560,9 +564,14 @@ impl<'a> Scan<'a> {
                     Ok(s) => {
                         scanner = Some(s);
                         self.shared.reset.store(false, Ordering::Relaxed);
+                        if std::mem::take(&mut capture_failing) {
+                            eprintln!("[{}] capture back", crate::now_ms());
+                        }
                     }
                     Err(e) => {
-                        eprintln!("blockit-agent: capture: {e}");
+                        if !std::mem::replace(&mut capture_failing, true) {
+                            eprintln!("blockit-agent: capture: {e}; retrying");
+                        }
                         std::thread::sleep(Duration::from_secs(1));
                     }
                 }
