@@ -1,13 +1,63 @@
-//! blockit-service: the Windows service (SYSTEM, session 0). Owns config and
-//! the password hash, enforces DNS/browser policies, syncs with Supabase,
-//! launches and watches agents, and gates uninstall. Becomes a real service
-//! in S8; for now it only proves the workspace links.
+//! blockit-service: the Windows service (SYSTEM, session 0). Starts the
+//! agent in every logged-on user session and restarts it if it dies or
+//! hangs; owns the config (sent to agents over the named pipe), the recall
+//! counts and the local event log. Later: password/DPAPI (S9), DNS and
+//! browser policies (S10), Supabase sync (S13), uninstall gate (S11).
+//!
+//! Usage:
+//!   blockit-service                    run as the service (the SCM starts it)
+//!   blockit-service --console [--no-launch]
+//!                                      run in this console until Ctrl+C,
+//!                                      data in %LOCALAPPDATA%\blockit\service;
+//!                                      starts the agent in this session, or
+//!                                      with --no-launch accepts an agent you
+//!                                      start yourself
+//!   blockit-service install | uninstall | start
+//!                                      dev helpers (elevated); the MSI does
+//!                                      the real install in S11
 
+pub mod log;
+pub mod state;
+#[cfg(windows)]
+mod win;
+
+#[cfg(windows)]
 fn main() {
-    println!(
-        "blockit-service {} (protocol {}, config v{})",
-        blockit_core::VERSION,
-        blockit_core::ipc::PROTOCOL_VERSION,
-        blockit_core::config::CONFIG_VERSION,
-    );
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let has = |f: &str| args.iter().any(|a| a == f);
+    let r = match args.first().map(String::as_str) {
+        Some("--console") => win::svc::run_console(!has("--no-launch")),
+        Some("install") => win::svc::install(),
+        Some("uninstall") => win::svc::uninstall(),
+        Some("start") => win::svc::start(),
+        Some("--version") => {
+            println!(
+                "blockit-service {} (protocol {}, config v{})",
+                blockit_core::VERSION,
+                blockit_core::ipc::PROTOCOL_VERSION,
+                blockit_core::config::CONFIG_VERSION,
+            );
+            Ok(())
+        }
+        None => win::svc::run_service().map_err(|e| {
+            if e.raw_os_error() == Some(1063) {
+                std::io::Error::other(
+                    "not started by the service manager; use --console to run it by hand",
+                )
+            } else {
+                e
+            }
+        }),
+        Some(other) => Err(std::io::Error::other(format!("unknown argument {other}"))),
+    };
+    if let Err(e) = r {
+        eprintln!("blockit-service: {e}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("blockit-service: only Windows is supported so far (macOS: S19)");
+    std::process::exit(1);
 }

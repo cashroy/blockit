@@ -1,12 +1,14 @@
-//! In-use recall counter (see [`blockit_core::stats::RecallCounts`]).
+//! In-use recall probes (see [`blockit_core::stats::RecallCounts`]).
 //!
 //! A blocklisted-domain block opens a probe on that window. Pixel
 //! observations for the window during [`PROBE`] mark it as a hit (or weak).
-//! When the probe ends with the window still open it is counted; probes whose
-//! window closed early are dropped (e.g. `protection.close_tab`), so a quick
-//! close can't count as a miss or a hit. Counts only, kept on this PC.
+//! When the probe ends with the window still open it becomes a [`Sample`];
+//! probes whose window closed early are dropped (e.g. `protection.close_tab`),
+//! so a quick close can't count as a miss or a hit. Since S8 the **service
+//! owns the counts**: the watcher sends each sample over the pipe.
 
 use blockit_core::config::Strictness;
+use blockit_core::ipc::AgentToService;
 use blockit_core::platform::WindowId;
 use blockit_core::stats::RecallCounts;
 use blockit_detect::image::CropVerdict;
@@ -24,22 +26,34 @@ struct Probe {
     best: CropVerdict,
 }
 
+/// One finished probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sample {
+    pub strictness: Strictness,
+    pub hit: bool,
+    pub weak: bool,
+}
+
+impl Sample {
+    pub fn message(self) -> AgentToService {
+        AgentToService::RecallSample {
+            strictness: self.strictness,
+            hit: self.hit,
+            weak: self.weak,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct RecallProbes {
     open: BTreeMap<WindowId, Probe>,
-    pub counts: RecallCounts,
-    /// Counts changed since the last save.
-    pub dirty: bool,
+    /// Finished probes not yet sent to the service.
+    pub finished: Vec<Sample>,
+    /// This run's own counts (`--verbose` only; the service has the totals).
+    pub session: RecallCounts,
 }
 
 impl RecallProbes {
-    pub fn new(counts: RecallCounts) -> Self {
-        Self {
-            counts,
-            ..Self::default()
-        }
-    }
-
     /// A blocklisted domain just blocked `window`.
     pub fn start(&mut self, window: WindowId, strictness: Strictness, now: Instant) {
         self.open.entry(window).or_insert(Probe {
@@ -75,7 +89,7 @@ impl RecallProbes {
         self.open.remove(&window);
     }
 
-    /// Count probes that ran their full time.
+    /// Finish probes that ran their full time.
     pub fn tick(&mut self, now: Instant, unix_now: u64) {
         let done: Vec<WindowId> = self
             .open
@@ -87,37 +101,27 @@ impl RecallProbes {
             let Some(p) = self.open.remove(&w) else {
                 continue;
             };
-            if self.counts.since == 0 {
-                self.counts.since = unix_now;
-            }
-            let t = self.counts.tier_mut(p.strictness);
-            t.domain_blocks += 1;
-            t.pixel_hits += (p.best == CropVerdict::Positive) as u64;
-            t.pixel_weak += (p.best >= CropVerdict::Weak) as u64;
-            self.dirty = true;
+            let s = Sample {
+                strictness: p.strictness,
+                hit: p.best == CropVerdict::Positive,
+                weak: p.best >= CropVerdict::Weak,
+            };
+            self.session.add(s.strictness, s.hit, s.weak, unix_now);
+            self.finished.push(s);
         }
     }
 }
 
-/// `%LOCALAPPDATA%\blockit\recall.json` (S8 moves stats to the service).
-pub fn default_path() -> Option<PathBuf> {
+/// Where S6/S7 agents kept the counts (`%LOCALAPPDATA%\blockit\recall.json`).
+/// Sent to the service once ([`AgentToService::RecallImport`]) and deleted.
+pub fn legacy_path() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("blockit").join("recall.json"))
 }
 
-pub fn load(path: &std::path::Path) -> RecallCounts {
+pub fn load(path: &std::path::Path) -> Option<RecallCounts> {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
-}
-
-pub fn save(path: &std::path::Path, c: &RecallCounts) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(c).unwrap_or_default())?;
-    std::fs::rename(&tmp, path)
 }
 
 #[cfg(test)]
@@ -136,16 +140,37 @@ mod tests {
         r.observe(a, CropVerdict::Positive, t0 + Duration::from_secs(2));
         r.observe(b, CropVerdict::Weak, t0 + Duration::from_secs(3));
         // Too late to count.
-        r.observe(b, CropVerdict::Positive, t0 + PROBE + Duration::from_secs(1));
+        r.observe(
+            b,
+            CropVerdict::Positive,
+            t0 + PROBE + Duration::from_secs(1),
+        );
         r.forget(c);
         r.tick(t0 + Duration::from_secs(5), 100);
-        assert_eq!(r.counts.standard.domain_blocks, 0);
+        assert!(r.finished.is_empty());
         r.tick(t0 + PROBE + Duration::from_secs(2), 100);
         assert!(!r.active());
-        let s = r.counts.standard;
+        let mut got = r.finished.clone();
+        got.sort_by_key(|s| (s.hit, s.weak));
+        let st = Strictness::Standard;
+        assert_eq!(
+            got,
+            vec![
+                Sample {
+                    strictness: st,
+                    hit: false,
+                    weak: true
+                },
+                Sample {
+                    strictness: st,
+                    hit: true,
+                    weak: true
+                },
+            ]
+        );
+        let s = r.session.standard;
         assert_eq!((s.domain_blocks, s.pixel_hits, s.pixel_weak), (2, 1, 2));
-        assert_eq!(r.counts.strict.domain_blocks, 0);
-        assert_eq!(r.counts.since, 100);
-        assert!(r.dirty);
+        assert_eq!(r.session.strict.domain_blocks, 0);
+        assert_eq!(r.session.since, 100);
     }
 }

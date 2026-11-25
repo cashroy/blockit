@@ -2,6 +2,7 @@
 
 pub mod context;
 pub mod game;
+pub mod ipc;
 pub mod ocr;
 pub mod overlay;
 pub mod pixels;
@@ -20,6 +21,17 @@ pub fn dpi_aware() {
     // SAFETY: process-wide setting, called once at start-up.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+/// Create this thread's message queue (so `PostThreadMessage` to it works
+/// before the first window or `GetMessage`).
+pub fn ensure_message_queue() {
+    use windows::Win32::UI::WindowsAndMessaging::{MSG, PM_NOREMOVE, PeekMessageW};
+    let mut msg = MSG::default();
+    // SAFETY: out-pointer to a local; removes nothing.
+    unsafe {
+        let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
     }
 }
 

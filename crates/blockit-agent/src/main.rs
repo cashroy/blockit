@@ -2,18 +2,28 @@
 //! foreground context (process, title, browser URL, UI Automation text) and
 //! decides what to block, then covers it (overlay, S3). Unless turned off
 //! (`performance.pixel_scan`, `--no-pixels`) it also scans the screen (DXGI capture → change gate → image classifier →
-//! detector, S4/S5). The service connection (config, events) arrives in S8;
-//! until then it logs verdicts to stderr and reads config from `--config`.
+//! detector, S4/S5). Since S8 the service (`blockit-service`) starts it in
+//! each user session and talks to it over the named pipe (`win::ipc`):
+//! config comes from the service, blocks / recall samples / usage go to it,
+//! and the agent restarts a stopped service. Verdicts are still logged to
+//! stderr (nowhere when the service started us) for development.
 //!
 //! Usage:
-//!   blockit-agent [--config FILE] [--verbose] [--no-pixels | --pixels]
+//!   blockit-agent [--managed] [--verbose] [--no-pixels | --pixels]
 //!                 [--gpu] [--fp32] [--eager-detector]
-//!                                               watch, cover and log; pixel
-//!                                               scanning is on by default
-//!                                               (provisional gate, see
-//!                                               models/MODELS.md);
+//!                                               watch, cover and report to
+//!                                               the service (config from it;
+//!                                               defaults until it answers);
+//!                                               --managed = the service
+//!                                               started us (it restarts us
+//!                                               when a config change needs a
+//!                                               new process); pixel scanning
+//!                                               is on by default (provisional
+//!                                               gate, see models/MODELS.md);
 //!                                               --eager-detector loads the
 //!                                               detector at start (peak RAM)
+//!   blockit-agent --config FILE [...]           same, standalone: config from
+//!                                               FILE, no service link
 //!   blockit-agent --probe [SECS]                wait SECS (default 3), then
 //!                                               print one context reading
 //!   blockit-agent --demo [SECS] [--show-in-capture]
@@ -169,11 +179,10 @@ fn main() {
         win::watcher::demo(&mut overlay, &covers, secs);
         return;
     }
-    let config = load_config(
-        flag("--config")
-            .and_then(|i| args.get(i + 1))
-            .map(String::as_str),
-    );
+    let config_file = flag("--config")
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str);
+    let config = load_config(config_file);
 
     let mut ctx = match win::context::WinContext::new() {
         Ok(c) => c,
@@ -221,10 +230,34 @@ fn main() {
         return;
     }
 
+    // Config from the service unless a file was given (standalone).
+    let managed = flag("--managed").is_some();
+    let (config, link) = if config_file.is_some() {
+        (config, None)
+    } else {
+        // The link thread posts to this thread: give it a message queue now.
+        win::ensure_message_queue();
+        // SAFETY: no arguments.
+        let tid = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+        let link = win::ipc::Link::start(tid);
+        let wait = std::time::Duration::from_secs(if managed { 10 } else { 3 });
+        let c = link.wait_config(wait).unwrap_or_else(|| {
+            eprintln!("blockit-agent: no config from the service yet; using defaults");
+            config
+        });
+        (c, Some(link))
+    };
     eprintln!(
-        "blockit-agent {} watching (strictness {:?})",
+        "blockit-agent {} watching (strictness {:?}, {})",
         blockit_core::VERSION,
-        config.strictness
+        config.strictness,
+        if link.is_none() {
+            "standalone"
+        } else if managed {
+            "started by the service"
+        } else {
+            "service link"
+        }
     );
     let mut overlay = match win::overlay::WinOverlay::new(true) {
         Ok(o) => o,
@@ -234,9 +267,6 @@ fn main() {
         }
     };
     let mut agent = agent::Agent::new(ctx, checker, config, win::usage::local_clock);
-    if let Some(p) = recall::default_path() {
-        agent.recall = recall::RecallProbes::new(recall::load(&p));
-    }
     // Pixel scanning is on by default (provisional gate, models/MODELS.md);
     // `performance.pixel_scan: false` or `--no-pixels` turns it off,
     // `--pixels` forces it on for testing.
@@ -267,7 +297,11 @@ fn main() {
             .verbose
             .store(verbose, std::sync::atomic::Ordering::Relaxed);
     }
-    win::watcher::run(&mut agent, &mut overlay, px.as_ref(), verbose);
+    let svc = win::watcher::Service {
+        link: link.as_ref(),
+        managed,
+    };
+    win::watcher::run(&mut agent, &mut overlay, px.as_ref(), svc, verbose);
 }
 
 #[cfg(not(windows))]

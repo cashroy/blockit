@@ -45,6 +45,35 @@ impl RecallTier {
 }
 
 impl RecallCounts {
+    /// Count one finished probe.
+    pub fn add(&mut self, s: Strictness, hit: bool, weak: bool, unix_now: u64) {
+        if self.since == 0 {
+            self.since = unix_now;
+        }
+        let t = self.tier_mut(s);
+        t.domain_blocks += 1;
+        t.pixel_hits += hit as u64;
+        t.pixel_weak += (weak || hit) as u64;
+    }
+
+    /// Add another set of counts (an old local file being imported).
+    pub fn merge(&mut self, other: &RecallCounts) {
+        if other.since != 0 && (self.since == 0 || other.since < self.since) {
+            self.since = other.since;
+        }
+        for s in [
+            Strictness::Relaxed,
+            Strictness::Standard,
+            Strictness::Strict,
+        ] {
+            let o = *other.tier(s);
+            let t = self.tier_mut(s);
+            t.domain_blocks += o.domain_blocks;
+            t.pixel_hits += o.pixel_hits;
+            t.pixel_weak += o.pixel_weak;
+        }
+    }
+
     pub fn tier(&self, s: Strictness) -> &RecallTier {
         match s {
             Strictness::Relaxed => &self.relaxed,
@@ -73,9 +102,27 @@ mod tests {
         c.tier_mut(Strictness::Standard).pixel_hits = 3;
         let s = serde_json::to_string(&c).unwrap();
         assert_eq!(serde_json::from_str::<RecallCounts>(&s).unwrap(), c);
-        let old: RecallCounts = serde_json::from_str(r#"{"standard":{"domain_blocks":2}}"#).unwrap();
+        let old: RecallCounts =
+            serde_json::from_str(r#"{"standard":{"domain_blocks":2}}"#).unwrap();
         assert_eq!(old.standard.domain_blocks, 2);
         assert_eq!(c.tier(Strictness::Standard).recall(), Some(0.75));
         assert_eq!(c.tier(Strictness::Strict).recall(), None);
+    }
+
+    #[test]
+    fn add_and_merge() {
+        let mut a = RecallCounts::default();
+        a.add(Strictness::Standard, true, false, 50);
+        a.add(Strictness::Standard, false, true, 60);
+        a.add(Strictness::Strict, false, false, 70);
+        assert_eq!(a.since, 50);
+        let s = a.standard;
+        assert_eq!((s.domain_blocks, s.pixel_hits, s.pixel_weak), (2, 1, 2));
+        let mut b = RecallCounts::default();
+        b.add(Strictness::Standard, true, true, 10);
+        b.merge(&a);
+        assert_eq!(b.since, 10);
+        assert_eq!(b.standard.domain_blocks, 3);
+        assert_eq!(b.strict.domain_blocks, 1);
     }
 }

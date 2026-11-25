@@ -1,0 +1,396 @@
+//! Service Control Manager glue, the data folder, and dev install/uninstall.
+//!
+//! `install`/`uninstall` here are for development and testing (they need an
+//! elevated prompt). S11's MSI does the real install: service, ACLs on the
+//! install and data folders, and the password/token-gated uninstall.
+
+use crate::slog;
+use crate::win::launch::Launcher;
+use crate::win::run::{self, Ctx};
+use blockit_core::ipc::SERVICE_NAME;
+use blockit_core::pipe::{SecurityDescriptor, wide, win_io};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{ERROR_CALL_NOT_IMPLEMENTED, NO_ERROR};
+use windows::Win32::Security::{
+    DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+    SetFileSecurityW,
+};
+use windows::Win32::System::Services::{
+    ChangeServiceConfig2W, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
+    OpenSCManagerW, OpenServiceW, QueryServiceStatus, RegisterServiceCtrlHandlerExW, SC_ACTION,
+    SC_ACTION_RESTART, SC_HANDLE, SC_MANAGER_ALL_ACCESS, SERVICE_ACCEPT_SESSIONCHANGE,
+    SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_ALL_ACCESS, SERVICE_AUTO_START,
+    SERVICE_CONFIG_DESCRIPTION, SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONTROL_INTERROGATE,
+    SERVICE_CONTROL_SESSIONCHANGE, SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP,
+    SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW, SERVICE_QUERY_STATUS,
+    SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATUS,
+    SERVICE_STATUS_CURRENT_STATE, SERVICE_STATUS_HANDLE, SERVICE_STOP, SERVICE_STOP_PENDING,
+    SERVICE_STOPPED, SERVICE_TABLE_ENTRYW, SERVICE_USER_DEFINED_CONTROL, SERVICE_WIN32_OWN_PROCESS,
+    StartServiceCtrlDispatcherW, StartServiceW,
+};
+use windows::core::{PCWSTR, PWSTR};
+
+/// Custom control: tell agents to exit, then stop (uninstall). Only
+/// callers with `SERVICE_USER_DEFINED_CONTROL` (admins) can send it.
+pub const CONTROL_SHUTDOWN_AGENTS: u32 = 128;
+
+/// Service DACL: Windows' default plus `SERVICE_START` (RP) for interactive
+/// users, so an agent can start a stopped service again (the agent half of
+/// the mutual watchdog). Users still can't stop it.
+const SERVICE_SDDL: &str = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)\
+(A;;CCLCSWRPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
+/// Data folder: SYSTEM + Administrators only, not inherited from ProgramData
+/// (whose default lets users create files). Users get config via the pipe.
+const DATA_SDDL: &str = "O:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+
+static CTX: OnceLock<Arc<Ctx>> = OnceLock::new();
+static STATUS: AtomicUsize = AtomicUsize::new(0);
+
+pub fn agent_exe() -> io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    Ok(exe.with_file_name("blockit-agent.exe"))
+}
+
+/// `%ProgramData%\blockit` (service) or `%LOCALAPPDATA%\blockit\service`
+/// (`--console`).
+pub fn data_dir(console: bool) -> PathBuf {
+    let var = if console {
+        "LOCALAPPDATA"
+    } else {
+        "ProgramData"
+    };
+    let base =
+        std::env::var_os(var).map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from);
+    if console {
+        base.join("blockit").join("service")
+    } else {
+        base.join("blockit")
+    }
+}
+
+/// Create the data folder; as the service, lock it down to SYSTEM + admins
+/// (also when it already existed: someone may have pre-created it).
+fn prepare_data_dir(dir: &Path, secure: bool) {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        slog!("data folder {}: {e}", dir.display());
+        return;
+    }
+    if !secure {
+        return;
+    }
+    let r = SecurityDescriptor::from_sddl(DATA_SDDL).map(|sd| {
+        let w = wide(&dir.to_string_lossy());
+        // SAFETY: valid path and descriptor.
+        unsafe {
+            SetFileSecurityW(
+                PCWSTR(w.as_ptr()),
+                OWNER_SECURITY_INFORMATION
+                    | DACL_SECURITY_INFORMATION
+                    | PROTECTED_DACL_SECURITY_INFORMATION,
+                sd.raw(),
+            )
+        }
+        .as_bool()
+    });
+    if !matches!(r, Ok(true)) {
+        slog!(
+            "couldn't secure {}: {}",
+            dir.display(),
+            io::Error::last_os_error()
+        );
+    }
+}
+
+fn build_ctx(launcher: Launcher, launch: bool) -> io::Result<Arc<Ctx>> {
+    let console = launcher == Launcher::Console;
+    let data = data_dir(console);
+    crate::log::init(Some(data.join("service.log")), console);
+    prepare_data_dir(&data, !console);
+    Ok(Arc::new(Ctx::new(launcher, launch, agent_exe()?, data)?))
+}
+
+/// `--console [--no-launch]`: run in this console until Ctrl+C.
+pub fn run_console(launch: bool) -> io::Result<()> {
+    let ctx = build_ctx(Launcher::Console, launch)?;
+    let _ = CTX.set(ctx.clone());
+    unsafe extern "system" fn on_ctrl(_: u32) -> windows::core::BOOL {
+        if let Some(c) = CTX.get() {
+            c.stop.set();
+        }
+        true.into()
+    }
+    // SAFETY: plain function pointer, valid for the process lifetime.
+    unsafe {
+        let _ = windows::Win32::System::Console::SetConsoleCtrlHandler(Some(on_ctrl), true);
+    }
+    run::run(ctx);
+    Ok(())
+}
+
+fn set_status(state: SERVICE_STATUS_CURRENT_STATE, wait_hint_ms: u32) {
+    let h = STATUS.load(Ordering::Relaxed);
+    if h == 0 {
+        return;
+    }
+    let accepted = if state == SERVICE_RUNNING {
+        SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_SESSIONCHANGE
+    } else {
+        0
+    };
+    let st = SERVICE_STATUS {
+        dwServiceType: SERVICE_WIN32_OWN_PROCESS,
+        dwCurrentState: state,
+        dwControlsAccepted: accepted,
+        dwWin32ExitCode: 0,
+        dwServiceSpecificExitCode: 0,
+        dwCheckPoint: 0,
+        dwWaitHint: wait_hint_ms,
+    };
+    // SAFETY: handle from RegisterServiceCtrlHandlerExW.
+    unsafe {
+        let _ = windows::Win32::System::Services::SetServiceStatus(
+            SERVICE_STATUS_HANDLE(h as *mut _),
+            &st,
+        );
+    }
+}
+
+unsafe extern "system" fn handler(
+    control: u32,
+    _event: u32,
+    _data: *mut core::ffi::c_void,
+    _context: *mut core::ffi::c_void,
+) -> u32 {
+    let ctx = CTX.get();
+    match control {
+        SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN | CONTROL_SHUTDOWN_AGENTS => {
+            if let Some(c) = ctx {
+                if control == CONTROL_SHUTDOWN_AGENTS {
+                    c.shutdown_agents.store(true, Ordering::Relaxed);
+                }
+                set_status(SERVICE_STOP_PENDING, 10_000);
+                c.stop.set();
+            }
+            NO_ERROR.0
+        }
+        SERVICE_CONTROL_SESSIONCHANGE => {
+            if let Some(c) = ctx {
+                c.wake.set();
+            }
+            NO_ERROR.0
+        }
+        SERVICE_CONTROL_INTERROGATE => NO_ERROR.0,
+        _ => ERROR_CALL_NOT_IMPLEMENTED.0,
+    }
+}
+
+unsafe extern "system" fn service_main(_argc: u32, _argv: *mut PWSTR) {
+    let name = wide(SERVICE_NAME);
+    // SAFETY: valid name; handler is a plain function.
+    let Ok(h) =
+        (unsafe { RegisterServiceCtrlHandlerExW(PCWSTR(name.as_ptr()), Some(handler), None) })
+    else {
+        return;
+    };
+    STATUS.store(h.0 as usize, Ordering::Relaxed);
+    set_status(SERVICE_START_PENDING, 5000);
+    match build_ctx(Launcher::Service, true) {
+        Ok(ctx) => {
+            let _ = CTX.set(ctx.clone());
+            set_status(SERVICE_RUNNING, 0);
+            // A panic in the loop must not leave the SCM thinking we run.
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run::run(ctx)));
+            if r.is_err() {
+                slog!("service loop panicked; stopping (the SCM restarts us)");
+                // Exit non-zero without reporting STOPPED, so the SCM's
+                // failure actions restart the service.
+                std::process::exit(1);
+            }
+        }
+        Err(e) => slog!("can't start: {e}"),
+    }
+    set_status(SERVICE_STOPPED, 0);
+}
+
+/// Hand the main thread to the SCM. Fails with 1063 when not started by
+/// the SCM (someone ran the exe by hand).
+pub fn run_service() -> io::Result<()> {
+    let mut name = wide(SERVICE_NAME);
+    let table = [
+        SERVICE_TABLE_ENTRYW {
+            lpServiceName: PWSTR(name.as_mut_ptr()),
+            lpServiceProc: Some(service_main),
+        },
+        SERVICE_TABLE_ENTRYW::default(),
+    ];
+    // SAFETY: table is NUL-terminated and lives for the call (which blocks
+    // until the service stops).
+    unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) }.map_err(win_io)
+}
+
+struct Sc(SC_HANDLE);
+
+impl Drop for Sc {
+    fn drop(&mut self) {
+        // SAFETY: we own it.
+        unsafe {
+            let _ = CloseServiceHandle(self.0);
+        }
+    }
+}
+
+fn open_scm(access: u32) -> io::Result<Sc> {
+    // SAFETY: local machine, active database.
+    unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), access) }
+        .map(Sc)
+        .map_err(win_io)
+}
+
+fn open_service(scm: &Sc, access: u32) -> io::Result<Sc> {
+    let name = wide(SERVICE_NAME);
+    // SAFETY: valid handle and name.
+    unsafe { OpenServiceW(scm.0, PCWSTR(name.as_ptr()), access) }
+        .map(Sc)
+        .map_err(win_io)
+}
+
+/// Dev install (elevated): register, set recovery + DACL, start.
+pub fn install() -> io::Result<()> {
+    let exe = std::env::current_exe()?;
+    if !agent_exe()?.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "blockit-agent.exe must be next to blockit-service.exe",
+        ));
+    }
+    let scm = open_scm(SC_MANAGER_ALL_ACCESS)?;
+    let name = wide(SERVICE_NAME);
+    let display = wide("block it.");
+    let path = wide(&format!("\"{}\"", exe.display()));
+    // SAFETY: valid handle and strings; LocalSystem (null account).
+    let svc = unsafe {
+        CreateServiceW(
+            scm.0,
+            PCWSTR(name.as_ptr()),
+            PCWSTR(display.as_ptr()),
+            SERVICE_ALL_ACCESS,
+            SERVICE_WIN32_OWN_PROCESS,
+            SERVICE_AUTO_START,
+            SERVICE_ERROR_NORMAL,
+            PCWSTR(path.as_ptr()),
+            PCWSTR::null(),
+            None,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            PCWSTR::null(),
+        )
+    }
+    .map(Sc)
+    .or_else(|e| {
+        // 1073 = already installed: reuse it.
+        if e.code().0 as u32 & 0xFFFF == 1073 {
+            open_service(&scm, SERVICE_ALL_ACCESS)
+        } else {
+            Err(win_io(e))
+        }
+    })?;
+    let mut desc = wide(
+        "Keeps block it. running: starts its agent in each user session and holds its settings.",
+    );
+    let d = SERVICE_DESCRIPTIONW {
+        lpDescription: PWSTR(desc.as_mut_ptr()),
+    };
+    let mut actions = [
+        SC_ACTION {
+            Type: SC_ACTION_RESTART,
+            Delay: 1000,
+        },
+        SC_ACTION {
+            Type: SC_ACTION_RESTART,
+            Delay: 5000,
+        },
+        SC_ACTION {
+            Type: SC_ACTION_RESTART,
+            Delay: 30_000,
+        },
+    ];
+    let fa = SERVICE_FAILURE_ACTIONSW {
+        dwResetPeriod: 24 * 3600,
+        cActions: actions.len() as u32,
+        lpsaActions: actions.as_mut_ptr(),
+        ..Default::default()
+    };
+    let sd = SecurityDescriptor::from_sddl(SERVICE_SDDL)?;
+    // SAFETY: valid handle; structs live for the calls.
+    unsafe {
+        ChangeServiceConfig2W(
+            svc.0,
+            SERVICE_CONFIG_DESCRIPTION,
+            Some((&d as *const SERVICE_DESCRIPTIONW).cast()),
+        )
+        .map_err(win_io)?;
+        ChangeServiceConfig2W(
+            svc.0,
+            SERVICE_CONFIG_FAILURE_ACTIONS,
+            Some((&fa as *const SERVICE_FAILURE_ACTIONSW).cast()),
+        )
+        .map_err(win_io)?;
+        windows::Win32::System::Services::SetServiceObjectSecurity(
+            svc.0,
+            DACL_SECURITY_INFORMATION,
+            sd.raw(),
+        )
+        .map_err(win_io)?;
+        if let Err(e) = StartServiceW(svc.0, None) {
+            // 1056 = already running.
+            if e.code().0 as u32 & 0xFFFF != 1056 {
+                return Err(win_io(e));
+            }
+        }
+    }
+    println!("installed and started: {}", exe.display());
+    Ok(())
+}
+
+fn state_of(svc: &Sc) -> Option<SERVICE_STATUS_CURRENT_STATE> {
+    let mut st = SERVICE_STATUS::default();
+    // SAFETY: valid handle; out-param.
+    unsafe { QueryServiceStatus(svc.0, &mut st) }.ok()?;
+    Some(st.dwCurrentState)
+}
+
+/// Dev uninstall (elevated): tell agents to exit, stop, delete.
+pub fn uninstall() -> io::Result<()> {
+    let scm = open_scm(SC_MANAGER_ALL_ACCESS)?;
+    let svc = open_service(
+        &scm,
+        SERVICE_STOP
+            | SERVICE_QUERY_STATUS
+            | SERVICE_USER_DEFINED_CONTROL
+            | windows::Win32::Storage::FileSystem::DELETE.0,
+    )?;
+    let mut st = SERVICE_STATUS::default();
+    // SAFETY: valid handle; out-param. Fails harmlessly if not running.
+    let _ = unsafe { ControlService(svc.0, CONTROL_SHUTDOWN_AGENTS, &mut st) };
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while state_of(&svc).is_some_and(|s| s != SERVICE_STOPPED) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    // SAFETY: valid handle with DELETE.
+    unsafe { DeleteService(svc.0) }.map_err(win_io)?;
+    println!("stopped and removed");
+    Ok(())
+}
+
+/// Start the installed service (used by the agent's watchdog too, which
+/// only needs `SERVICE_START`; see [`SERVICE_SDDL`]).
+pub fn start() -> io::Result<()> {
+    let scm = open_scm(windows::Win32::System::Services::SC_MANAGER_CONNECT)?;
+    let svc = open_service(&scm, SERVICE_START)?;
+    // SAFETY: valid handle.
+    unsafe { StartServiceW(svc.0, None) }.map_err(win_io)
+}

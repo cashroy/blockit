@@ -12,6 +12,7 @@
 //! hysteresis per window, so a clean title never uncovers an explicit image
 //! and a clean screen never uncovers a blocked URL.
 
+use crate::recall::RecallProbes;
 use blockit_core::config::{Config, Weekday};
 use blockit_core::event::{Category, Source};
 use blockit_core::platform::{CardText, ContextSource, Cover, ForegroundInfo, Overlay, WindowId};
@@ -19,7 +20,6 @@ use blockit_detect::context::is_browser;
 use blockit_detect::hysteresis::{Change, Hysteresis, HysteresisConfig};
 use blockit_detect::image::{CropVerdict, Voter};
 use blockit_detect::{ContextChecker, Hit, Policy};
-use crate::recall::RecallProbes;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -254,6 +254,13 @@ impl<C: ContextSource> Agent<C> {
         &self.config
     }
 
+    /// New config from the service. Takes effect on the next evaluation
+    /// (strictness, allowlist, modes); start-up options (pixel scan, GPU,
+    /// OCR) need a new process, see [`needs_restart`].
+    pub fn set_config(&mut self, config: Config) {
+        self.config = config;
+    }
+
     /// Focus or title changed (debounced by the OS layer).
     pub fn on_change(&mut self) -> Option<Transition> {
         self.evaluate(Instant::now())
@@ -447,9 +454,10 @@ impl<C: ContextSource> Agent<C> {
                 || l.url != fg.url
         });
         // Same window, new title or URL (navigated, opened another file).
-        let retitled = self.last.as_ref().is_some_and(|l| {
-            l.window == fg.window && (l.title != fg.title || l.url != fg.url)
-        });
+        let retitled = self
+            .last
+            .as_ref()
+            .is_some_and(|l| l.window == fg.window && (l.title != fg.title || l.url != fg.url));
         if changed {
             self.fg_hit = self.checker.check_foreground(&fg, policy);
             self.text_hit = None;
@@ -549,6 +557,13 @@ impl<C: ContextSource> Agent<C> {
             },
         }
     }
+}
+
+/// Does going from `old` to `new` change something only a fresh agent
+/// process picks up (the scan thread's start options)?
+pub fn needs_restart(old: &Config, new: &Config) -> bool {
+    let (a, b) = (&old.performance, &new.performance);
+    a.pixel_scan != b.pixel_scan || a.use_gpu != b.use_gpu || a.ocr != b.ocr
 }
 
 /// Draw the agent's covers after a transition, and close the tab at once when
@@ -737,10 +752,14 @@ mod tests {
         assert!(a.evaluate(t0 + MS).is_some());
         assert!(a.recall.active());
         assert!(a.wants_rescan(), "scan thread rescans while probing");
-        a.on_pixels(&[obs(1, "chrome.exe", CropVerdict::Positive)], t0 + 2000 * MS);
+        a.on_pixels(
+            &[obs(1, "chrome.exe", CropVerdict::Positive)],
+            t0 + 2000 * MS,
+        );
         a.recall.tick(t0 + crate::recall::PROBE + 1000 * MS, 1);
-        let s = a.recall.counts.standard;
+        let s = a.recall.session.standard;
         assert_eq!((s.domain_blocks, s.pixel_hits), (1, 1));
+        assert_eq!(a.recall.finished.len(), 1, "queued for the service");
         assert!(!a.recall.active());
     }
 
@@ -770,7 +789,11 @@ mod tests {
             &t[..],
             [Transition::Blocked {
                 window: WindowId(7),
-                hit: Hit { category: Category::ExplicitImage, source: Source::Classifier, .. },
+                hit: Hit {
+                    category: Category::ExplicitImage,
+                    source: Source::Classifier,
+                    ..
+                },
                 browser: true,
                 ..
             }]
@@ -791,7 +814,12 @@ mod tests {
             assert!(a.on_pixels(&[obs(7, "chrome.exe", Clean)], at).is_empty());
         }
         let t = a.on_pixels(&[obs(7, "chrome.exe", Clean)], t0 + 4000 * MS);
-        assert_eq!(t, vec![Transition::Cleared { window: WindowId(7) }]);
+        assert_eq!(
+            t,
+            vec![Transition::Cleared {
+                window: WindowId(7)
+            }]
+        );
         assert!(a.covers().is_empty());
         assert!(!a.wants_rescan());
     }
@@ -805,7 +833,10 @@ mod tests {
         cfg.allowlist.apps.push("anatomy.exe".into());
         let mut a = Agent::new(ctx.clone(), ContextChecker::builtin(), cfg, clock);
         let t0 = Instant::now();
-        assert!(a.on_pixels(&[obs(3, "anatomy.exe", Positive)], t0).is_empty());
+        assert!(
+            a.on_pixels(&[obs(3, "anatomy.exe", Positive)], t0)
+                .is_empty()
+        );
         // A context block (domain) isn't cleared by clean pixel scans...
         set(&ctx, "chrome.exe", "Pornhub", Some("pornhub.com"), "");
         assert!(a.evaluate(t0).is_some());
@@ -816,9 +847,18 @@ mod tests {
         assert_eq!(a.covers().len(), 1);
         // ...and a positive scan on it isn't announced twice.
         let at = t0 + 11 * 1000 * MS;
-        assert!(a.on_pixels(&[obs(1, "chrome.exe", Positive)], at).is_empty());
+        assert!(
+            a.on_pixels(&[obs(1, "chrome.exe", Positive)], at)
+                .is_empty()
+        );
         // When the page turns clean, the pixel verdict keeps it covered.
-        set(&ctx, "chrome.exe", "Weather", Some("bbc.co.uk/weather"), "sunny");
+        set(
+            &ctx,
+            "chrome.exe",
+            "Weather",
+            Some("bbc.co.uk/weather"),
+            "sunny",
+        );
         assert_eq!(a.evaluate(at + 100 * MS), None);
         assert_eq!(a.evaluate(at + 1500 * MS), None);
         assert_eq!(a.covers().len(), 1);
@@ -843,15 +883,36 @@ mod tests {
         let t = a.on_ocr(&[text(5, "game.exe", true)], t0);
         assert!(matches!(
             &t[..],
-            [Transition::Blocked { window: WindowId(5), hit: Hit { source: Source::Ocr, category: Category::ExplicitText, .. }, .. }]
+            [Transition::Blocked {
+                window: WindowId(5),
+                hit: Hit {
+                    source: Source::Ocr,
+                    category: Category::ExplicitText,
+                    ..
+                },
+                ..
+            }]
         ));
         assert_eq!(a.ocr_windows(), vec![WindowId(5)]);
-        assert!(matches!(&a.covers()[0], Cover::BlockCard { text, .. } if text.heading == "This page is blocked."));
+        assert!(
+            matches!(&a.covers()[0], Cover::BlockCard { text, .. } if text.heading == "This page is blocked.")
+        );
         // Clean pixels don't clear an OCR block, clean re-reads do.
-        assert!(a.on_pixels(&[obs(5, "game.exe", CropVerdict::Clean)], t0 + 1000 * MS).is_empty());
-        assert!(a.on_ocr(&[text(5, "game.exe", false)], t0 + 2000 * MS).is_empty());
+        assert!(
+            a.on_pixels(&[obs(5, "game.exe", CropVerdict::Clean)], t0 + 1000 * MS)
+                .is_empty()
+        );
+        assert!(
+            a.on_ocr(&[text(5, "game.exe", false)], t0 + 2000 * MS)
+                .is_empty()
+        );
         let t = a.on_ocr(&[text(5, "game.exe", false)], t0 + 4000 * MS);
-        assert_eq!(t, vec![Transition::Cleared { window: WindowId(5) }]);
+        assert_eq!(
+            t,
+            vec![Transition::Cleared {
+                window: WindowId(5)
+            }]
+        );
         assert!(a.ocr_windows().is_empty());
     }
 
@@ -868,19 +929,28 @@ mod tests {
         assert!(!a.wants_rescan(), "a rescan would only see our card");
         // The scan sees the visible card: clean, but that's not evidence.
         for i in 1..6 {
-            assert!(a.on_pixels(&[obs(1, "vlc.exe", Clean)], t0 + i * 1000 * MS).is_empty());
+            assert!(
+                a.on_pixels(&[obs(1, "vlc.exe", Clean)], t0 + i * 1000 * MS)
+                    .is_empty()
+            );
         }
         assert_eq!(a.covers().len(), 1);
         // A new file in the same window ends the pixel verdict.
         set(&ctx, "vlc.exe", "cats.mp4", None, "");
         assert_eq!(
             a.evaluate(t0 + 7000 * MS),
-            Some(Transition::Cleared { window: WindowId(1) })
+            Some(Transition::Cleared {
+                window: WindowId(1)
+            })
         );
         assert!(a.covers().is_empty());
         // Not in stream mode: a retitle alone doesn't uncover pixels.
         a.set_capture_visible(false);
-        assert_eq!(a.on_pixels(&[obs(1, "vlc.exe", Positive)], t0 + 8000 * MS).len(), 1);
+        assert_eq!(
+            a.on_pixels(&[obs(1, "vlc.exe", Positive)], t0 + 8000 * MS)
+                .len(),
+            1
+        );
         set(&ctx, "vlc.exe", "dogs.mp4", None, "");
         assert_eq!(a.evaluate(t0 + 9000 * MS), None);
         assert_eq!(a.covers().len(), 1);
@@ -893,7 +963,10 @@ mod tests {
         a.set_capture_visible(true);
         set(&ctx, "chrome.exe", "Pornhub", Some("pornhub.com"), "");
         assert!(a.evaluate(t0).is_some());
-        assert!(!a.recall.active(), "no probe: pixels would only see the card");
+        assert!(
+            !a.recall.active(),
+            "no probe: pixels would only see the card"
+        );
     }
 
     #[test]

@@ -4,6 +4,8 @@
 //! - [`ipc`]: messages exchanged over the named pipe between service, agent and UI.
 //! - [`crypto`]: Argon2id password hashing (DPAPI sealing arrives in S9).
 //! - [`event`]: detection categories and block events (what may leave the device).
+//! - `pipe` (Windows): the named-pipe transport for [`ipc`] (overlapped I/O,
+//!   ACL, peer process checks).
 //! - [`platform`]: OS-specific traits (capture, overlay, OCR, secret storage).
 //!   Windows implements them first; macOS plugs in a second backend later.
 
@@ -11,6 +13,8 @@ pub mod config;
 pub mod crypto;
 pub mod event;
 pub mod ipc;
+#[cfg(windows)]
+pub mod pipe;
 pub mod platform;
 pub mod stats;
 

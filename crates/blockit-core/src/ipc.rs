@@ -1,4 +1,6 @@
-//! Messages on the service's named pipe (S8), and their framing.
+//! Messages on the service's named pipe (S8), and their framing. The
+//! Windows transport (overlapped pipe, ACL, peer checks) is in
+//! [`crate::pipe`].
 //!
 //! Two peers talk to the service:
 //! - the **agent** (one per user session): [`AgentToService`] / [`ServiceToAgent`]
@@ -11,11 +13,30 @@
 
 use crate::config::{Config, Strictness};
 use crate::event::BlockEvent;
+use crate::stats::RecallCounts;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
 use thiserror::Error;
 
-pub const PROTOCOL_VERSION: u32 = 1;
+/// 2 (S8): recall samples/import and service-gap reports.
+pub const PROTOCOL_VERSION: u32 = 2;
+
+/// The service's pipe.
+pub const PIPE_NAME: &str = r"\\.\pipe\blockit";
+/// Windows service name (SCM).
+pub const SERVICE_NAME: &str = "blockit";
+
+/// Agent exit code meaning "start me again now" (a config change needs a
+/// fresh process, e.g. pixel scanning switched on). The service restarts it
+/// at once and doesn't count it as a crash.
+pub const AGENT_EXIT_RESTART: u32 = 3;
+/// Agent exit code after the service sent [`ServiceToAgent::Shutdown`].
+pub const AGENT_EXIT_SHUTDOWN: u32 = 0;
+
+/// Agent sends a heartbeat this often; the service answers with a ping.
+pub const HEARTBEAT_SECS: u64 = 10;
+/// Either side treats the other as hung after this long without a message.
+pub const PEER_TIMEOUT_SECS: u64 = 45;
 
 /// Largest frame we accept. Config + events are a few KB; this stops a bad
 /// peer making us allocate gigabytes.
@@ -46,10 +67,30 @@ pub enum AgentToService {
         app: String,
         domain: Option<String>,
     },
-    /// Agent's own resource use, for the self-throttle and stats page.
+    /// Agent's own resource use (logged by the service to watch the
+    /// budget). CPU in parts per million of the whole machine (all cores),
+    /// so 0.03% is 300; permille rounded our real numbers to 0.
     Usage {
-        cpu_permille: u16,
+        cpu_ppm: u32,
         rss_kib: u32,
+    },
+    /// One finished in-use recall probe (see [`RecallCounts`]). The service
+    /// owns the counts.
+    RecallSample {
+        strictness: Strictness,
+        /// Pixels flagged the domain-blocked window as positive.
+        hit: bool,
+        /// ... or at least weak.
+        weak: bool,
+    },
+    /// Counts the agent kept itself before S8 (`%LOCALAPPDATA%`), sent once
+    /// and then deleted.
+    RecallImport(RecallCounts),
+    /// The agent couldn't reach the service from `from_ms` to `to_ms` (Unix
+    /// ms): the service was stopped, killed or hung. A tamper signal.
+    ServiceGap {
+        from_ms: i64,
+        to_ms: i64,
     },
 }
 
@@ -218,7 +259,7 @@ mod tests {
                 domain: None,
             }),
             AgentToService::Usage {
-                cpu_permille: 4,
+                cpu_ppm: 400,
                 rss_kib: 30_000,
             },
         ];

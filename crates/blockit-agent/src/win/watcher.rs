@@ -12,10 +12,13 @@
 //! covered window brought back to the front is never shown uncovered.
 
 use crate::agent::{self, Agent, POLL, Transition};
-use crate::win::overlay::{WM_APP_GEOMETRY, WM_APP_INPUT, WinOverlay, post_geometry};
 use crate::win::game::{Facts, on_battery};
+use crate::win::ipc::{Link, WM_APP_IPC};
+use crate::win::overlay::{WM_APP_GEOMETRY, WM_APP_INPUT, WinOverlay, post_geometry};
 use crate::win::pixels::{PixelThread, ScanMsg, WM_APP_PIXELS};
 use crate::win::usage::Usage;
+use blockit_core::event::{Action, BlockEvent};
+use blockit_core::ipc::{AGENT_EXIT_RESTART, AGENT_EXIT_SHUTDOWN, AgentToService, ServiceToAgent};
 use blockit_core::platform::{ContextSource, Overlay, OverlayEvent, WindowId};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -102,28 +105,106 @@ unsafe extern "system" fn on_event(
     schedule();
 }
 
-/// Apply a transition. A blocked game in game mode is minimised: the card
-/// can't be drawn over an exclusive-fullscreen game. Returns whether
-/// anything changed.
+/// The service link and whether the service started us (`--managed`).
+#[derive(Debug, Clone, Copy)]
+pub struct Service<'a> {
+    pub link: Option<&'a Link>,
+    pub managed: bool,
+}
+
+impl Service<'_> {
+    fn send(&self, m: AgentToService) {
+        if let Some(l) = self.link {
+            l.send(m);
+        }
+    }
+}
+
+/// Apply a transition and report a block to the service. A blocked game in
+/// game mode is minimised: the card can't be drawn over an
+/// exclusive-fullscreen game. Returns whether anything changed.
 fn handle<C: ContextSource>(
     agent: &mut Agent<C>,
     overlay: &mut WinOverlay,
     t: Option<Transition>,
     game: Option<WindowId>,
+    svc: Service<'_>,
 ) -> bool {
     let Some(t) = t else {
         return false;
     };
     crate::log_transition(&t);
     let closed = agent::apply(agent, overlay, &t);
-    if let Transition::Blocked { window, .. } = t {
+    if let Transition::Blocked {
+        window, hit, app, ..
+    } = &t
+    {
         if closed {
-            crate::log_event(&OverlayEvent::Closed(window));
-        } else if game == Some(window) && overlay.close(window, false).is_ok() {
-            eprintln!("[{}] game minimised (blocked in game mode)", crate::now_ms());
+            crate::log_event(&OverlayEvent::Closed(*window));
+        } else if game == Some(*window) && overlay.close(*window, false).is_ok() {
+            eprintln!(
+                "[{}] game minimised (blocked in game mode)",
+                crate::now_ms()
+            );
         }
+        // Category, source, action and app only: never title, URL or text.
+        // (Domains, when the owner allows them, come with S13.)
+        svc.send(AgentToService::Blocked(BlockEvent {
+            at_ms: crate::now_ms() as i64,
+            category: hit.category,
+            source: hit.source,
+            action: if closed {
+                Action::CloseTab
+            } else {
+                Action::BlockCard
+            },
+            app: app.clone(),
+            domain: None,
+        }));
     }
     true
+}
+
+/// Messages from the service.
+fn service_msgs<C: ContextSource>(agent: &mut Agent<C>, svc: Service<'_>) {
+    let Some(link) = svc.link else {
+        return;
+    };
+    for m in link.take_inbox() {
+        match m {
+            ServiceToAgent::Config(c) => {
+                if *agent.config() == *c {
+                    continue;
+                }
+                if agent::needs_restart(agent.config(), &c) {
+                    if svc.managed {
+                        eprintln!(
+                            "[{}] config needs a fresh agent; restarting",
+                            crate::now_ms()
+                        );
+                        std::process::exit(AGENT_EXIT_RESTART as i32);
+                    }
+                    eprintln!(
+                        "[{}] config changes scan options; restart the agent to apply them",
+                        crate::now_ms()
+                    );
+                }
+                agent.set_config(*c);
+                eprintln!("[{}] config updated by the service", crate::now_ms());
+            }
+            ServiceToAgent::Shutdown => {
+                eprintln!("[{}] service asked us to exit", crate::now_ms());
+                std::process::exit(AGENT_EXIT_SHUTDOWN as i32);
+            }
+            ServiceToAgent::Pause { .. }
+            | ServiceToAgent::Resume
+            | ServiceToAgent::TemporaryAllow { .. } => {
+                // Pause (S9) and partner approvals (S13) aren't wired yet.
+                eprintln!("[{}] ignored {m:?} (not supported yet)", crate::now_ms());
+            }
+            ServiceToAgent::Welcome { .. } | ServiceToAgent::Ping => {}
+        }
+    }
 }
 
 /// Game / stream / battery modes from the latest foreground reading.
@@ -148,7 +229,11 @@ fn update_modes<C: ContextSource>(
         eprintln!(
             "[{}] stream mode {}",
             crate::now_ms(),
-            if visible { "on: card visible to capture" } else { "off" }
+            if visible {
+                "on: card visible to capture"
+            } else {
+                "off"
+            }
         );
     }
     if let Some(px) = px {
@@ -176,17 +261,14 @@ fn drain<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay) {
     }
 }
 
-fn save_recall(c: &blockit_core::stats::RecallCounts) {
-    if let Some(p) = crate::recall::default_path()
-        && let Err(e) = crate::recall::save(&p, c)
-    {
-        eprintln!("blockit-agent: recall stats: {e}");
-    }
-}
-
 /// Pixel observations arrived: let the agent vote, then tell the scan
 /// thread whether to keep rescanning and at which strictness.
-fn pixels<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay, px: &PixelThread) {
+fn pixels<C: ContextSource>(
+    agent: &mut Agent<C>,
+    overlay: &mut WinOverlay,
+    px: &PixelThread,
+    svc: Service<'_>,
+) {
     let mut changed = false;
     let game = px.shared.game();
     while let Ok(msg) = px.rx.try_recv() {
@@ -195,7 +277,7 @@ fn pixels<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay, px: 
             ScanMsg::Text(obs) => agent.on_ocr(&obs, Instant::now()),
         };
         for t in ts {
-            changed |= handle(agent, overlay, Some(t), game);
+            changed |= handle(agent, overlay, Some(t), game, svc);
         }
     }
     sync_pixels(agent, px, changed);
@@ -204,7 +286,9 @@ fn pixels<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay, px: 
 fn sync_pixels<C: ContextSource>(agent: &Agent<C>, px: &PixelThread, changed: bool) {
     use std::sync::atomic::Ordering;
     px.shared.set_strictness(agent.strictness());
-    px.shared.rescan.store(agent.wants_rescan(), Ordering::Relaxed);
+    px.shared
+        .rescan
+        .store(agent.wants_rescan(), Ordering::Relaxed);
     if let Ok(mut w) = px.shared.ocr_windows.lock() {
         w.clear();
         w.extend(agent.ocr_windows().iter().map(|w| w.0));
@@ -219,6 +303,7 @@ pub fn run<C: ContextSource>(
     agent: &mut Agent<C>,
     overlay: &mut WinOverlay,
     px: Option<&PixelThread>,
+    svc: Service<'_>,
     verbose: bool,
 ) {
     let mut usage = Usage::new();
@@ -258,7 +343,7 @@ pub fn run<C: ContextSource>(
         let mut facts = Facts::new();
         let t = agent.on_change();
         let game = update_modes(agent, overlay, px, &mut facts);
-        handle(agent, overlay, t, game);
+        handle(agent, overlay, t, game, svc);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -269,14 +354,14 @@ pub fn run<C: ContextSource>(
                     DEBOUNCE.set(0);
                     let t = agent.on_change();
                     let game = update_modes(agent, overlay, px, &mut facts);
-                    let changed = handle(agent, overlay, t, game);
+                    let changed = handle(agent, overlay, t, game, svc);
                     if let Some(px) = px {
                         sync_pixels(agent, px, changed);
                     }
                 } else if id == poll {
                     let t = agent.on_poll();
                     let game = update_modes(agent, overlay, px, &mut facts);
-                    let changed = handle(agent, overlay, t, game);
+                    let changed = handle(agent, overlay, t, game, svc);
                     if let Some(px) = px {
                         sync_pixels(agent, px, changed);
                     }
@@ -284,13 +369,31 @@ pub fn run<C: ContextSource>(
                         let _ = overlay.refresh();
                     }
                     drain(agent, overlay);
-                    if agent.recall.dirty {
-                        agent.recall.dirty = false;
-                        save_recall(&agent.recall.counts);
+                    // The inbox too, in case a wake-up message was lost.
+                    service_msgs(agent, svc);
+                    for s in std::mem::take(&mut agent.recall.finished) {
+                        svc.send(s.message());
                     }
-                    if verbose && last_usage.elapsed() >= USAGE_EVERY {
+                    if last_usage.elapsed() >= USAGE_EVERY {
                         last_usage = Instant::now();
                         let u = usage.sample();
+                        svc.send(AgentToService::Usage {
+                            cpu_ppm: (u.cpu_percent * 10_000.0).round() as u32,
+                            rss_kib: (u.rss_mb * 1024.0).round() as u32,
+                        });
+                        if !verbose {
+                            continue;
+                        }
+                        if let Some(l) = svc.link {
+                            eprintln!(
+                                "[service] {}",
+                                if l.connected() {
+                                    "connected"
+                                } else {
+                                    "not connected"
+                                }
+                            );
+                        }
                         let s = agent.stats;
                         eprintln!(
                             "[usage] cpu {:.3}% rss {:.1} MB private {:.1} MB | evals {} hook events {} text reads {} (avg {:.1} ms) pixel scans {} errors {}",
@@ -319,10 +422,10 @@ pub fn run<C: ContextSource>(
                                 px.shared.battery.load(Relaxed),
                             );
                         }
-                        let r = agent.recall.counts.standard;
+                        let r = agent.recall.session.standard;
                         if r.domain_blocks > 0 {
                             eprintln!(
-                                "[recall] standard: pixels flagged {} of {} domain blocks ({} weak or more)",
+                                "[recall] this run, standard: pixels flagged {} of {} domain blocks ({} weak or more)",
                                 r.pixel_hits, r.domain_blocks, r.pixel_weak
                             );
                         }
@@ -342,8 +445,12 @@ pub fn run<C: ContextSource>(
             }
             if msg.hwnd.is_invalid() && msg.message == WM_APP_PIXELS {
                 if let Some(px) = px {
-                    pixels(agent, overlay, px);
+                    pixels(agent, overlay, px, svc);
                 }
+                continue;
+            }
+            if msg.hwnd.is_invalid() && msg.message == WM_APP_IPC {
+                service_msgs(agent, svc);
                 continue;
             }
             DispatchMessageW(&msg);
