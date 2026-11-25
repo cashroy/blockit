@@ -748,7 +748,8 @@ impl WinOverlay {
             .rendered
             .is_none_or(|(_, d, hov)| d != dpi || hov != e.hover);
         if needs_render {
-            if self.gfx.is_none() {
+            let fresh = self.gfx.is_none();
+            if fresh {
                 match Gfx::new() {
                     Ok(g) => self.gfx = Some(g),
                     Err(err) => eprintln!("blockit-agent: card graphics: {err}"),
@@ -763,6 +764,11 @@ impl WinOverlay {
                     Ok(()) => {}
                     Err(err) => eprintln!("blockit-agent: card render: {err}"),
                 }
+            }
+            if fresh {
+                // D2D/DirectWrite start-up touches ~13 MB (S8 `--demo`)
+                // that drawing the card never needs again.
+                super::trim_working_set();
             }
         }
         let e = &mut self.entries[idx];
@@ -1293,6 +1299,11 @@ impl Overlay for WinOverlay {
         }
         for i in 0..self.entries.len() {
             self.place(i);
+        }
+        if self.entries.is_empty() && self.gfx.take().is_some() {
+            // Last card gone: free the graphics objects (rebuilt on the
+            // next block) and hand their pages back.
+            super::trim_working_set();
         }
         if let Some(h) = self.blur {
             // SAFETY: our own window; keep it above newly raised topmost ones.

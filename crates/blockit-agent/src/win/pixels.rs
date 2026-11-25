@@ -229,7 +229,7 @@ pub fn start(main_tid: u32, opts: Options, strictness: Strictness) -> Result<Pix
                 }
             };
             let _ = ready_tx.send(Ok(pipeline.classifier.on_gpu));
-            trim_working_set();
+            super::trim_working_set();
             Scan::new(pipeline, &sh, tx, main_tid).run(scanner);
         })
         .map_err(|e| e.to_string())?;
@@ -518,7 +518,7 @@ impl<'a> Scan<'a> {
                     self.deferred = None;
                     self.candidates.clear();
                     self.pending_map = None;
-                    trim_working_set();
+                    super::trim_working_set();
                 }
                 let due = *next_game_check.get_or_insert(t0 + GAME_FIRST_CHECK);
                 if t0 >= due
@@ -538,7 +538,7 @@ impl<'a> Scan<'a> {
                         );
                     }
                     if !had_detector && self.pipeline.detector_loaded().is_some() {
-                        trim_working_set();
+                        super::trim_working_set();
                     }
                     match r {
                         Ok(obs) if !obs.is_empty() => {
@@ -725,7 +725,7 @@ impl<'a> Scan<'a> {
             if self.ocr.is_some() && self.ocr_used.elapsed() >= HEAVY_YIELD {
                 self.ocr = None;
             }
-            trim_working_set(); // drop the detector's load-time pages
+            super::trim_working_set(); // drop the detector's load-time pages
         }
         if let Some(e) = failed {
             eprintln!("blockit-agent: scan: {e}");
@@ -977,7 +977,7 @@ impl<'a> Scan<'a> {
             o.release_buffers();
         }
         if fresh {
-            trim_working_set();
+            super::trim_working_set();
         }
         out
     }
@@ -994,7 +994,7 @@ impl<'a> Scan<'a> {
             trim = true;
         }
         if trim {
-            trim_working_set();
+            super::trim_working_set();
         }
         if self.exe_cache.len() > 256 {
             self.exe_cache.clear();
@@ -1014,20 +1014,6 @@ impl<'a> Scan<'a> {
     }
 }
 
-/// Hand pages back to the OS once, after loading, after the detector loads
-/// and after it is freed. Loading ONNX Runtime and parsing models touches ~10-20 MB that a
-/// steady scan never uses again (kernel registration, protobuf, start-up
-/// code); without this they stay in the working set for good. Pages the
-/// scan does use come back on the next scans (soft faults, once). Never
-/// call this per scan: that would fault the models back in every time.
-fn trim_working_set() {
-    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
-    use windows::Win32::System::Threading::GetCurrentProcess;
-    // SAFETY: pseudo handle for our own process.
-    unsafe {
-        let _ = EmptyWorkingSet(GetCurrentProcess());
-    }
-}
 
 #[cfg(test)]
 mod tests {

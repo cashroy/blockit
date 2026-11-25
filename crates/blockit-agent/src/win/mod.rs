@@ -64,6 +64,21 @@ pub fn log_to_file() -> bool {
     dir.join("agent.verbose").exists()
 }
 
+/// Hand pages back to the OS once, after loading, after the detector loads
+/// and after it is freed. Loading ONNX Runtime and parsing models touches ~10-20 MB that a
+/// steady scan never uses again (kernel registration, protobuf, start-up
+/// code); without this they stay in the working set for good. Pages the
+/// scan does use come back on the next scans (soft faults, once). Never
+/// call this per scan: that would fault the models back in every time.
+pub fn trim_working_set() {
+    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    // SAFETY: pseudo handle for our own process.
+    unsafe {
+        let _ = EmptyWorkingSet(GetCurrentProcess());
+    }
+}
+
 /// Current foreground window as a raw id.
 pub fn foreground_window() -> u64 {
     // SAFETY: no arguments.
