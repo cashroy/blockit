@@ -32,7 +32,9 @@ pub struct WinOcr {
 
 impl std::fmt::Debug for WinOcr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WinOcr").field("max_dim", &self.max_dim).finish()
+        f.debug_struct("WinOcr")
+            .field("max_dim", &self.max_dim)
+            .finish()
     }
 }
 
@@ -90,11 +92,21 @@ impl WinOcr {
                 match img.format {
                     PixelFormat::Bgra8 => {
                         let i = row + x as usize * 4;
-                        self.buf.extend_from_slice(&[img.data[i], img.data[i + 1], img.data[i + 2], 255]);
+                        self.buf.extend_from_slice(&[
+                            img.data[i],
+                            img.data[i + 1],
+                            img.data[i + 2],
+                            255,
+                        ]);
                     }
                     PixelFormat::Rgb8 => {
                         let i = row + x as usize * 3;
-                        self.buf.extend_from_slice(&[img.data[i + 2], img.data[i + 1], img.data[i], 255]);
+                        self.buf.extend_from_slice(&[
+                            img.data[i + 2],
+                            img.data[i + 1],
+                            img.data[i],
+                            255,
+                        ]);
                     }
                     PixelFormat::Gray8 => {
                         let v = img.data[row + x as usize];
@@ -106,9 +118,19 @@ impl WinOcr {
         let dw = DataWriter::new().map_err(err)?;
         dw.WriteBytes(&self.buf).map_err(err)?;
         let ibuf = dw.DetachBuffer().map_err(err)?;
-        let bmp = SoftwareBitmap::CreateCopyFromBuffer(&ibuf, BitmapPixelFormat::Bgra8, w as i32, h as i32)
+        let bmp = SoftwareBitmap::CreateCopyFromBuffer(
+            &ibuf,
+            BitmapPixelFormat::Bgra8,
+            w as i32,
+            h as i32,
+        )
+        .map_err(err)?;
+        let result = self
+            .engine
+            .RecognizeAsync(&bmp)
+            .map_err(err)?
+            .join()
             .map_err(err)?;
-        let result = self.engine.RecognizeAsync(&bmp).map_err(err)?.join().map_err(err)?;
         let mut out = Vec::new();
         for line in result.Lines().map_err(err)? {
             let text = line.Text().map_err(err)?.to_string();
@@ -166,7 +188,11 @@ pub fn ocr_file(path: &str, scale: f32) {
             std::process::exit(1);
         }
     };
-    println!("engine: {} (max image side {} px)", ocr.language(), ocr.max_dim);
+    println!(
+        "engine: {} (max image side {} px)",
+        ocr.language(),
+        ocr.max_dim
+    );
     let mut usage = Usage::new();
     let before = usage.sample();
     let view = ImageView {
@@ -186,7 +212,12 @@ pub fn ocr_file(path: &str, scale: f32) {
                         println!("  {:?} {}", l.bounds, l.text);
                     }
                 }
-                println!("run {i}: {} lines in {ms:.1} ms ({}x{})", lines.len(), img.1, img.2);
+                println!(
+                    "run {i}: {} lines in {ms:.1} ms ({}x{})",
+                    lines.len(),
+                    img.1,
+                    img.2
+                );
                 let u = usage.sample();
                 println!(
                     "  working set {:.1} MB (+{:.1} since engine), private {:.1} MB",
@@ -208,7 +239,10 @@ fn load_bgra(path: &str, scale: f32) -> Result<(Vec<u8>, u32, u32), String> {
     use windows::Graphics::Imaging::BitmapDecoder;
     use windows::Storage::{FileAccessMode, StorageFile};
     let full = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
-    let p = full.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    let p = full
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_string();
     let file = StorageFile::GetFileFromPathAsync(&p.into())
         .and_then(|a| a.join())
         .map_err(|e| e.message().to_string())?;
@@ -233,16 +267,24 @@ fn load_bgra(path: &str, scale: f32) -> Result<(Vec<u8>, u32, u32), String> {
         bmp.PixelWidth().map_err(|e| e.message().to_string())? as u32,
         bmp.PixelHeight().map_err(|e| e.message().to_string())? as u32,
     );
-    let ibuf = windows::Storage::Streams::Buffer::Create(w * h * 4).map_err(|e| e.message().to_string())?;
-    bmp.CopyToBuffer(&ibuf).map_err(|e| e.message().to_string())?;
-    let reader = windows::Storage::Streams::DataReader::FromBuffer(&ibuf).map_err(|e| e.message().to_string())?;
+    let ibuf = windows::Storage::Streams::Buffer::Create(w * h * 4)
+        .map_err(|e| e.message().to_string())?;
+    bmp.CopyToBuffer(&ibuf)
+        .map_err(|e| e.message().to_string())?;
+    let reader = windows::Storage::Streams::DataReader::FromBuffer(&ibuf)
+        .map_err(|e| e.message().to_string())?;
     let mut data = vec![0u8; (w * h * 4) as usize];
-    reader.ReadBytes(&mut data).map_err(|e| e.message().to_string())?;
+    reader
+        .ReadBytes(&mut data)
+        .map_err(|e| e.message().to_string())?;
     if (scale - 1.0).abs() < 1e-3 {
         return Ok((data, w, h));
     }
     // Box/nearest resize (enough to mimic the mip readback).
-    let (nw, nh) = (((w as f32 * scale) as u32).max(1), ((h as f32 * scale) as u32).max(1));
+    let (nw, nh) = (
+        ((w as f32 * scale) as u32).max(1),
+        ((h as f32 * scale) as u32).max(1),
+    );
     let mut out = vec![0u8; (nw * nh * 4) as usize];
     for y in 0..nh {
         for x in 0..nw {
@@ -280,7 +322,11 @@ pub fn bench(secs: u64, max_width: u32) {
             std::process::exit(1);
         }
     };
-    println!("engine: {} (max image side {} px)", ocr.language(), ocr.max_dim);
+    println!(
+        "engine: {} (max image side {} px)",
+        ocr.language(),
+        ocr.max_dim
+    );
     let after_engine = usage.sample();
     println!(
         "after engine load: working set {:.1} MB, private {:.1} MB",
@@ -298,7 +344,8 @@ pub fn bench(secs: u64, max_width: u32) {
     let terms = TermList::builtin();
     let end = Instant::now() + Duration::from_secs(secs);
     let mut last_ocr = Instant::now() - Duration::from_secs(10);
-    let (mut passes, mut regions, mut lines, mut chars, mut flagged) = (0u64, 0u64, 0u64, 0u64, 0u64);
+    let (mut passes, mut regions, mut lines, mut chars, mut flagged) =
+        (0u64, 0u64, 0u64, 0u64, 0u64);
     let (mut total, mut max) = (Duration::ZERO, Duration::ZERO);
     let mut px_total = 0u64;
     let mut errors = 0u32;

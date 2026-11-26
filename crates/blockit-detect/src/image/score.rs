@@ -262,7 +262,8 @@ impl Voter {
         };
         self.history = ((self.history << 1) | (v >= CropVerdict::Weak) as u32) & mask;
         // A clean scan never votes to block (it counts towards clearing).
-        v == CropVerdict::Positive || (v == CropVerdict::Weak && self.history.count_ones() >= self.need)
+        v == CropVerdict::Positive
+            || (v == CropVerdict::Weak && self.history.count_ones() >= self.need)
     }
 
     pub fn reset(&mut self) {
@@ -308,7 +309,11 @@ mod tests {
 
     #[test]
     fn tiers_are_cumulative() {
-        let d = |class, score| Detection { class, score, bbox: [0.0; 4] };
+        let d = |class, score| Detection {
+            class,
+            score,
+            bbox: [0.0; 4],
+        };
         let t = explicit_by_tier(&[d(3, 0.7), d(14, 0.4), d(1, 0.99), d(2, 0.9)]);
         assert_eq!(t, [0.4, 0.7, 0.9]);
     }
@@ -320,9 +325,13 @@ mod tests {
         let mut o = vec![0.0f32; 6 * n];
         let mut set = |r: usize, i: usize, v: f32| o[r * n + i] = v;
         // Anchor 0 and 1 overlap heavily (class 1), anchor 2 is elsewhere (class 0).
-        for (i, (cx, cy, s0, s1)) in [(50.0, 50.0, 0.1, 0.9), (52.0, 50.0, 0.0, 0.8), (200.0, 200.0, 0.6, 0.1)]
-            .into_iter()
-            .enumerate()
+        for (i, (cx, cy, s0, s1)) in [
+            (50.0, 50.0, 0.1, 0.9),
+            (52.0, 50.0, 0.0, 0.8),
+            (200.0, 200.0, 0.6, 0.1),
+        ]
+        .into_iter()
+        .enumerate()
         {
             set(0, i, cx);
             set(1, i, cy);

@@ -106,12 +106,25 @@ fn load_pipeline(a: &Args) -> Pipeline {
     p.plan.max_crops = a.num("--max-crops", p.plan.max_crops);
     println!(
         "models: classifier {} ({}), detector {} | load {:.0} ms",
-        paths.classifier.file_name().unwrap_or_default().to_string_lossy(),
-        if p.classifier.on_gpu { "DirectML" } else { "CPU" },
+        paths
+            .classifier
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy(),
+        if p.classifier.on_gpu {
+            "DirectML"
+        } else {
+            "CPU"
+        },
         match p.detector_loaded() {
             Some(d) => format!(
                 "{} ({})",
-                paths.detector.as_ref().and_then(|d| d.file_name()).unwrap_or_default().to_string_lossy(),
+                paths
+                    .detector
+                    .as_ref()
+                    .and_then(|d| d.file_name())
+                    .unwrap_or_default()
+                    .to_string_lossy(),
                 if d.on_gpu { "DirectML" } else { "CPU" }
             ),
             None => "off".into(),
@@ -186,10 +199,16 @@ impl Timing {
             self.detect_n
         );
         if self.cached > 0 {
-            println!("  plus {} crops answered from the clean cache (no model run)", self.cached);
+            println!(
+                "  plus {} crops answered from the clean cache (no model run)",
+                self.cached
+            );
         }
         if self.later > 0 {
-            println!("  of which {} crops ran on later ticks (feed leftovers)", self.later);
+            println!(
+                "  of which {} crops ran on later ticks (feed leftovers)",
+                self.later
+            );
         }
     }
 }
@@ -242,10 +261,19 @@ fn run(a: &Args) {
         std::process::exit(2);
     }
     let (ne, nn) = (
-        items.iter().filter(|i| i.label == data::Label::Explicit).count(),
-        items.iter().filter(|i| i.label == data::Label::Normal).count(),
+        items
+            .iter()
+            .filter(|i| i.label == data::Label::Explicit)
+            .count(),
+        items
+            .iter()
+            .filter(|i| i.label == data::Label::Normal)
+            .count(),
     );
-    println!("data: {} ({ne} explicit items, {nn} normal items)", data.display());
+    println!(
+        "data: {} ({ne} explicit items, {nn} normal items)",
+        data.display()
+    );
     // No explicit set: recall can't be measured. Only FPR is checked, and
     // thresholds are only ever raised from the built-in ones.
     let provisional = ne == 0;
@@ -333,7 +361,10 @@ fn run(a: &Args) {
         started.elapsed().as_secs_f64()
     );
     timing.print();
-    println!("RAM peak: working set {:.1} MB, private {:.1} MB (eval process, models loaded)", peak.0, peak.1);
+    println!(
+        "RAM peak: working set {:.1} MB, private {:.1} MB (eval process, models loaded)",
+        peak.0, peak.1
+    );
 
     let mut report = serde_json::Map::new();
     let mut pass = true;
@@ -343,7 +374,11 @@ fn run(a: &Args) {
         let m = sweep::evaluate(&trials, &base);
         print_metrics("built-in", &base, &m);
         for (pl, (e, n)) in &m.by_placement {
-            println!("      {pl:<7} recall {} FPR {}", pct(e.rate()), pct(n.rate()));
+            println!(
+                "      {pl:<7} recall {} FPR {}",
+                pct(e.rate()),
+                pct(n.rate())
+            );
         }
         let tuned = if provisional {
             sweep::tune_fpr_only(&trials, base, max_fpr)
@@ -380,18 +415,31 @@ fn run(a: &Args) {
         })
         .map(|t| serde_json::json!({ "item": items[t.item].name, "placement": t.placement, "label": t.label }))
         .collect();
-    report.insert("errors_at_builtin_standard".into(), serde_json::Value::Array(misses));
+    report.insert(
+        "errors_at_builtin_standard".into(),
+        serde_json::Value::Array(misses),
+    );
     // Raw per-crop scores, so `compare` can check int8 against fp32.
     let tag = format!(
         "trials_{}{}.json",
         if a.flag("--int8") { "int8" } else { "fp32" },
-        if a.flag("--no-detector") { "_nodet" } else { "" }
+        if a.flag("--no-detector") {
+            "_nodet"
+        } else {
+            ""
+        }
     );
-    if let Err(e) = std::fs::write(data.join(&tag), serde_json::to_string(&trials).unwrap_or_default()) {
+    if let Err(e) = std::fs::write(
+        data.join(&tag),
+        serde_json::to_string(&trials).unwrap_or_default(),
+    ) {
         eprintln!("write {tag}: {e}");
     }
     let out = data.join("last_report.json");
-    if let Err(e) = std::fs::write(&out, serde_json::to_string_pretty(&report).unwrap_or_default()) {
+    if let Err(e) = std::fs::write(
+        &out,
+        serde_json::to_string_pretty(&report).unwrap_or_default(),
+    ) {
         eprintln!("write {}: {e}", out.display());
     } else {
         println!("full report (local, has file names): {}", out.display());
@@ -433,7 +481,11 @@ fn compare(a: &Args) {
     };
     let (ta, tb) = (load(pa), load(pb));
     if ta.len() != tb.len() {
-        eprintln!("blockit-eval: different trial counts ({} vs {})", ta.len(), tb.len());
+        eprintln!(
+            "blockit-eval: different trial counts ({} vs {})",
+            ta.len(),
+            tb.len()
+        );
         std::process::exit(2);
     }
     let (mut de, mut dd) = (Vec::new(), Vec::new());
@@ -469,11 +521,18 @@ fn compare(a: &Args) {
     println!("classifier explicit score |A-B|: {}", stats(&mut de));
     println!("detector score |A-B| (both ran): {}", stats(&mut dd));
     println!("crops with explicit ≥ 0.35: A {hi_a}, B {hi_b}");
-    for s in [Strictness::Relaxed, Strictness::Standard, Strictness::Strict] {
+    for s in [
+        Strictness::Relaxed,
+        Strictness::Standard,
+        Strictness::Strict,
+    ] {
         let t = Thresholds::for_strictness(s);
         let (mut differ, mut ba, mut bb) = (0, 0, 0);
         for (x, y) in ta.iter().zip(&tb) {
-            let (p, q) = (sweep::blocked_at(x, &t).is_some(), sweep::blocked_at(y, &t).is_some());
+            let (p, q) = (
+                sweep::blocked_at(x, &t).is_some(),
+                sweep::blocked_at(y, &t).is_some(),
+            );
             differ += (p != q) as u32;
             ba += p as u32;
             bb += q as u32;
@@ -509,10 +568,18 @@ fn feed_page(dir: &Path, w: u32) -> (Vec<u8>, u32) {
     for r in 0..rows {
         for c in 0..4u32 {
             let k = (r * 4 + c) as usize;
-            let Some(img) = files.get(k % files.len().max(1)).and_then(|f| image::open(f).ok()) else {
+            let Some(img) = files
+                .get(k % files.len().max(1))
+                .and_then(|f| image::open(f).ok())
+            else {
                 continue;
             };
-            let t = image::imageops::resize(&img.to_rgb8(), tw, tw * 3 / 4, image::imageops::FilterType::Triangle);
+            let t = image::imageops::resize(
+                &img.to_rgb8(),
+                tw,
+                tw * 3 / 4,
+                image::imageops::FilterType::Triangle,
+            );
             let (x0, y0) = (120 + c * (tw + gap), r * row_h + 10);
             for (x, y, px) in t.enumerate_pixels() {
                 let i = (((y0 + y) * w + x0 + x) * 4) as usize;
@@ -612,16 +679,31 @@ fn blocks(a: &Args) {
         eprintln!("blockit-eval: {src}: {e}");
         std::process::exit(2);
     });
-    let screen = image::imageops::resize(&img.to_rgb8(), screen::SCREEN_W, screen::SCREEN_H, image::imageops::FilterType::Triangle);
+    let screen = image::imageops::resize(
+        &img.to_rgb8(),
+        screen::SCREEN_W,
+        screen::SCREEN_H,
+        image::imageops::FilterType::Triangle,
+    );
     let (buf, w, h) = screen::to_thumb(&screen);
     let v = view(&buf, w, h);
     let t0 = Instant::now();
     let d = BlockConfig::default();
-    let cfg = BlockConfig { min_fill: a.num("--fill", d.min_fill), max_top2: a.num("--top2", d.max_top2), min_range: a.num("--range", d.min_range), ..d };
+    let cfg = BlockConfig {
+        min_fill: a.num("--fill", d.min_fill),
+        max_top2: a.num("--top2", d.max_top2),
+        min_range: a.num("--range", d.min_range),
+        ..d
+    };
     let b = find(&v, Rect { x: 0, y: 0, w, h }, &cfg);
     let took = t0.elapsed();
     let crops = plan(w, h, &[], &b, &PlanConfig::default());
-    println!("{} boxes in {:.2} ms, {} crops", b.len(), took.as_secs_f64() * 1000.0, crops.len());
+    println!(
+        "{} boxes in {:.2} ms, {} crops",
+        b.len(),
+        took.as_secs_f64() * 1000.0,
+        crops.len()
+    );
     for r in &b {
         println!("  box  {r:?}");
     }
@@ -631,7 +713,11 @@ fn blocks(a: &Args) {
     let out = a.0.get(2).cloned().unwrap_or_else(|| "blocks.png".into());
     let mut rgb = image::RgbImage::new(w, h);
     for (i, px) in buf.as_chunks::<4>().0.iter().enumerate() {
-        rgb.put_pixel(i as u32 % w, i as u32 / w, image::Rgb([px[2], px[1], px[0]]));
+        rgb.put_pixel(
+            i as u32 % w,
+            i as u32 / w,
+            image::Rgb([px[2], px[1], px[0]]),
+        );
     }
     let mut draw = |r: &Rect, c: [u8; 3], inset: i32| {
         let (x0, y0) = (r.x + inset, r.y + inset);
@@ -715,7 +801,10 @@ fn collect(a: &Args) {
             continue;
         }
         // Only keep screens that differ from the last one saved.
-        if !gate.check_image(frame.image, None, Mapping::IDENTITY).pass_pixels() {
+        if !gate
+            .check_image(frame.image, None, Mapping::IDENTITY)
+            .pass_pixels()
+        {
             continue;
         }
         let (w, h) = (frame.image.width, frame.image.height);
@@ -755,7 +844,9 @@ fn main() {
         Some("compare") => compare(&a),
         Some("blocks") => blocks(&a),
         _ => {
-            eprintln!("usage: blockit-eval run|bench|collect|compare|blocks [options] (see tools/eval/README.md)");
+            eprintln!(
+                "usage: blockit-eval run|bench|collect|compare|blocks [options] (see tools/eval/README.md)"
+            );
             std::process::exit(2);
         }
     }

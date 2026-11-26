@@ -1,0 +1,537 @@
+//! What the service does with requests from the settings app (S9),
+//! OS-independent so it can be unit-tested. The pipe plumbing is in
+//! `win::run`.
+//!
+//! Rules:
+//! - Nothing but status works until a password exists; then
+//!   `SetupPassword` (only while none is set) unlocks the connection.
+//! - Config, pause and password changes need an **unlocked** connection.
+//!   A connection relocks after [`UI_IDLE_LOCK_SECS`] without a request,
+//!   on `Lock`, and when it closes.
+//! - Wrong passwords are throttled for every connection together
+//!   ([`Lockout`]); each miss is logged (a tamper/accountability signal).
+//! - `SetConfig` can't touch `security` (the hash) or `remote` (pairing):
+//!   the service keeps its own copies.
+//! - Nothing here logs a password, and the hash never leaves the service.
+
+use crate::state::{Lockout, Record};
+use blockit_core::config::{Config, Strictness};
+use blockit_core::crypto::{self, CryptoError};
+use blockit_core::ipc::{
+    MAX_PAUSE_MINUTES, ServiceToUi, Status, UI_IDLE_LOCK_SECS, UiErrorCode, UiToService,
+};
+use std::time::{Duration, Instant};
+
+/// One settings-app connection.
+#[derive(Debug, Clone)]
+pub struct UiConn {
+    pub unlocked: bool,
+    pub last_request: Instant,
+}
+
+impl UiConn {
+    pub fn new(now: Instant) -> Self {
+        Self {
+            unlocked: false,
+            last_request: now,
+        }
+    }
+}
+
+/// The service state a UI request can read or change.
+#[derive(Debug)]
+pub struct UiState<'a> {
+    pub config: &'a Config,
+    pub lockout: &'a mut Lockout,
+    pub paused_until_ms: Option<i64>,
+    pub agents_connected: u32,
+    /// The stored config couldn't be read: never treat this as a fresh
+    /// install (that would let anyone set a new password).
+    pub config_unreadable: bool,
+    /// Strictness in force now (schedules applied).
+    pub effective_strictness: Strictness,
+    pub now: Instant,
+    pub now_ms: i64,
+}
+
+/// What the caller must do after a request.
+#[derive(Debug, Default)]
+pub struct Outcome {
+    pub reply: Option<ServiceToUi>,
+    /// Save this config (sealed) and push it to agents; if saving fails,
+    /// answer [`UiErrorCode::Internal`] instead of `reply`.
+    pub new_config: Option<Box<Config>>,
+    /// `Some(Some(t))` = paused until `t`; `Some(None)` = resumed.
+    pub pause: Option<Option<i64>>,
+    pub records: Vec<Record>,
+}
+
+fn err(code: UiErrorCode, message: impl Into<String>) -> Outcome {
+    Outcome {
+        reply: Some(ServiceToUi::Error {
+            code,
+            message: message.into(),
+        }),
+        ..Outcome::default()
+    }
+}
+
+fn reply(r: ServiceToUi) -> Outcome {
+    Outcome {
+        reply: Some(r),
+        ..Outcome::default()
+    }
+}
+
+pub fn status(conn: &UiConn, st: &UiState<'_>) -> Status {
+    let paused = st.paused_until_ms.filter(|t| *t > st.now_ms);
+    Status {
+        protecting: st.agents_connected > 0 && paused.is_none(),
+        paused_until_ms: paused,
+        effective_strictness: st.effective_strictness,
+        password_set: st.config.security.password_hash.is_some() || st.config_unreadable,
+        unlocked: conn.unlocked,
+        paired: st.config.remote.enabled && !st.config.remote.partners.is_empty(),
+        agents_connected: st.agents_connected,
+    }
+}
+
+/// Names of the top-level sections that differ (for the event log).
+pub fn changed_sections(a: &Config, b: &Config) -> Vec<String> {
+    let mut v = Vec::new();
+    let mut check = |name: &str, same: bool| {
+        if !same {
+            v.push(name.to_string());
+        }
+    };
+    check("mode", a.mode == b.mode);
+    check("strictness", a.strictness == b.strictness);
+    check("schedules", a.schedules == b.schedules);
+    check("allowlist", a.allowlist == b.allowlist);
+    check("performance", a.performance == b.performance);
+    check("protection", a.protection == b.protection);
+    check("reporting", a.reporting == b.reporting);
+    v
+}
+
+fn wait_text(d: Duration) -> String {
+    let s = d.as_secs().max(1);
+    if s < 90 {
+        format!("Too many wrong passwords. Try again in {s} seconds.")
+    } else {
+        format!(
+            "Too many wrong passwords. Try again in {} minutes.",
+            s.div_ceil(60)
+        )
+    }
+}
+
+/// Check `password` against the stored hash, with throttling.
+fn check_password(st: &mut UiState<'_>, password: &str) -> Result<(), Outcome> {
+    if let Err(wait) = st.lockout.check(st.now) {
+        return Err(err(UiErrorCode::RateLimited, wait_text(wait)));
+    }
+    let Some(hash) = st.config.security.password_hash.as_deref() else {
+        return Err(err(UiErrorCode::Locked, "No password is set up yet."));
+    };
+    match crypto::verify_password(password, hash) {
+        Ok(true) => {
+            st.lockout.succeeded();
+            Ok(())
+        }
+        Ok(false) => {
+            st.lockout.failed(st.now);
+            let mut o = match st.lockout.check(st.now) {
+                Err(wait) => err(UiErrorCode::RateLimited, wait_text(wait)),
+                Ok(()) => err(UiErrorCode::WrongPassword, "That password isn't right."),
+            };
+            o.records.push(Record::UnlockFailed {
+                at_ms: st.now_ms,
+                fails: st.lockout.fails,
+            });
+            Err(o)
+        }
+        Err(_) => Err(err(
+            UiErrorCode::Internal,
+            "The stored password is damaged.",
+        )),
+    }
+}
+
+fn hash(password: &str) -> Result<String, Outcome> {
+    crypto::hash_password(password).map_err(|e| match e {
+        CryptoError::PasswordTooShort => err(
+            UiErrorCode::WeakPassword,
+            format!("Use at least {} characters.", crypto::MIN_PASSWORD_LEN),
+        ),
+        _ => err(UiErrorCode::Internal, "Couldn't secure the password."),
+    })
+}
+
+/// Handle one request. `conn` is updated in place (unlock state).
+pub fn handle(req: UiToService, conn: &mut UiConn, st: &mut UiState<'_>) -> Outcome {
+    if conn.unlocked
+        && st.now.duration_since(conn.last_request) > Duration::from_secs(UI_IDLE_LOCK_SECS)
+    {
+        conn.unlocked = false;
+    }
+    conn.last_request = st.now;
+    let password_set = st.config.security.password_hash.is_some() || st.config_unreadable;
+    match req {
+        UiToService::Hello { .. } | UiToService::GetStatus => {
+            reply(ServiceToUi::Status(status(conn, st)))
+        }
+        UiToService::Lock => {
+            conn.unlocked = false;
+            reply(ServiceToUi::Ok)
+        }
+        UiToService::SetupPassword { password } => {
+            if password_set {
+                return err(
+                    UiErrorCode::PasswordAlreadySet,
+                    "A password is already set.",
+                );
+            }
+            let h = match hash(&password) {
+                Ok(h) => h,
+                Err(o) => return o,
+            };
+            let mut c = st.config.clone();
+            c.security.password_hash = Some(h);
+            conn.unlocked = true;
+            Outcome {
+                reply: Some(ServiceToUi::Unlocked),
+                new_config: Some(Box::new(c)),
+                records: vec![Record::PasswordSet { at_ms: st.now_ms }],
+                ..Outcome::default()
+            }
+        }
+        UiToService::Unlock { password } => match check_password(st, &password) {
+            Ok(()) => {
+                conn.unlocked = true;
+                reply(ServiceToUi::Unlocked)
+            }
+            Err(o) => o,
+        },
+        UiToService::ChangePassword { old, new } => {
+            if let Err(o) = check_password(st, &old) {
+                return o;
+            }
+            let h = match hash(&new) {
+                Ok(h) => h,
+                Err(o) => return o,
+            };
+            let mut c = st.config.clone();
+            c.security.password_hash = Some(h);
+            conn.unlocked = true;
+            Outcome {
+                reply: Some(ServiceToUi::Ok),
+                new_config: Some(Box::new(c)),
+                records: vec![Record::PasswordChanged { at_ms: st.now_ms }],
+                ..Outcome::default()
+            }
+        }
+        // Everything below needs an unlocked connection.
+        _ if !password_set => err(UiErrorCode::Locked, "Set up a password first."),
+        _ if !conn.unlocked => err(UiErrorCode::Locked, "Settings are locked."),
+        UiToService::GetConfig => reply(ServiceToUi::Config(Box::new(st.config.without_secrets()))),
+        UiToService::SetConfig(c) => {
+            let mut c = *c;
+            c.security = st.config.security.clone();
+            c.remote = st.config.remote.clone();
+            c.normalize();
+            if let Err(e) = c.validate() {
+                return err(UiErrorCode::InvalidConfig, e.to_string());
+            }
+            let sections = changed_sections(st.config, &c);
+            if sections.is_empty() {
+                return reply(ServiceToUi::Ok);
+            }
+            Outcome {
+                reply: Some(ServiceToUi::Ok),
+                new_config: Some(Box::new(c)),
+                records: vec![Record::SettingsChanged {
+                    at_ms: st.now_ms,
+                    sections,
+                }],
+                ..Outcome::default()
+            }
+        }
+        UiToService::Pause { minutes } => {
+            if minutes == 0 || minutes > MAX_PAUSE_MINUTES {
+                return err(
+                    UiErrorCode::InvalidConfig,
+                    format!("Pause for 1 to {MAX_PAUSE_MINUTES} minutes."),
+                );
+            }
+            let until_ms = st.now_ms + minutes as i64 * 60_000;
+            st.paused_until_ms = Some(until_ms);
+            Outcome {
+                reply: Some(ServiceToUi::Status(status(conn, st))),
+                pause: Some(Some(until_ms)),
+                records: vec![Record::Paused {
+                    at_ms: st.now_ms,
+                    until_ms,
+                }],
+                ..Outcome::default()
+            }
+        }
+        UiToService::Resume => {
+            st.paused_until_ms = None;
+            Outcome {
+                reply: Some(ServiceToUi::Status(status(conn, st))),
+                pause: Some(None),
+                records: vec![Record::Resumed { at_ms: st.now_ms }],
+                ..Outcome::default()
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use blockit_core::config::Strictness;
+
+    struct World {
+        config: Config,
+        lockout: Lockout,
+        paused: Option<i64>,
+        unreadable: bool,
+        now: Instant,
+    }
+
+    impl World {
+        fn new() -> Self {
+            Self {
+                config: Config::default(),
+                lockout: Lockout::default(),
+                paused: None,
+                unreadable: false,
+                now: Instant::now(),
+            }
+        }
+
+        /// Run a request and apply the outcome the way the service does.
+        fn run(&mut self, conn: &mut UiConn, req: UiToService) -> Outcome {
+            let mut st = UiState {
+                config: &self.config,
+                lockout: &mut self.lockout,
+                paused_until_ms: self.paused,
+                agents_connected: 1,
+                config_unreadable: self.unreadable,
+                effective_strictness: Strictness::Standard,
+                now: self.now,
+                now_ms: 1_000_000,
+            };
+            let o = handle(req, conn, &mut st);
+            self.paused = st.paused_until_ms;
+            if let Some(c) = &o.new_config {
+                self.config = (**c).clone();
+            }
+            o
+        }
+    }
+
+    fn code(o: &Outcome) -> Option<UiErrorCode> {
+        match &o.reply {
+            Some(ServiceToUi::Error { code, .. }) => Some(*code),
+            _ => None,
+        }
+    }
+
+    fn setup(w: &mut World) -> UiConn {
+        let mut c = UiConn::new(w.now);
+        let o = w.run(
+            &mut c,
+            UiToService::SetupPassword {
+                password: "hunter22".into(),
+            },
+        );
+        assert_eq!(o.reply, Some(ServiceToUi::Unlocked));
+        c
+    }
+
+    #[test]
+    fn first_run_then_setup_is_refused() {
+        let mut w = World::new();
+        let mut c = UiConn::new(w.now);
+        assert_eq!(
+            code(&w.run(&mut c, UiToService::GetConfig)),
+            Some(UiErrorCode::Locked)
+        );
+        let o = w.run(
+            &mut c,
+            UiToService::SetupPassword {
+                password: "123".into(),
+            },
+        );
+        assert_eq!(code(&o), Some(UiErrorCode::WeakPassword));
+        let mut c = setup(&mut w);
+        assert!(c.unlocked);
+        assert!(w.config.security.password_hash.is_some());
+        let mut other = UiConn::new(w.now);
+        let o = w.run(
+            &mut other,
+            UiToService::SetupPassword {
+                password: "attacker1".into(),
+            },
+        );
+        assert_eq!(code(&o), Some(UiErrorCode::PasswordAlreadySet));
+        // The unlocked connection reads a config without the hash.
+        match w.run(&mut c, UiToService::GetConfig).reply {
+            Some(ServiceToUi::Config(cfg)) => assert_eq!(cfg.security.password_hash, None),
+            r => panic!("{r:?}"),
+        }
+    }
+
+    #[test]
+    fn unreadable_config_is_never_a_fresh_install() {
+        let mut w = World::new();
+        w.unreadable = true;
+        let mut c = UiConn::new(w.now);
+        let o = w.run(
+            &mut c,
+            UiToService::SetupPassword {
+                password: "attacker1".into(),
+            },
+        );
+        assert_eq!(code(&o), Some(UiErrorCode::PasswordAlreadySet));
+        assert!(!c.unlocked);
+    }
+
+    #[test]
+    fn unlock_wrong_password_lockout_and_idle_relock() {
+        let mut w = World::new();
+        setup(&mut w);
+        let mut c = UiConn::new(w.now);
+        assert_eq!(
+            code(&w.run(&mut c, UiToService::GetConfig)),
+            Some(UiErrorCode::Locked)
+        );
+        for i in 1..=4 {
+            let o = w.run(
+                &mut c,
+                UiToService::Unlock {
+                    password: "nope".into(),
+                },
+            );
+            assert_eq!(code(&o), Some(UiErrorCode::WrongPassword));
+            assert!(matches!(o.records[..], [Record::UnlockFailed { fails, .. }] if fails == i));
+        }
+        let o = w.run(
+            &mut c,
+            UiToService::Unlock {
+                password: "nope".into(),
+            },
+        );
+        assert_eq!(code(&o), Some(UiErrorCode::RateLimited));
+        // Even the right password waits out the lockout.
+        let o = w.run(
+            &mut c,
+            UiToService::Unlock {
+                password: "hunter22".into(),
+            },
+        );
+        assert_eq!(code(&o), Some(UiErrorCode::RateLimited));
+        w.now += Duration::from_secs(31);
+        let o = w.run(
+            &mut c,
+            UiToService::Unlock {
+                password: "hunter22".into(),
+            },
+        );
+        assert_eq!(o.reply, Some(ServiceToUi::Unlocked));
+        assert_eq!(w.lockout.fails, 0);
+        w.now += Duration::from_secs(UI_IDLE_LOCK_SECS + 1);
+        assert_eq!(
+            code(&w.run(&mut c, UiToService::GetConfig)),
+            Some(UiErrorCode::Locked)
+        );
+    }
+
+    #[test]
+    fn set_config_keeps_secrets_and_pairing() {
+        let mut w = World::new();
+        let mut c = setup(&mut w);
+        w.config.remote.last_command_seq = 42;
+        let hash = w.config.security.password_hash.clone();
+        let mut new = w.config.without_secrets();
+        new.strictness = Strictness::Strict;
+        new.remote.last_command_seq = 0;
+        new.allowlist.apps = vec![" Blender.exe ".into()];
+        let o = w.run(&mut c, UiToService::SetConfig(Box::new(new)));
+        assert_eq!(o.reply, Some(ServiceToUi::Ok));
+        assert!(
+            matches!(&o.records[..], [Record::SettingsChanged { sections, .. }]
+            if sections == &["strictness", "allowlist"])
+        );
+        assert_eq!(w.config.security.password_hash, hash);
+        assert_eq!(w.config.remote.last_command_seq, 42);
+        assert_eq!(w.config.allowlist.apps, vec!["blender.exe"]);
+        // No change: nothing saved.
+        let same = w.config.without_secrets();
+        assert!(
+            w.run(&mut c, UiToService::SetConfig(Box::new(same)))
+                .new_config
+                .is_none()
+        );
+        // Invalid: refused.
+        let mut bad = w.config.without_secrets();
+        bad.remote.heartbeat_secs = 1; // ignored (service keeps remote)...
+        bad.schedules.push(blockit_core::config::Schedule {
+            name: "x".into(),
+            days: vec![],
+            start: blockit_core::config::TimeOfDay::MIDNIGHT,
+            end: blockit_core::config::TimeOfDay::MIDNIGHT,
+            strictness: Strictness::Strict,
+        });
+        let o = w.run(&mut c, UiToService::SetConfig(Box::new(bad)));
+        assert_eq!(code(&o), Some(UiErrorCode::InvalidConfig));
+    }
+
+    #[test]
+    fn change_password_and_pause() {
+        let mut w = World::new();
+        let mut c = setup(&mut w);
+        let o = w.run(
+            &mut c,
+            UiToService::ChangePassword {
+                old: "wrong1".into(),
+                new: "newpass1".into(),
+            },
+        );
+        assert_eq!(code(&o), Some(UiErrorCode::WrongPassword));
+        let o = w.run(
+            &mut c,
+            UiToService::ChangePassword {
+                old: "hunter22".into(),
+                new: "newpass1".into(),
+            },
+        );
+        assert_eq!(o.reply, Some(ServiceToUi::Ok));
+        let h = w.config.security.password_hash.clone().unwrap();
+        assert_eq!(crypto::verify_password("newpass1", &h), Ok(true));
+
+        let o = w.run(&mut c, UiToService::Pause { minutes: 61 });
+        assert_eq!(code(&o), Some(UiErrorCode::InvalidConfig));
+        let o = w.run(&mut c, UiToService::Pause { minutes: 15 });
+        assert_eq!(o.pause, Some(Some(1_000_000 + 15 * 60_000)));
+        match o.reply {
+            Some(ServiceToUi::Status(s)) => {
+                assert!(!s.protecting);
+                assert_eq!(s.paused_until_ms, Some(1_000_000 + 15 * 60_000));
+            }
+            r => panic!("{r:?}"),
+        }
+        c.unlocked = false;
+        assert_eq!(
+            code(&w.run(&mut c, UiToService::Resume)),
+            Some(UiErrorCode::Locked)
+        );
+        c.unlocked = true;
+        let o = w.run(&mut c, UiToService::Resume);
+        assert_eq!(o.pause, Some(None));
+        assert_eq!(w.paused, None);
+    }
+}

@@ -188,18 +188,38 @@ mod tests {
     fn games_need_positive_evidence() {
         let known = vec![norm_path(r"D:\Games\FallGuys\FallGuys_client_game.exe")];
         let none: &[String] = &[];
-        assert!(is_game(r"C:\Program Files (x86)\Steam\steamapps\common\Muck\Muck.exe", none, none));
-        assert!(is_game(r"D:\SteamLibrary\steamapps\common\Schedule I\Schedule I.exe", none, none));
+        assert!(is_game(
+            r"C:\Program Files (x86)\Steam\steamapps\common\Muck\Muck.exe",
+            none,
+            none
+        ));
+        assert!(is_game(
+            r"D:\SteamLibrary\steamapps\common\Schedule I\Schedule I.exe",
+            none,
+            none
+        ));
         assert!(is_game(r"C:\XboxGames\Halo\Content\halo.exe", none, none));
-        assert!(is_game(r"d:\games\fallguys\FALLGUYS_CLIENT_GAME.exe", &known, none));
-        assert!(is_game(r"C:\Odd\place\elden.exe", none, &["ELDEN.exe".into()]));
+        assert!(is_game(
+            r"d:\games\fallguys\FALLGUYS_CLIENT_GAME.exe",
+            &known,
+            none
+        ));
+        assert!(is_game(
+            r"C:\Odd\place\elden.exe",
+            none,
+            &["ELDEN.exe".into()]
+        ));
         // Launchers, browsers, players: no.
         assert!(!is_game(
             r"C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe",
             none,
             none
         ));
-        assert!(!is_game(r"C:\Program Files\VideoLAN\VLC\vlc.exe", none, &["vlc.exe".into()]));
+        assert!(!is_game(
+            r"C:\Program Files\VideoLAN\VLC\vlc.exe",
+            none,
+            &["vlc.exe".into()]
+        ));
         let chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe";
         assert!(!is_game(chrome, &[norm_path(chrome)], none));
         assert!(!is_game(r"C:\Windows\notepad.exe", none, none));
@@ -208,7 +228,10 @@ mod tests {
     #[test]
     fn game_mode_rules() {
         assert!(game_mode(Toggle::Auto, true, "muck.exe", true));
-        assert!(!game_mode(Toggle::Auto, false, "muck.exe", true), "windowed");
+        assert!(
+            !game_mode(Toggle::Auto, false, "muck.exe", true),
+            "windowed"
+        );
         assert!(!game_mode(Toggle::Auto, true, "unknown.exe", false));
         assert!(game_mode(Toggle::On, true, "unknown.exe", false));
         assert!(!game_mode(Toggle::On, true, "chrome.exe", false));

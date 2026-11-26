@@ -174,7 +174,11 @@ fn handle<C: ContextSource>(
 }
 
 /// Messages from the service.
-fn service_msgs<C: ContextSource>(agent: &mut Agent<C>, svc: Service<'_>) {
+fn service_msgs<C: ContextSource>(
+    agent: &mut Agent<C>,
+    overlay: &mut WinOverlay,
+    svc: Service<'_>,
+) {
     let Some(link) = svc.link else {
         return;
     };
@@ -204,11 +208,28 @@ fn service_msgs<C: ContextSource>(agent: &mut Agent<C>, svc: Service<'_>) {
                 eprintln!("[{}] service asked us to exit", crate::now_ms());
                 std::process::exit(AGENT_EXIT_SHUTDOWN as i32);
             }
-            ServiceToAgent::Pause { .. }
-            | ServiceToAgent::Resume
-            | ServiceToAgent::TemporaryAllow { .. } => {
-                // Pause (S9) and partner approvals (S13) aren't wired yet.
-                eprintln!("[{}] ignored {m:?} (not supported yet)", crate::now_ms());
+            ServiceToAgent::Pause { until_ms } => {
+                agent.set_paused(Some(until_ms));
+                if let Err(e) = overlay.clear() {
+                    eprintln!("blockit-agent: overlay: {e}");
+                }
+                eprintln!(
+                    "[{}] filtering paused for {} s",
+                    crate::now_ms(),
+                    (until_ms - crate::now_ms() as i64).max(0) / 1000
+                );
+            }
+            ServiceToAgent::Resume => {
+                agent.set_paused(None);
+                eprintln!("[{}] filtering resumed", crate::now_ms());
+                if let Some(t) = agent.on_change() {
+                    crate::log_transition(&t);
+                    agent::apply(agent, overlay, &t);
+                }
+            }
+            ServiceToAgent::TemporaryAllow { .. } => {
+                // Partner approvals arrive with S13.
+                eprintln!("[{}] ignored a temporary allow (S13)", crate::now_ms());
             }
             ServiceToAgent::Welcome { .. } | ServiceToAgent::Ping => {}
         }
@@ -378,7 +399,7 @@ pub fn run<C: ContextSource>(
                     }
                     drain(agent, overlay);
                     // The inbox too, in case a wake-up message was lost.
-                    service_msgs(agent, svc);
+                    service_msgs(agent, overlay, svc);
                     for s in std::mem::take(&mut agent.recall.finished) {
                         svc.send(s.message());
                     }
@@ -458,7 +479,7 @@ pub fn run<C: ContextSource>(
                 continue;
             }
             if msg.hwnd.is_invalid() && msg.message == WM_APP_IPC {
-                service_msgs(agent, svc);
+                service_msgs(agent, overlay, svc);
                 continue;
             }
             DispatchMessageW(&msg);

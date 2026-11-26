@@ -169,6 +169,8 @@ pub struct Agent<C> {
     pub recall: RecallProbes,
     /// The card is visible to screen capture (stream mode).
     capture_visible: bool,
+    /// Filtering paused (from the settings app) until this Unix ms time.
+    paused_until_ms: Option<i64>,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -218,6 +220,7 @@ impl<C: ContextSource> Agent<C> {
             stats: Stats::default(),
             recall: RecallProbes::default(),
             capture_visible: false,
+            paused_until_ms: None,
         }
     }
 
@@ -260,6 +263,37 @@ impl<C: ContextSource> Agent<C> {
         self.config = config;
     }
 
+    /// Pause filtering until `until_ms` (Unix ms), or resume with `None`.
+    /// Pausing forgets every verdict, so after it ends the screen is judged
+    /// afresh; the caller clears the overlay.
+    pub fn set_paused(&mut self, until_ms: Option<i64>) {
+        self.paused_until_ms = until_ms;
+        if until_ms.is_some() {
+            self.windows.clear();
+            self.voters.clear();
+            self.recall.cancel_all();
+            self.last = None;
+            self.fg_hit = None;
+            self.text_hit = None;
+        }
+    }
+
+    /// Paused right now. An expired pause is dropped here.
+    pub fn paused(&mut self) -> bool {
+        let Some(until) = self.paused_until_ms else {
+            return false;
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64);
+        if now < until {
+            return true;
+        }
+        self.paused_until_ms = None;
+        eprintln!("[{now}] pause ended; filtering again");
+        false
+    }
+
     /// Focus or title changed (debounced by the OS layer).
     pub fn on_change(&mut self) -> Option<Transition> {
         self.evaluate(Instant::now())
@@ -276,6 +310,9 @@ impl<C: ContextSource> Agent<C> {
 
     /// What should be covered right now.
     pub fn covers(&self) -> Vec<Cover> {
+        if self.paused_until_ms.is_some() {
+            return Vec::new();
+        }
         self.windows
             .iter()
             .filter(|(_, t)| t.blocked())
@@ -323,6 +360,9 @@ impl<C: ContextSource> Agent<C> {
     /// Results of one OCR pass, one entry per window it read.
     pub fn on_ocr(&mut self, obs: &[TextObs], now: Instant) -> Vec<Transition> {
         let mut out = Vec::new();
+        if self.paused() {
+            return out;
+        }
         for o in obs {
             if self.config.allowlist.allows_app(&o.exe) || self.sees_own_card(o.window) {
                 continue;
@@ -371,6 +411,9 @@ impl<C: ContextSource> Agent<C> {
         self.voters
             .retain(|_, (_, seen)| now.duration_since(*seen) < VOTER_TTL);
         let mut out = Vec::new();
+        if self.paused() {
+            return out;
+        }
         for o in obs {
             if self.sees_own_card(o.window) {
                 continue;
@@ -431,6 +474,9 @@ impl<C: ContextSource> Agent<C> {
     }
 
     fn evaluate(&mut self, now: Instant) -> Option<Transition> {
+        if self.paused() {
+            return None;
+        }
         self.stats.evaluations += 1;
         let fg = match self.ctx.foreground() {
             Ok(Some(fg)) => fg,
@@ -975,5 +1021,26 @@ mod tests {
         ctx.0.borrow_mut().fg.fullscreen = true;
         assert_eq!(a.on_change(), None);
         assert_eq!(ctx.0.borrow().text_reads, 0);
+    }
+
+    #[test]
+    fn pause_hides_covers_and_stops_blocking() {
+        let (mut a, ctx) = agent();
+        set(&ctx, "chrome.exe", "Pornhub", Some("pornhub.com"), "");
+        let t0 = Instant::now();
+        let _ = a.evaluate(t0);
+        assert!(!a.covers().is_empty());
+        let far = i64::MAX / 2;
+        a.set_paused(Some(far));
+        assert!(a.covers().is_empty());
+        assert_eq!(a.evaluate(t0 + Duration::from_secs(1)), None);
+        assert!(a.covers().is_empty());
+        // An expired pause ends by itself and the window blocks again.
+        a.set_paused(Some(1));
+        assert!(!a.paused());
+        assert!(matches!(
+            a.evaluate(t0 + Duration::from_secs(2)),
+            Some(Transition::Blocked { .. })
+        ));
     }
 }

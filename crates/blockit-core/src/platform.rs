@@ -192,7 +192,8 @@ pub trait ContextSource {
     fn visible_text(&mut self, max_chars: usize) -> PlatformResult<String>;
 }
 
-/// Machine-bound secret sealing (DPAPI LocalMachine / Keychain).
+/// Secret sealing bound to this machine and account (DPAPI for the
+/// service's account / Keychain).
 pub trait SecretStore {
     fn seal(&self, plaintext: &[u8]) -> PlatformResult<Vec<u8>>;
     fn unseal(&self, sealed: &[u8]) -> PlatformResult<Vec<u8>>;

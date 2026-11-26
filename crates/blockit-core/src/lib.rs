@@ -2,7 +2,8 @@
 //!
 //! - [`config`]: the on-disk configuration schema (serde), with defaults per mode.
 //! - [`ipc`]: messages exchanged over the named pipe between service, agent and UI.
-//! - [`crypto`]: Argon2id password hashing (DPAPI sealing arrives in S9).
+//! - [`crypto`]: Argon2id password hashing.
+//! - `dpapi` (Windows): DPAPI sealing of the service's config file.
 //! - [`event`]: detection categories and block events (what may leave the device).
 //! - `pipe` (Windows): the named-pipe transport for [`ipc`] (overlapped I/O,
 //!   ACL, peer process checks).
@@ -11,6 +12,8 @@
 
 pub mod config;
 pub mod crypto;
+#[cfg(windows)]
+pub mod dpapi;
 pub mod event;
 pub mod ipc;
 #[cfg(windows)]

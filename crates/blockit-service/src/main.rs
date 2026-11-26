@@ -18,6 +18,7 @@
 
 pub mod log;
 pub mod state;
+pub mod ui;
 #[cfg(windows)]
 mod win;
 

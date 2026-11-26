@@ -76,12 +76,22 @@ fn region_crops(r: Rect, w: u32, h: u32) -> Vec<Rect> {
         return if r.w >= r.h {
             squares_along(r.x, r.w, short)
                 .into_iter()
-                .map(|x| Rect { x, y: r.y, w: short, h: short })
+                .map(|x| Rect {
+                    x,
+                    y: r.y,
+                    w: short,
+                    h: short,
+                })
                 .collect()
         } else {
             squares_along(r.y, r.h, short)
                 .into_iter()
-                .map(|y| Rect { x: r.x, y, w: short, h: short })
+                .map(|y| Rect {
+                    x: r.x,
+                    y,
+                    w: short,
+                    h: short,
+                })
                 .collect()
         };
     }
@@ -91,7 +101,12 @@ fn region_crops(r: Rect, w: u32, h: u32) -> Vec<Rect> {
     let cy = r.y + r.h as i32 / 2;
     let x = (cx - side as i32 / 2).clamp(0, (w - side) as i32);
     let y = (cy - side as i32 / 2).clamp(0, (h - side) as i32);
-    vec![Rect { x, y, w: side, h: side }]
+    vec![Rect {
+        x,
+        y,
+        w: side,
+        h: side,
+    }]
 }
 
 /// Most crops kept for later ticks ([`Plan::later`]).
@@ -130,18 +145,36 @@ pub fn plan_all(w: u32, h: u32, regions: &[Rect], blocks: &[Rect], cfg: &PlanCon
         let side = w.min(h);
         if w >= h {
             for x in squares_along(0, w, side) {
-                tiles.push(Rect { x, y: 0, w: side, h: side });
+                tiles.push(Rect {
+                    x,
+                    y: 0,
+                    w: side,
+                    h: side,
+                });
             }
         } else {
             for y in squares_along(0, h, side) {
-                tiles.push(Rect { x: 0, y, w: side, h: side });
+                tiles.push(Rect {
+                    x: 0,
+                    y,
+                    w: side,
+                    h: side,
+                });
             }
         }
     }
-    let reserve = if wide { tiles.len().min(cfg.max_crops) } else { 0 };
+    let reserve = if wide {
+        tiles.len().min(cfg.max_crops)
+    } else {
+        0
+    };
     let cap = cfg.max_crops - reserve;
     let push = |c: Rect, out: &mut Vec<Rect>, later: &mut Vec<Rect>, cap: usize| {
-        if !out.iter().chain(later.iter()).all(|o| iou(*o, c) <= cfg.max_iou) {
+        if !out
+            .iter()
+            .chain(later.iter())
+            .all(|o| iou(*o, c) <= cfg.max_iou)
+        {
             return;
         }
         if out.len() < cap {
@@ -184,18 +217,39 @@ mod tests {
 
     #[test]
     fn region_becomes_centred_square_inside_frame() {
-        let c = plan(960, 540, &[R(900, 10, 50, 40)], &[], &PlanConfig { whole_frame: false, ..Default::default() },
+        let c = plan(
+            960,
+            540,
+            &[R(900, 10, 50, 40)],
+            &[],
+            &PlanConfig {
+                whole_frame: false,
+                ..Default::default()
+            },
         );
         assert_eq!(c, vec![R(900, 5, 50, 50)]);
     }
 
     #[test]
     fn strip_is_cut_into_squares() {
-        let c = plan(960, 540, &[R(0, 100, 400, 100)], &[], &PlanConfig { whole_frame: false, ..Default::default() },
+        let c = plan(
+            960,
+            540,
+            &[R(0, 100, 400, 100)],
+            &[],
+            &PlanConfig {
+                whole_frame: false,
+                ..Default::default()
+            },
         );
         assert_eq!(
             c,
-            vec![R(0, 100, 100, 100), R(100, 100, 100, 100), R(200, 100, 100, 100), R(300, 100, 100, 100)]
+            vec![
+                R(0, 100, 100, 100),
+                R(100, 100, 100, 100),
+                R(200, 100, 100, 100),
+                R(300, 100, 100, 100)
+            ]
         );
     }
 
@@ -208,7 +262,16 @@ mod tests {
         assert_eq!(plan(960, 540, &many, &[], &PlanConfig::default()).len(), 8);
         // Too small for its own crop.
         assert_eq!(
-            plan(960, 540, &[R(0, 0, 20, 20)], &[], &PlanConfig { whole_frame: false, ..Default::default() }),
+            plan(
+                960,
+                540,
+                &[R(0, 0, 20, 20)],
+                &[],
+                &PlanConfig {
+                    whole_frame: false,
+                    ..Default::default()
+                }
+            ),
             vec![]
         );
     }
@@ -216,17 +279,31 @@ mod tests {
     #[test]
     fn whole_frame_only_when_needed() {
         // A small changed region: just its crop.
-        let c = plan(960, 540, &[R(100, 100, 120, 120)], &[], &PlanConfig::default());
+        let c = plan(
+            960,
+            540,
+            &[R(100, 100, 120, 120)],
+            &[],
+            &PlanConfig::default(),
+        );
         assert_eq!(c, vec![R(100, 100, 120, 120)]);
         // A big one (window-sized video): its crop + the whole frame.
-        let c = plan(960, 540, &[R(50, 20, 600, 450)], &[], &PlanConfig::default());
+        let c = plan(
+            960,
+            540,
+            &[R(50, 20, 600, 450)],
+            &[],
+            &PlanConfig::default(),
+        );
         assert_eq!(c, vec![R(80, 0, 540, 540), R(420, 0, 540, 540)]);
     }
 
     #[test]
     fn blocks_first_and_tiles_keep_their_slots() {
         // A full scan of a feed: 10 thumbnails + the 2 whole-frame tiles.
-        let blocks: Vec<_> = (0..10).map(|i| R((i % 5) * 180, (i / 5) * 200, 120, 120)).collect();
+        let blocks: Vec<_> = (0..10)
+            .map(|i| R((i % 5) * 180, (i / 5) * 200, 120, 120))
+            .collect();
         let c = plan(960, 540, &[], &blocks, &PlanConfig::default());
         assert_eq!(c.len(), 8);
         assert_eq!(c[0], blocks[0]);

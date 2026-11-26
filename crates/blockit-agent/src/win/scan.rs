@@ -112,9 +112,10 @@ pub fn bench(secs: u64, interval: Duration, max_width: u32) {
                 eprintln!("capture: {e}");
                 std::thread::sleep(Duration::from_secs(1));
                 if matches!(e, PlatformError::Lost(_) | PlatformError::AccessDenied(_))
-                    && let Ok(n) = scanner(max_width) {
-                        s = n;
-                    }
+                    && let Ok(n) = scanner(max_width)
+                {
+                    s = n;
+                }
             }
         }
         if Instant::now() >= next_report {

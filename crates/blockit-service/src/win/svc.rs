@@ -394,3 +394,20 @@ pub fn start() -> io::Result<()> {
     // SAFETY: valid handle.
     unsafe { StartServiceW(svc.0, None) }.map_err(win_io)
 }
+
+/// Local weekday + minute of day (schedules), same as the agent's.
+pub fn local_clock() -> (blockit_core::config::Weekday, u16) {
+    use blockit_core::config::Weekday;
+    // SAFETY: no arguments.
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let day = match t.wDayOfWeek {
+        0 => Weekday::Sun,
+        1 => Weekday::Mon,
+        2 => Weekday::Tue,
+        3 => Weekday::Wed,
+        4 => Weekday::Thu,
+        5 => Weekday::Fri,
+        _ => Weekday::Sat,
+    };
+    (day, t.wHour * 60 + t.wMinute)
+}

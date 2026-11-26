@@ -314,9 +314,19 @@ fn xy_cut(img: &ImageView<'_>, r: Rect, cfg: &BlockConfig, depth: u32, out: &mut
         }
         for (a, b) in spans {
             let sub = if cols {
-                Rect { x: r.x + a as i32, y: r.y, w: b - a, h: r.h }
+                Rect {
+                    x: r.x + a as i32,
+                    y: r.y,
+                    w: b - a,
+                    h: r.h,
+                }
             } else {
-                Rect { x: r.x, y: r.y + a as i32, w: r.w, h: b - a }
+                Rect {
+                    x: r.x,
+                    y: r.y + a as i32,
+                    w: r.w,
+                    h: b - a,
+                }
             };
             xy_cut(img, sub, cfg, depth + 1, out);
         }
@@ -337,7 +347,10 @@ mod tests {
             for x in 0..w {
                 let i = ((y * w + x) * 4) as usize;
                 let inside = photos.iter().any(|r| {
-                    x as i32 >= r.x && (x as i32) < r.x + r.w as i32 && y as i32 >= r.y && (y as i32) < r.y + r.h as i32
+                    x as i32 >= r.x
+                        && (x as i32) < r.x + r.w as i32
+                        && y as i32 >= r.y
+                        && (y as i32) < r.y + r.h as i32
                 });
                 let px = if inside {
                     s ^= s << 13;
@@ -361,16 +374,40 @@ mod tests {
     fn finds_thumbnails_and_skips_text() {
         let (w, h) = (480, 270);
         let photos = [
-            Rect { x: 16, y: 16, w: 96, h: 96 },
-            Rect { x: 160, y: 16, w: 96, h: 96 },
-            Rect { x: 16, y: 150, w: 200, h: 100 },
+            Rect {
+                x: 16,
+                y: 16,
+                w: 96,
+                h: 96,
+            },
+            Rect {
+                x: 160,
+                y: 16,
+                w: 96,
+                h: 96,
+            },
+            Rect {
+                x: 16,
+                y: 150,
+                w: 200,
+                h: 100,
+            },
         ];
         let buf = page(w, h, &photos);
-        let img = ImageView { width: w, height: h, stride: w * 4, format: PixelFormat::Bgra8, data: &buf };
+        let img = ImageView {
+            width: w,
+            height: h,
+            stride: w * 4,
+            format: PixelFormat::Bgra8,
+            data: &buf,
+        };
         let b = find(&img, Rect { x: 0, y: 0, w, h }, &BlockConfig::default());
         assert_eq!(b.len(), 3, "{b:?}");
         for p in photos {
-            assert!(b.iter().any(|r| super::super::plan::iou(*r, p) > 0.8), "{p:?} not in {b:?}");
+            assert!(
+                b.iter().any(|r| super::super::plan::iou(*r, p) > 0.8),
+                "{p:?} not in {b:?}"
+            );
         }
     }
 
@@ -378,7 +415,13 @@ mod tests {
     fn flat_page_has_no_boxes() {
         let (w, h) = (320, 200);
         let buf = page(w, h, &[]);
-        let img = ImageView { width: w, height: h, stride: w * 4, format: PixelFormat::Bgra8, data: &buf };
+        let img = ImageView {
+            width: w,
+            height: h,
+            stride: w * 4,
+            format: PixelFormat::Bgra8,
+            data: &buf,
+        };
         assert!(find(&img, Rect { x: 0, y: 0, w, h }, &BlockConfig::default()).is_empty());
     }
 }

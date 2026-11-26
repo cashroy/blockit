@@ -1,9 +1,10 @@
-//! OS-independent service state: the agent watchdog rules, the config file,
-//! the recall counts and the local event log. Pure enough to unit-test.
+//! OS-independent service state: the agent watchdog rules, the sealed
+//! config, password lockout, the recall counts and the local event log. Pure enough to unit-test.
 
 use blockit_core::config::Config;
 use blockit_core::event::BlockEvent;
 use blockit_core::ipc::{AGENT_EXIT_RESTART, PEER_TIMEOUT_SECS};
+use blockit_core::platform::SecretStore;
 use blockit_core::stats::RecallCounts;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -120,43 +121,178 @@ pub fn backoff(fails: u32) -> Duration {
     Duration::from_secs(secs).min(MAX_BACKOFF)
 }
 
-/// `config.json` in the data dir, re-read when its modified time changes.
+/// Magic at the start of `config.dat`, before the sealed blob.
+const SEALED_MAGIC: &[u8; 8] = b"BLOCKIT1";
+
+/// The service's config (S9): `config.dat` in the data dir, sealed with a
+/// [`SecretStore`] (DPAPI for the service account), with the previous good
+/// version kept as `config.dat.bak`. Only the service writes it; changes
+/// come from the settings app over the pipe.
+///
+/// A plain `config.json` next to it is **imported** (sealed, then deleted)
+/// when no sealed config exists yet (upgrading from S8), or always in
+/// `--console` dev mode. Otherwise it's ignored, so dropping a file in
+/// doesn't get around the password.
 #[derive(Debug)]
-pub struct ConfigFile {
-    pub path: PathBuf,
-    stamp: Option<SystemTime>,
-    seen: bool,
+pub struct SealedConfig<S> {
+    pub dir: PathBuf,
+    store: S,
+    /// Import `config.json` even when a sealed config exists (dev mode).
+    pub import_always: bool,
+    import_stamp: Option<SystemTime>,
 }
 
-impl ConfigFile {
-    pub fn new(path: PathBuf) -> Self {
+/// Result of [`SealedConfig::load`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum Loaded {
+    /// Nothing stored yet: fresh install.
+    Fresh,
+    Config(Config),
+    /// `config.dat` was unreadable; this is the backup. Carries the error.
+    Backup(Config, String),
+}
+
+impl<S: SecretStore> SealedConfig<S> {
+    pub fn new(dir: PathBuf, store: S) -> Self {
         Self {
-            path,
-            stamp: None,
-            seen: false,
+            dir,
+            store,
+            import_always: false,
+            import_stamp: None,
         }
     }
 
-    /// `Some(config)` when the file changed since the last call. A missing
-    /// file means defaults; a broken file keeps what we had (fail closed:
-    /// a bad edit must not switch protection off) and returns the error.
-    pub fn poll(&mut self) -> Result<Option<Config>, String> {
-        let stamp = std::fs::metadata(&self.path)
-            .and_then(|m| m.modified())
-            .ok();
-        if self.seen && stamp == self.stamp {
-            return Ok(None);
+    pub fn path(&self) -> PathBuf {
+        self.dir.join("config.dat")
+    }
+
+    fn backup(&self) -> PathBuf {
+        self.dir.join("config.dat.bak")
+    }
+
+    pub fn plain(&self) -> PathBuf {
+        self.dir.join("config.json")
+    }
+
+    fn read(&self, path: &Path) -> Result<Option<Config>, String> {
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.to_string()),
+        };
+        let blob = bytes
+            .strip_prefix(SEALED_MAGIC.as_slice())
+            .ok_or("not a sealed block it config")?;
+        let plain = zeroize::Zeroizing::new(self.store.unseal(blob).map_err(|e| e.to_string())?);
+        let text = std::str::from_utf8(&plain).map_err(|e| e.to_string())?;
+        Config::from_json(text).map(Some).map_err(|e| e.to_string())
+    }
+
+    /// Read the stored config, falling back to the backup. `Err` when
+    /// something is stored but no copy reads: the caller keeps protecting
+    /// with defaults, and must not offer a first-run password setup.
+    pub fn load(&self) -> Result<Loaded, String> {
+        match self.read(&self.path()) {
+            Ok(Some(c)) => Ok(Loaded::Config(c)),
+            Ok(None) => match self.read(&self.backup()) {
+                Ok(Some(c)) => Ok(Loaded::Backup(c, "config.dat missing".into())),
+                Ok(None) => Ok(Loaded::Fresh),
+                Err(e) => Err(format!("config.dat missing, backup unreadable: {e}")),
+            },
+            Err(e) => match self.read(&self.backup()) {
+                Ok(Some(c)) => Ok(Loaded::Backup(c, e)),
+                _ => Err(e),
+            },
         }
-        self.seen = true;
-        self.stamp = stamp;
-        if stamp.is_none() {
-            // Missing (first look, or deleted): defaults.
-            return Ok(Some(Config::default()));
+    }
+
+    /// Seal and write `config`; the current file (if it reads) becomes the
+    /// backup.
+    pub fn save(&self, config: &Config) -> std::io::Result<()> {
+        let json = zeroize::Zeroizing::new(
+            config
+                .to_json()
+                .map_err(|e| std::io::Error::other(e.to_string()))?,
+        );
+        let sealed = self
+            .store
+            .seal(json.as_bytes())
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        let mut bytes = SEALED_MAGIC.to_vec();
+        bytes.extend_from_slice(&sealed);
+        std::fs::create_dir_all(&self.dir)?;
+        let tmp = self.dir.join("config.dat.tmp");
+        std::fs::write(&tmp, &bytes)?;
+        let cur = self.path();
+        if matches!(self.read(&cur), Ok(Some(_))) {
+            let _ = std::fs::remove_file(self.backup());
+            let _ = std::fs::rename(&cur, self.backup());
         }
-        let text = std::fs::read_to_string(&self.path).map_err(|e| e.to_string())?;
-        Config::from_json(&text)
-            .map(Some)
-            .map_err(|e| e.to_string())
+        std::fs::rename(&tmp, &cur)
+    }
+
+    /// A `config.json` to import, looked at when its modified time changes.
+    /// `Some(Ok)` = import it (the caller saves it sealed, then calls
+    /// [`Self::imported`]); `Some(Err)` = present but refused or broken
+    /// (reported once per change).
+    pub fn poll_import(&mut self, have_sealed: bool) -> Option<Result<Config, String>> {
+        let p = self.plain();
+        let stamp = std::fs::metadata(&p).and_then(|m| m.modified()).ok();
+        if stamp.is_none() || stamp == self.import_stamp {
+            self.import_stamp = stamp;
+            return None;
+        }
+        self.import_stamp = stamp;
+        if have_sealed && !self.import_always {
+            return Some(Err(
+                "config.json ignored: settings are changed in the block it. app".into(),
+            ));
+        }
+        let text = match std::fs::read_to_string(&p) {
+            Ok(t) => t,
+            Err(e) => return Some(Err(e.to_string())),
+        };
+        Some(Config::from_json(&text).map_err(|e| format!("config.json unreadable: {e}")))
+    }
+
+    /// Delete the plain file after a successful import (it may hold a hash).
+    pub fn imported(&mut self) {
+        let _ = std::fs::remove_file(self.plain());
+        self.import_stamp = None;
+    }
+}
+
+/// Wrong-password throttling for unlocks (all UI connections share it).
+/// Five free tries, then 30 s, doubling per further miss, capped at 15 min.
+#[derive(Debug, Clone, Default)]
+pub struct Lockout {
+    pub fails: u32,
+    until: Option<Instant>,
+}
+
+pub const FREE_TRIES: u32 = 5;
+pub const LOCKOUT_BASE: Duration = Duration::from_secs(30);
+pub const LOCKOUT_MAX: Duration = Duration::from_secs(15 * 60);
+
+impl Lockout {
+    /// `Err(wait)` while locked out.
+    pub fn check(&self, now: Instant) -> Result<(), Duration> {
+        match self.until {
+            Some(t) if now < t => Err(t - now),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn failed(&mut self, now: Instant) {
+        self.fails = self.fails.saturating_add(1);
+        if self.fails >= FREE_TRIES {
+            let n = (self.fails - FREE_TRIES).min(10);
+            self.until = Some(now + (LOCKOUT_BASE * (1 << n)).min(LOCKOUT_MAX));
+        }
+    }
+
+    pub fn succeeded(&mut self) {
+        *self = Self::default();
     }
 }
 
@@ -237,6 +373,29 @@ pub enum Record {
         at_ms: i64,
         session: u32,
         app: String,
+    },
+    /// Settings saved from the app (which sections changed, not values).
+    SettingsChanged {
+        at_ms: i64,
+        sections: Vec<String>,
+    },
+    PasswordSet {
+        at_ms: i64,
+    },
+    PasswordChanged {
+        at_ms: i64,
+    },
+    /// A wrong password in the settings app.
+    UnlockFailed {
+        at_ms: i64,
+        fails: u32,
+    },
+    Paused {
+        at_ms: i64,
+        until_ms: i64,
+    },
+    Resumed {
+        at_ms: i64,
     },
 }
 
@@ -349,24 +508,111 @@ mod tests {
         d.join(name)
     }
 
+    /// XOR "sealing" that fails without its marker byte, for tests.
+    #[derive(Debug)]
+    pub struct Fake;
+    impl SecretStore for Fake {
+        fn seal(&self, p: &[u8]) -> blockit_core::platform::PlatformResult<Vec<u8>> {
+            let mut v = vec![0xA5];
+            v.extend(p.iter().map(|b| b ^ 0x5A));
+            Ok(v)
+        }
+        fn unseal(&self, s: &[u8]) -> blockit_core::platform::PlatformResult<Vec<u8>> {
+            match s.split_first() {
+                Some((0xA5, rest)) => Ok(rest.iter().map(|b| b ^ 0x5A).collect()),
+                _ => Err(blockit_core::platform::PlatformError::Other("bad".into())),
+            }
+        }
+    }
+
+    fn tmp_dir(name: &str) -> PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("blockit-svc-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
     #[test]
-    fn config_file_missing_broken_and_changed() {
-        let p = tmp("config.json");
-        let _ = std::fs::remove_file(&p);
-        let mut f = ConfigFile::new(p.clone());
-        assert_eq!(f.poll().unwrap(), Some(Config::default()));
-        assert_eq!(f.poll().unwrap(), None);
-        std::fs::write(&p, "{ not json").unwrap();
-        assert!(f.poll().is_err());
-        // Unchanged broken file: no new error, no new config.
-        assert_eq!(f.poll().unwrap(), None);
-        std::thread::sleep(Duration::from_millis(20));
+    fn sealed_config_round_trip_backup_and_corruption() {
+        let dir = tmp_dir("sealed");
+        let s = SealedConfig::new(dir.clone(), Fake);
+        assert_eq!(s.load().unwrap(), Loaded::Fresh);
+        let mut a = Config::default();
+        a.protection.close_tab = true;
+        s.save(&a).unwrap();
+        let raw = std::fs::read(s.path()).unwrap();
+        assert!(raw.starts_with(SEALED_MAGIC));
+        assert!(!String::from_utf8_lossy(&raw).contains("close_tab"));
+        assert_eq!(s.load().unwrap(), Loaded::Config(a.clone()));
+        let mut b = a.clone();
+        b.strictness = blockit_core::config::Strictness::Strict;
+        s.save(&b).unwrap();
+        assert_eq!(s.load().unwrap(), Loaded::Config(b.clone()));
+        // Corrupt the current file: the backup (a) is used.
+        std::fs::write(s.path(), b"BLOCKIT1junk").unwrap();
+        assert!(matches!(s.load().unwrap(), Loaded::Backup(c, _) if c == a));
+        // Saving now must not turn the broken file into the backup.
+        s.save(&b).unwrap();
+        assert_eq!(s.load().unwrap(), Loaded::Config(b.clone()));
+        std::fs::write(s.path(), b"x").unwrap();
+        assert!(matches!(s.load().unwrap(), Loaded::Backup(c, _) if c == a));
+        // Both broken: an error, never "fresh".
+        std::fs::write(dir.join("config.dat.bak"), b"y").unwrap();
+        assert!(s.load().is_err());
+        // Current missing, backup readable.
+        std::fs::remove_file(s.path()).unwrap();
+        std::fs::remove_file(dir.join("config.dat.bak")).unwrap();
+        s.save(&a).unwrap();
+        s.save(&b).unwrap();
+        std::fs::remove_file(s.path()).unwrap();
+        assert!(matches!(s.load().unwrap(), Loaded::Backup(c, _) if c == a));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn plain_config_imported_only_when_allowed() {
+        let dir = tmp_dir("import");
+        let mut s = SealedConfig::new(dir.clone(), Fake);
+        assert_eq!(s.poll_import(false), None);
         let mut c = Config::default();
         c.protection.close_tab = true;
-        std::fs::write(&p, c.to_json().unwrap()).unwrap();
-        assert_eq!(f.poll().unwrap(), Some(c));
-        std::fs::remove_file(&p).unwrap();
-        assert_eq!(f.poll().unwrap(), Some(Config::default()));
+        std::fs::write(s.plain(), c.to_json().unwrap()).unwrap();
+        assert_eq!(s.poll_import(false), Some(Ok(c.clone())));
+        s.imported();
+        assert!(!s.plain().exists());
+        // With a sealed config, a dropped-in file is refused (reported once).
+        std::fs::write(s.plain(), c.to_json().unwrap()).unwrap();
+        assert!(matches!(s.poll_import(true), Some(Err(_))));
+        assert_eq!(s.poll_import(true), None);
+        assert!(s.plain().exists());
+        // Dev mode reads it (after it changes); a broken one is an error.
+        s.import_always = true;
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(s.plain(), "{ broken").unwrap();
+        assert!(matches!(s.poll_import(true), Some(Err(e)) if e.contains("unreadable")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn lockout_after_five_misses_and_grows() {
+        let t0 = Instant::now();
+        let mut l = Lockout::default();
+        for _ in 0..4 {
+            l.failed(t0);
+            assert!(l.check(t0).is_ok());
+        }
+        l.failed(t0);
+        assert_eq!(l.check(t0), Err(LOCKOUT_BASE));
+        assert!(l.check(t0 + LOCKOUT_BASE).is_ok());
+        l.failed(t0 + LOCKOUT_BASE);
+        assert_eq!(l.check(t0 + LOCKOUT_BASE), Err(2 * LOCKOUT_BASE));
+        for _ in 0..20 {
+            l.failed(t0);
+        }
+        assert_eq!(l.check(t0), Err(LOCKOUT_MAX));
+        l.succeeded();
+        assert!(l.check(t0).is_ok());
     }
 
     #[test]

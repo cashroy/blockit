@@ -185,7 +185,9 @@ fn session(
             // buffers for ~10-25% more time per run.
             b = b
                 .with_memory_pattern(false)?
-                .with_execution_providers([ep::CPU::default().with_arena_allocator(false).build()])?;
+                .with_execution_providers([ep::CPU::default()
+                    .with_arena_allocator(false)
+                    .build()])?;
         }
         if gpu {
             // DirectML needs these two off.
@@ -223,16 +225,24 @@ impl Classifier {
         })
     }
 
-    pub fn classify(&mut self, img: &ImageView<'_>, crop: Rect) -> ModelResult<Option<ClassScores>> {
+    pub fn classify(
+        &mut self,
+        img: &ImageView<'_>,
+        crop: Rect,
+    ) -> ModelResult<Option<ClassScores>> {
         let s = CLASSIFIER_SIZE;
         if sample(img, crop, s, Fit::Stretch, Layout::Nhwc, &mut self.buf).is_none() {
             return Ok(None);
         }
-        let input = TensorRef::from_array_view(([1usize, s as usize, s as usize, 3], &self.buf[..]))?;
+        let input =
+            TensorRef::from_array_view(([1usize, s as usize, s as usize, 3], &self.buf[..]))?;
         let out = self.session.run(ort::inputs![input])?;
         let (_, probs) = out[0].try_extract_tensor::<f32>()?;
         if probs.len() < 5 {
-            return Err(ModelError::Output(format!("classifier gave {} values", probs.len())));
+            return Err(ModelError::Output(format!(
+                "classifier gave {} values",
+                probs.len()
+            )));
         }
         Ok(Some(ClassScores::from_probs(probs)))
     }
@@ -249,8 +259,12 @@ pub struct Detector {
 impl Detector {
     pub fn load(paths: &ModelPaths, model: &Path, dev: Device) -> ModelResult<Self> {
         let s = DETECTOR_SIZE as i64;
-        let (session, on_gpu) =
-            session(paths, model, dev, &[("batch", 1), ("height", s), ("width", s)])?;
+        let (session, on_gpu) = session(
+            paths,
+            model,
+            dev,
+            &[("batch", 1), ("height", s), ("width", s)],
+        )?;
         Ok(Self {
             session,
             buf: vec![0.0; (3 * DETECTOR_SIZE * DETECTOR_SIZE) as usize],
@@ -265,18 +279,25 @@ impl Detector {
         crop: Rect,
     ) -> ModelResult<Vec<(Detection, Rect)>> {
         let s = DETECTOR_SIZE as usize;
-        let Some(place): Option<Placement> =
-            sample(img, crop, DETECTOR_SIZE, Fit::Letterbox, Layout::Nchw, &mut self.buf)
-        else {
+        let Some(place): Option<Placement> = sample(
+            img,
+            crop,
+            DETECTOR_SIZE,
+            Fit::Letterbox,
+            Layout::Nchw,
+            &mut self.buf,
+        ) else {
             return Ok(Vec::new());
         };
         let input = TensorRef::from_array_view(([1usize, 3, s, s], &self.buf[..]))?;
         let out = self.session.run(ort::inputs![input])?;
         let (_, raw) = out[0].try_extract_tensor::<f32>()?;
-        Ok(parse_yolo(raw, DETECTOR_LABELS.len(), DETECTOR_MIN_SCORE, 0.45)
-            .into_iter()
-            .map(|d| (d, place.to_source(d.bbox)))
-            .collect())
+        Ok(
+            parse_yolo(raw, DETECTOR_LABELS.len(), DETECTOR_MIN_SCORE, 0.45)
+                .into_iter()
+                .map(|d| (d, place.to_source(d.bbox)))
+                .collect(),
+        )
     }
 }
 
@@ -305,7 +326,11 @@ pub struct ScanResult {
 
 impl ScanResult {
     pub fn verdict(&self) -> CropVerdict {
-        self.crops.iter().map(|c| c.verdict).max().unwrap_or_default()
+        self.crops
+            .iter()
+            .map(|c| c.verdict)
+            .max()
+            .unwrap_or_default()
     }
 }
 
@@ -406,7 +431,12 @@ pub struct Pipeline {
 impl Pipeline {
     /// `with_detector`: use the confirm stage if its model is installed.
     /// `eager`: load it now (eval/bench) instead of on first use.
-    pub fn load(paths: &ModelPaths, dev: Device, with_detector: bool, eager: bool) -> ModelResult<Self> {
+    pub fn load(
+        paths: &ModelPaths,
+        dev: Device,
+        with_detector: bool,
+        eager: bool,
+    ) -> ModelResult<Self> {
         let classifier = Classifier::load(paths, dev)?;
         let mut detector = match (&paths.detector, with_detector) {
             (Some(p), true) => Some(DetectorSlot {
@@ -458,8 +488,17 @@ impl Pipeline {
     /// Image-like boxes inside the big `regions` (or the whole frame on a
     /// full scan), biggest first.
     pub fn blocks_in(&self, img: &ImageView<'_>, regions: &[Rect]) -> Vec<Rect> {
-        let whole = [Rect { x: 0, y: 0, w: img.width, h: img.height }];
-        let areas = if regions.is_empty() { &whole[..] } else { regions };
+        let whole = [Rect {
+            x: 0,
+            y: 0,
+            w: img.width,
+            h: img.height,
+        }];
+        let areas = if regions.is_empty() {
+            &whole[..]
+        } else {
+            regions
+        };
         let m = self.plan.split_min_side;
         let mut v: Vec<Rect> = areas
             .iter()
@@ -532,13 +571,22 @@ impl Pipeline {
         r.map(Some)
     }
 
-    fn run_crops(&mut self, img: &ImageView<'_>, crops: &[Rect], t: &Thresholds) -> ModelResult<ScanResult> {
+    fn run_crops(
+        &mut self,
+        img: &ImageView<'_>,
+        crops: &[Rect],
+        t: &Thresholds,
+    ) -> ModelResult<ScanResult> {
         let mut r = ScanResult::default();
         let mut fp = [0f32; 192];
         let now = Instant::now();
         for &crop in crops {
             // Record mode (eval) always runs the model: it stores raw scores.
-            let key = if self.record { None } else { fingerprint(img, crop, &mut fp) };
+            let key = if self.record {
+                None
+            } else {
+                fingerprint(img, crop, &mut fp)
+            };
             let size = (crop.w, crop.h);
             if let Some(k) = &key
                 && let Some(scores) = self.cache.get(k, size, now)
@@ -629,7 +677,13 @@ mod tests {
             *p = [120, 150, 210, 255]; // BGRA: skin-ish, same luma ballpark
         }
         fn v(d: &[u8], w: u32, h: u32) -> ImageView<'_> {
-            ImageView { width: w, height: h, stride: w * 4, format: PixelFormat::Bgra8, data: d }
+            ImageView {
+                width: w,
+                height: h,
+                stride: w * 4,
+                format: PixelFormat::Bgra8,
+                data: d,
+            }
         }
         let r = Rect { x: 0, y: 0, w, h };
         let mut buf = [0f32; 192];

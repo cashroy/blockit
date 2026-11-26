@@ -43,8 +43,16 @@ pub fn known_games() -> Vec<String> {
         for i in 0..4096u32 {
             let mut name = [0u16; 256];
             let mut len = name.len() as u32;
-            if RegEnumKeyExW(root, i, Some(PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None)
-                != ERROR_SUCCESS
+            if RegEnumKeyExW(
+                root,
+                i,
+                Some(PWSTR(name.as_mut_ptr())),
+                &mut len,
+                None,
+                None,
+                None,
+                None,
+            ) != ERROR_SUCCESS
             {
                 break;
             }
@@ -102,7 +110,11 @@ pub fn capture_app_running() -> bool {
         let mut found = false;
         let mut ok = Process32FirstW(snap, &mut e).is_ok();
         while ok {
-            let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+            let n = e
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(e.szExeFile.len());
             if is_capture_app(&String::from_utf16_lossy(&e.szExeFile[..n])) {
                 found = true;
                 break;

@@ -29,7 +29,8 @@ use windows::Win32::Graphics::Direct3D::{
 };
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_CPU_ACCESS_READ,
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS, D3D11_CREATE_DEVICE_SINGLETHREADED, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
+    D3D11_CREATE_DEVICE_SINGLETHREADED, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
     D3D11_RESOURCE_MISC_GENERATE_MIPS, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
     D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
     ID3D11ShaderResourceView, ID3D11Texture2D,
@@ -502,7 +503,10 @@ impl DxgiCapture {
         max_h: u32,
         out: &mut FullCrop,
     ) -> PlatformResult<bool> {
-        let (cx, cy) = (screen.x + screen.w as i32 / 2, screen.y + screen.h as i32 / 2);
+        let (cx, cy) = (
+            screen.x + screen.w as i32 / 2,
+            screen.y + screen.h as i32 / 2,
+        );
         let Some(o) = self.outputs.iter().find(|o| {
             let b = o.info.bounds;
             cx >= b.x && cx < b.x + b.w as i32 && cy >= b.y && cy < b.y + b.h as i32
@@ -519,8 +523,10 @@ impl DxgiCapture {
         // Desktop-texture coordinates.
         let x0 = (screen.x - b.x).clamp(0, s.src_w as i32) as u32;
         let y0 = (screen.y - b.y).clamp(0, s.src_h as i32) as u32;
-        let x1 = ((screen.x + screen.w as i32 - b.x).clamp(0, s.src_w as i32) as u32).min(x0 + max_w);
-        let y1 = ((screen.y + screen.h as i32 - b.y).clamp(0, s.src_h as i32) as u32).min(y0 + max_h);
+        let x1 =
+            ((screen.x + screen.w as i32 - b.x).clamp(0, s.src_w as i32) as u32).min(x0 + max_w);
+        let y1 =
+            ((screen.y + screen.h as i32 - b.y).clamp(0, s.src_h as i32) as u32).min(y0 + max_h);
         if x1 <= x0 + 8 || y1 <= y0 + 8 {
             return Ok(false);
         }

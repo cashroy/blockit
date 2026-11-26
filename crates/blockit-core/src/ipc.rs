@@ -19,7 +19,8 @@ use std::io::{self, Read, Write};
 use thiserror::Error;
 
 /// 2 (S8): recall samples/import and service-gap reports.
-pub const PROTOCOL_VERSION: u32 = 2;
+/// 3 (S9): settings UI (unlock state in [`Status`], more error codes).
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// The service's pipe.
 pub const PIPE_NAME: &str = r"\\.\pipe\blockit";
@@ -37,6 +38,12 @@ pub const AGENT_EXIT_SHUTDOWN: u32 = 0;
 pub const HEARTBEAT_SECS: u64 = 10;
 /// Either side treats the other as hung after this long without a message.
 pub const PEER_TIMEOUT_SECS: u64 = 45;
+
+/// Longest pause the settings app can ask for.
+pub const MAX_PAUSE_MINUTES: u32 = 60;
+/// The service locks an unlocked UI connection after this long without a
+/// request (the app also locks itself after this much idle time).
+pub const UI_IDLE_LOCK_SECS: u64 = 300;
 
 /// Largest frame we accept. Config + events are a few KB; this stops a bad
 /// peer making us allocate gigabytes.
@@ -131,7 +138,8 @@ pub enum UiToService {
     Unlock {
         password: String,
     },
-    /// First-run: set the password (only allowed when none is set).
+    /// First-run: set the password (only allowed when none is set). The
+    /// connection is unlocked afterwards.
     SetupPassword {
         password: String,
     },
@@ -139,9 +147,14 @@ pub enum UiToService {
         old: String,
         new: String,
     },
+    /// Requires an unlocked connection. Answered with a config without
+    /// secrets.
     GetConfig,
-    /// Requires an unlocked connection.
+    /// Requires an unlocked connection. The service keeps its own
+    /// `security` and `remote` sections (the UI can't change pairing or the
+    /// hash this way).
     SetConfig(Box<Config>),
+    /// Requires an unlocked connection; at most [`MAX_PAUSE_MINUTES`].
     Pause {
         minutes: u32,
     },
@@ -172,6 +185,8 @@ pub struct Status {
     pub paused_until_ms: Option<i64>,
     pub effective_strictness: Strictness,
     pub password_set: bool,
+    /// This UI connection is unlocked.
+    pub unlocked: bool,
     pub paired: bool,
     pub agents_connected: u32,
 }
@@ -181,6 +196,10 @@ pub struct Status {
 pub enum UiErrorCode {
     Locked,
     WrongPassword,
+    /// `SetupPassword` when a password exists already.
+    PasswordAlreadySet,
+    /// Shorter than [`crate::crypto::MIN_PASSWORD_LEN`].
+    WeakPassword,
     /// Too many wrong passwords; try again later.
     RateLimited,
     InvalidConfig,

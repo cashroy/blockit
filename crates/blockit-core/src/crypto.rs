@@ -5,7 +5,8 @@
 //! from the stored PHC string, so they can be raised later without breaking
 //! existing hashes; [`needs_rehash`] tells the caller when to upgrade.
 //!
-//! Config sealing with DPAPI is a [`crate::platform::SecretStore`] (S9).
+//! Config sealing with DPAPI is a [`crate::platform::SecretStore`]
+//! (`crate::dpapi`).
 
 use argon2::{Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version};
 use thiserror::Error;

@@ -90,7 +90,10 @@ pub fn evaluate(trials: &[Trial], t: &Thresholds) -> Metrics {
     for tr in trials {
         let at = blocked_at(tr, t);
         let b = at.is_some() as u32;
-        let p = m.by_placement.entry(tr.placement.name().into()).or_default();
+        let p = m
+            .by_placement
+            .entry(tr.placement.name().into())
+            .or_default();
         let (total, side) = match tr.label {
             Label::Explicit => (&mut m.explicit, &mut p.0),
             Label::Normal => (&mut m.normal, &mut p.1),
@@ -110,11 +113,13 @@ pub fn evaluate(trials: &[Trial], t: &Thresholds) -> Metrics {
         let c = m.by_category.entry(key).or_default();
         c.n += 1;
         c.blocked += b;
-        if tr.label == Label::Explicit && tr.scans.len() > 1
-            && let Some(i) = at {
-                m.video_scans_to_block += i as u32 + 1;
-                m.video_blocked += 1;
-            }
+        if tr.label == Label::Explicit
+            && tr.scans.len() > 1
+            && let Some(i) = at
+        {
+            m.video_scans_to_block += i as u32 + 1;
+            m.video_blocked += 1;
+        }
     }
     m
 }
@@ -173,7 +178,11 @@ pub fn tune(trials: &[Trial], base: Thresholds, max_fpr: f64) -> Option<(Thresho
 /// as little as possible (never lower any of them, since that can't be
 /// justified without positives) until FPR ≤ `max_fpr`. `None` if even the
 /// highest grid point is too noisy.
-pub fn tune_fpr_only(trials: &[Trial], base: Thresholds, max_fpr: f64) -> Option<(Thresholds, Metrics)> {
+pub fn tune_fpr_only(
+    trials: &[Trial],
+    base: Thresholds,
+    max_fpr: f64,
+) -> Option<(Thresholds, Metrics)> {
     let m = evaluate(trials, &base);
     if m.fpr() <= max_fpr {
         return Some((base, m));
@@ -185,7 +194,12 @@ pub fn tune_fpr_only(trials: &[Trial], base: Thresholds, max_fpr: f64) -> Option
     for &flag in flags.iter().filter(|&&f| f >= base.flag - 1e-4) {
         for &sure in sures.iter().filter(|&&s| s > flag && s >= base.sure - 1e-4) {
             for &detector in dets.iter().filter(|&&d| d >= base.detector - 1e-4) {
-                let t = Thresholds { flag, sure, detector, ..base };
+                let t = Thresholds {
+                    flag,
+                    sure,
+                    detector,
+                    ..base
+                };
                 let m = evaluate(trials, &t);
                 if m.fpr() > max_fpr {
                     continue;
@@ -193,7 +207,9 @@ pub fn tune_fpr_only(trials: &[Trial], base: Thresholds, max_fpr: f64) -> Option
                 let raise = (flag - base.flag) + (sure - base.sure) + (detector - base.detector);
                 let better = match &best {
                     None => true,
-                    Some((br, _, bm)) => raise < *br - 1e-6 || (raise <= *br + 1e-6 && m.fpr() < bm.fpr()),
+                    Some((br, _, bm)) => {
+                        raise < *br - 1e-6 || (raise <= *br + 1e-6 && m.fpr() < bm.fpr())
+                    }
                 };
                 if better {
                     best = Some((raise, t, m));
@@ -231,7 +247,7 @@ mod tests {
         let trials = vec![
             trial(Label::Explicit, vec![vec![c(0.6, 0.9)]]),
             trial(Label::Explicit, vec![vec![c(0.36, 0.1)], vec![c(0.4, 0.1)]]), // weak video
-            trial(Label::Normal, vec![vec![c(0.6, 0.1)]]),                     // weak static: not blocked
+            trial(Label::Normal, vec![vec![c(0.6, 0.1)]]), // weak static: not blocked
             trial(Label::Normal, vec![vec![c(0.05, 0.0)]]),
         ];
         let t = Thresholds::for_strictness(Strictness::Standard);
@@ -250,7 +266,10 @@ mod tests {
         let quiet = vec![trial(Label::Normal, vec![vec![c(0.05, 0.0)]])];
         assert_eq!(tune_fpr_only(&quiet, t, 0.01).unwrap().0, t);
         // A normal crop the built-in blocks outright (score ≥ sure).
-        let noisy = vec![trial(Label::Normal, vec![vec![c(0.95, 0.5)]]), trial(Label::Normal, vec![])];
+        let noisy = vec![
+            trial(Label::Normal, vec![vec![c(0.95, 0.5)]]),
+            trial(Label::Normal, vec![]),
+        ];
         let (bt, bm) = tune_fpr_only(&noisy, t, 0.0).unwrap();
         assert_eq!(bm.fpr(), 0.0);
         assert!(bt.flag >= t.flag && bt.sure > 0.95 && bt.detector >= t.detector);

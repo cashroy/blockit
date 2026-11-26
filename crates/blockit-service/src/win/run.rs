@@ -1,6 +1,7 @@
 //! The service's work loop: the agent supervisor (one agent per logged-on
 //! session, restarted when it dies or hangs) and the pipe server (config to
-//! agents, events from them).
+//! agents, events from them; requests from the settings app, see
+//! [`crate::ui`]).
 //!
 //! Threads: the supervisor (the caller of [`run`]) waits on the stop event,
 //! the wake event (session changes) and every agent process handle, so an
@@ -9,11 +10,16 @@
 //! Nothing here polls faster than every 2 s.
 
 use crate::slog;
-use crate::state::{ConfigFile, EventLog, Hung, RecallStore, Record, Watch, redact, unix_ms};
+use crate::state::{
+    EventLog, Hung, Loaded, Lockout, RecallStore, Record, SealedConfig, Watch, redact, unix_ms,
+};
+use crate::ui::{UiConn, UiState};
 use crate::win::launch::{Child, KILLED_HUNG, Launcher, adopt, running_agents};
 use blockit_core::config::Config;
+use blockit_core::dpapi::Dpapi;
 use blockit_core::ipc::{
-    AGENT_EXIT_RESTART, AgentToService, PIPE_NAME, PROTOCOL_VERSION, ServiceToAgent,
+    AGENT_EXIT_RESTART, AgentToService, PIPE_NAME, PROTOCOL_VERSION, ServiceToAgent, ServiceToUi,
+    UI_IDLE_LOCK_SECS, UiErrorCode, UiToService,
 };
 use blockit_core::pipe::{
     Event, Next, Pipe, Reader, Server, Waited, process_image, process_session, same_path, wait_any,
@@ -28,6 +34,11 @@ const TICK_MS: u32 = 2000;
 const SESSION_SCAN: Duration = Duration::from_secs(15);
 const CONFIG_SCAN: Duration = Duration::from_secs(5);
 const SEND_TIMEOUT_MS: u32 = 2000;
+/// Settings-app connections at once (each holds a thread).
+const MAX_UI_CONNS: u32 = 4;
+/// A settings-app connection with no request this long is closed (the app
+/// reconnects when it needs to).
+const UI_DROP_AFTER: Duration = Duration::from_secs(6 * UI_IDLE_LOCK_SECS);
 
 #[derive(Debug)]
 pub struct Ctx {
@@ -48,8 +59,13 @@ pub struct Ctx {
 #[derive(Debug)]
 struct State {
     config: Config,
-    file: ConfigFile,
-    config_error: Option<String>,
+    store: SealedConfig<Dpapi>,
+    /// Something is stored but no copy reads: protecting with defaults,
+    /// and first-run password setup stays closed.
+    config_unreadable: bool,
+    lockout: Lockout,
+    paused_until_ms: Option<i64>,
+    ui_conns: u32,
     recall: RecallStore,
     events: EventLog,
     slots: BTreeMap<u32, Slot>,
@@ -76,14 +92,20 @@ impl Ctx {
         agent_exe: PathBuf,
         data: PathBuf,
     ) -> std::io::Result<Self> {
-        let mut file = ConfigFile::new(data.join("config.json"));
-        let (config, config_error) = match file.poll() {
-            Ok(c) => (c.unwrap_or_default(), None),
-            Err(e) => (Config::default(), Some(e)),
+        let mut store = SealedConfig::new(data.clone(), Dpapi);
+        store.import_always = launcher == Launcher::Console;
+        let (config, config_unreadable) = match store.load() {
+            Ok(Loaded::Fresh) => (Config::default(), false),
+            Ok(Loaded::Config(c)) => (c, false),
+            Ok(Loaded::Backup(c, e)) => {
+                slog!("config.dat unreadable ({e}); using the backup");
+                (c, false)
+            }
+            Err(e) => {
+                slog!("config.dat unreadable ({e}); protecting with defaults");
+                (Config::default(), true)
+            }
         };
-        if let Some(e) = &config_error {
-            slog!("config.json unreadable ({e}); using defaults");
-        }
         Ok(Self {
             stop: Event::new()?,
             wake: Event::new()?,
@@ -93,8 +115,11 @@ impl Ctx {
             agent_exe,
             state: Mutex::new(State {
                 config,
-                file,
-                config_error,
+                store,
+                config_unreadable,
+                lockout: Lockout::default(),
+                paused_until_ms: None,
+                ui_conns: 0,
                 recall: RecallStore::load(data.join("recall.json")),
                 events: EventLog {
                     path: data.join("events.jsonl"),
@@ -118,6 +143,41 @@ impl State {
             slog!("event log: {e}");
         }
     }
+
+    fn agent_pipes(&self) -> Vec<Arc<Pipe>> {
+        self.slots
+            .values()
+            .filter_map(|s| s.conn.as_ref().map(|c| c.1.clone()))
+            .collect()
+    }
+
+    fn agents_connected(&self) -> u32 {
+        self.slots.values().filter(|s| s.conn.is_some()).count() as u32
+    }
+
+    fn paused(&self) -> Option<i64> {
+        self.paused_until_ms.filter(|t| *t > unix_ms())
+    }
+
+    /// Seal and store `c`, then make it the config in force. The caller
+    /// pushes it to agents.
+    fn commit(&mut self, c: Config) -> std::io::Result<()> {
+        self.store.save(&c)?;
+        self.config = c;
+        self.config_unreadable = false;
+        Ok(())
+    }
+}
+
+/// Send to every connected agent (outside the state lock).
+fn broadcast(pipes: Vec<Arc<Pipe>>, msg: &ServiceToAgent) {
+    for p in pipes {
+        let _ = p.send(msg, SEND_TIMEOUT_MS);
+    }
+}
+
+fn config_msg(c: &Config) -> ServiceToAgent {
+    ServiceToAgent::Config(Box::new(c.without_secrets()))
 }
 
 /// Run until `ctx.stop` is set.
@@ -200,7 +260,10 @@ fn adopt_running(ctx: &Ctx) {
             // Two in one session: keep the first, the other is refused.
             continue;
         }
-        slog!("adopted running agent in session {session} (pid {})", child.pid);
+        slog!(
+            "adopted running agent in session {session} (pid {})",
+            child.pid
+        );
         slot.watch.launched(child.pid, now);
         slot.child = Some(child);
     }
@@ -304,37 +367,35 @@ fn supervise(ctx: &Ctx, now: Instant, rescan: bool) {
     }
 }
 
+/// A plain `config.json` dropped in the data folder: imported when there's
+/// no sealed config yet (upgrade from S8) or in `--console` dev mode.
 fn reload_config(ctx: &Ctx) {
     let mut st = ctx.lock();
-    let new = match st.file.poll() {
-        Ok(Some(c)) => {
-            st.config_error = None;
-            c
-        }
-        Ok(None) => return,
-        Err(e) => {
-            if st.config_error.as_ref() != Some(&e) {
-                slog!("config.json unreadable ({e}); keeping the last good config");
-                st.config_error = Some(e);
-            }
+    let have_sealed = st.store.path().exists();
+    let new = match st.store.poll_import(have_sealed) {
+        None => return,
+        Some(Err(e)) => {
+            slog!("{e}");
             return;
         }
+        Some(Ok(mut c)) => {
+            // An imported file without a hash keeps the current password.
+            if c.security.password_hash.is_none() {
+                c.security = st.config.security.clone();
+            }
+            c
+        }
     };
-    if new == st.config {
+    if let Err(e) = st.commit(new) {
+        slog!("couldn't store the imported config.json: {e}");
         return;
     }
-    st.config = new;
-    slog!("config changed; sending it to agents");
-    let msg = ServiceToAgent::Config(Box::new(st.config.without_secrets()));
-    let conns: Vec<Arc<Pipe>> = st
-        .slots
-        .values()
-        .filter_map(|s| s.conn.as_ref().map(|c| c.1.clone()))
-        .collect();
+    st.store.imported();
+    slog!("imported config.json (now sealed in config.dat); sending it to agents");
+    let msg = config_msg(&st.config);
+    let pipes = st.agent_pipes();
     drop(st);
-    for p in conns {
-        let _ = p.send(&msg, SEND_TIMEOUT_MS);
-    }
+    broadcast(pipes, &msg);
 }
 
 fn stop_agents(ctx: &Ctx) {
@@ -343,15 +404,8 @@ fn stop_agents(ctx: &Ctx) {
         slog!("stopping; agents keep protecting and will report the gap");
         return;
     }
-    let conns: Vec<Arc<Pipe>> = ctx
-        .lock()
-        .slots
-        .values()
-        .filter_map(|s| s.conn.as_ref().map(|c| c.1.clone()))
-        .collect();
-    for p in &conns {
-        let _ = p.send(&ServiceToAgent::Shutdown, SEND_TIMEOUT_MS);
-    }
+    let pipes = ctx.lock().agent_pipes();
+    broadcast(pipes, &ServiceToAgent::Shutdown);
     // Give them a moment, then make sure the ones we started are gone.
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline {
@@ -411,7 +465,8 @@ fn accept_loop(ctx: Arc<Ctx>) {
     }
 }
 
-/// One agent connection: hello, identity check, config, then messages.
+/// One pipe client: the first message says whether it's an agent or the
+/// settings app.
 fn serve(ctx: &Ctx, pipe: Arc<Pipe>) {
     let Ok(pid) = pipe.client_pid() else {
         return;
@@ -419,17 +474,40 @@ fn serve(ctx: &Ctx, pipe: Arc<Pipe>) {
     let Ok(mut reader) = Reader::new(pipe.clone()) else {
         return;
     };
-    let (protocol, version) = match reader.next::<AgentToService>(&[ctx.stop.raw()], 5000) {
-        Ok(Next::Msg(AgentToService::Hello {
-            protocol,
-            agent_version,
-            ..
-        })) => (protocol, agent_version),
+    let first = match reader.next::<serde_json::Value>(&[ctx.stop.raw()], 5000) {
+        Ok(Next::Msg(v)) => v,
         _ => {
             slog!("pipe client pid {pid}: no hello; dropped");
             return;
         }
     };
+    if let Ok(UiToService::Hello { protocol, .. }) = serde_json::from_value(first.clone()) {
+        serve_ui(ctx, &pipe, &mut reader, pid, protocol);
+        return;
+    }
+    let (protocol, version) = match serde_json::from_value(first) {
+        Ok(AgentToService::Hello {
+            protocol,
+            agent_version,
+            ..
+        }) => (protocol, agent_version),
+        _ => {
+            slog!("pipe client pid {pid}: no hello; dropped");
+            return;
+        }
+    };
+    serve_agent(ctx, &pipe, &mut reader, pid, protocol, version);
+}
+
+/// One agent connection: identity check, config, then messages.
+fn serve_agent(
+    ctx: &Ctx,
+    pipe: &Arc<Pipe>,
+    reader: &mut Reader,
+    pid: u32,
+    protocol: u32,
+    version: String,
+) {
     let welcome = ServiceToAgent::Welcome {
         protocol: PROTOCOL_VERSION,
         service_version: blockit_core::VERSION.into(),
@@ -490,12 +568,12 @@ fn serve(ctx: &Ctx, pipe: Arc<Pipe>) {
                     slot.conn = Some((id, pipe.clone()));
                     slot.watch.connected = true;
                     slot.watch.heard(Instant::now());
-                    Ok((id, s, st.config.without_secrets()))
+                    Ok((id, s, st.config.without_secrets(), st.paused()))
                 }
             }
         }
     };
-    let (id, session, config) = match accepted {
+    let (id, session, config, paused) = match accepted {
         Ok(a) => a,
         Err(why) => {
             slog!("agent pid {pid} (session {session}) refused: {why}");
@@ -506,11 +584,15 @@ fn serve(ctx: &Ctx, pipe: Arc<Pipe>) {
     let ok = pipe.send(&welcome, SEND_TIMEOUT_MS).is_ok()
         && pipe
             .send(&ServiceToAgent::Config(Box::new(config)), SEND_TIMEOUT_MS)
-            .is_ok();
+            .is_ok()
+        && paused.is_none_or(|until_ms| {
+            pipe.send(&ServiceToAgent::Pause { until_ms }, SEND_TIMEOUT_MS)
+                .is_ok()
+        });
     if ok {
         loop {
             match reader.next::<AgentToService>(&[ctx.stop.raw()], 30_000) {
-                Ok(Next::Msg(m)) => handle(ctx, session, &pipe, m),
+                Ok(Next::Msg(m)) => handle(ctx, session, pipe, m),
                 Ok(Next::Timeout) => {}
                 Ok(Next::Woken(_)) => break,
                 Err(e) => {
@@ -527,6 +609,114 @@ fn serve(ctx: &Ctx, pipe: Arc<Pipe>) {
         slot.conn = None;
         slot.watch.connected = false;
     }
+}
+
+/// One settings-app connection. Any interactive user may connect (the pipe
+/// ACL); the password is the gate ([`crate::ui`]).
+fn serve_ui(ctx: &Ctx, pipe: &Arc<Pipe>, reader: &mut Reader, pid: u32, protocol: u32) {
+    let welcome = ServiceToUi::Welcome {
+        protocol: PROTOCOL_VERSION,
+        service_version: blockit_core::VERSION.into(),
+    };
+    if protocol != PROTOCOL_VERSION {
+        slog!("settings app pid {pid} speaks protocol {protocol}; dropped");
+        let _ = pipe.send(&welcome, SEND_TIMEOUT_MS);
+        return;
+    }
+    {
+        let mut st = ctx.lock();
+        if st.ui_conns >= MAX_UI_CONNS {
+            drop(st);
+            let _ = pipe.send(
+                &ServiceToUi::Error {
+                    code: UiErrorCode::Internal,
+                    message: "Too many settings windows are open.".into(),
+                },
+                SEND_TIMEOUT_MS,
+            );
+            return;
+        }
+        st.ui_conns += 1;
+    }
+    let session = process_session(pid).unwrap_or(u32::MAX);
+    slog!("settings app connected (pid {pid}, session {session})");
+    let mut conn = UiConn::new(Instant::now());
+    if pipe.send(&welcome, SEND_TIMEOUT_MS).is_ok() {
+        loop {
+            match reader.next::<UiToService>(&[ctx.stop.raw()], 30_000) {
+                Ok(Next::Msg(req)) => {
+                    let r = ui_request(ctx, &mut conn, req);
+                    if pipe.send(&r, SEND_TIMEOUT_MS).is_err() {
+                        break;
+                    }
+                }
+                Ok(Next::Timeout) if conn.last_request.elapsed() < UI_DROP_AFTER => {}
+                Ok(_) => break,
+                Err(_) => break,
+            }
+        }
+    }
+    ctx.lock().ui_conns -= 1;
+    slog!("settings app disconnected (pid {pid})");
+}
+
+fn ui_request(ctx: &Ctx, conn: &mut UiConn, req: UiToService) -> ServiceToUi {
+    let (day, minute) = crate::win::svc::local_clock();
+    let mut guard = ctx.lock();
+    let st = &mut *guard;
+    let agents_connected = st.agents_connected();
+    let mut view = UiState {
+        config: &st.config,
+        lockout: &mut st.lockout,
+        paused_until_ms: st.paused_until_ms,
+        agents_connected,
+        config_unreadable: st.config_unreadable,
+        effective_strictness: st.config.effective_strictness(day, minute),
+        now: Instant::now(),
+        now_ms: unix_ms(),
+    };
+    let out = crate::ui::handle(req, conn, &mut view);
+    st.paused_until_ms = view.paused_until_ms;
+    for r in &out.records {
+        st.record(r);
+    }
+    let mut reply = out.reply.unwrap_or(ServiceToUi::Ok);
+    let mut to_agents = Vec::new();
+    if let Some(c) = out.new_config {
+        match st.commit(*c) {
+            Ok(()) => {
+                slog!("settings saved from the app; sending them to agents");
+                to_agents.push(config_msg(&st.config));
+            }
+            Err(e) => {
+                slog!("couldn't store settings: {e}");
+                reply = ServiceToUi::Error {
+                    code: UiErrorCode::Internal,
+                    message: "Couldn't save the settings.".into(),
+                };
+            }
+        }
+    }
+    match out.pause {
+        Some(Some(until_ms)) => {
+            slog!(
+                "filtering paused from the app for {} min",
+                (until_ms - unix_ms() + 59_999) / 60_000
+            );
+            to_agents.push(ServiceToAgent::Pause { until_ms });
+        }
+        Some(None) => {
+            slog!("filtering resumed from the app");
+            to_agents.push(ServiceToAgent::Resume);
+        }
+        None => {}
+    }
+    let pipes = st.agent_pipes();
+    drop(guard);
+    for m in &to_agents {
+        broadcast(pipes.clone(), m);
+    }
+    reply
 }
 
 fn handle(ctx: &Ctx, session: u32, pipe: &Pipe, m: AgentToService) {

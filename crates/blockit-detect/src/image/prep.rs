@@ -172,8 +172,7 @@ pub fn sample(
             let y1 = (y0 + 1).min(max_y as u32);
             let wy = fy - y0 as f32;
             for ox in 0..cw {
-                let fx =
-                    (crop.x as f32 + (ox as f32 + 0.5) * sx - 0.5).clamp(crop.x as f32, max_x);
+                let fx = (crop.x as f32 + (ox as f32 + 0.5) * sx - 0.5).clamp(crop.x as f32, max_x);
                 let x0 = fx.floor() as u32;
                 let x1 = (x0 + 1).min(max_x as u32);
                 let wx = fx - x0 as f32;
@@ -228,7 +227,12 @@ mod tests {
         let d = bgra(8, 4, |x, _| if x < 4 { [255, 0, 0] } else { [0, 0, 255] });
         let img = view(&d, 8, 4);
         let mut out = vec![0.0; 12];
-        let crop = Rect { x: 0, y: 0, w: 8, h: 4 };
+        let crop = Rect {
+            x: 0,
+            y: 0,
+            w: 8,
+            h: 4,
+        };
         let p = sample(&img, crop, 2, Fit::Stretch, Layout::Nhwc, &mut out).unwrap();
         assert_eq!((p.sx, p.sy), (4.0, 2.0));
         assert_eq!(&out[0..3], &[1.0, 0.0, 0.0]);
@@ -244,12 +248,25 @@ mod tests {
         let d = bgra(8, 4, |_, _| [255, 255, 255]);
         let img = view(&d, 8, 4);
         let mut out = vec![9.0; 3 * 16];
-        let crop = Rect { x: 0, y: 0, w: 8, h: 4 };
+        let crop = Rect {
+            x: 0,
+            y: 0,
+            w: 8,
+            h: 4,
+        };
         let p = sample(&img, crop, 4, Fit::Letterbox, Layout::Nchw, &mut out).unwrap();
         // Content is 4×2: rows 0-1 white, rows 2-3 black.
         assert_eq!(&out[0..8], &[1.0; 8]);
         assert_eq!(&out[8..16], &[0.0; 8]);
-        assert_eq!(p.to_source([1.0, 0.0, 2.0, 1.0]), Rect { x: 2, y: 0, w: 4, h: 2 });
+        assert_eq!(
+            p.to_source([1.0, 0.0, 2.0, 1.0]),
+            Rect {
+                x: 2,
+                y: 0,
+                w: 4,
+                h: 2
+            }
+        );
     }
 
     #[test]
@@ -260,18 +277,46 @@ mod tests {
         // Crop hangs off the right edge: clamped to x 2..4.
         let p = sample(
             &img,
-            Rect { x: 2, y: 0, w: 10, h: 4 },
+            Rect {
+                x: 2,
+                y: 0,
+                w: 10,
+                h: 4,
+            },
             8,
             Fit::Stretch,
             Layout::Nhwc,
             &mut out,
         )
         .unwrap();
-        assert_eq!(p.crop, Rect { x: 2, y: 0, w: 2, h: 4 });
+        assert_eq!(
+            p.crop,
+            Rect {
+                x: 2,
+                y: 0,
+                w: 2,
+                h: 4
+            }
+        );
         let first = out[0];
         let last = out[(7 * 3) as usize];
         assert!((first - 170.0 / 255.0).abs() < 1e-3, "{first}");
         assert!((last - 1.0).abs() < 1e-3, "{last}");
-        assert!(sample(&img, Rect { x: 9, y: 9, w: 2, h: 2 }, 8, Fit::Stretch, Layout::Nhwc, &mut out).is_none());
+        assert!(
+            sample(
+                &img,
+                Rect {
+                    x: 9,
+                    y: 9,
+                    w: 2,
+                    h: 2
+                },
+                8,
+                Fit::Stretch,
+                Layout::Nhwc,
+                &mut out
+            )
+            .is_none()
+        );
     }
 }

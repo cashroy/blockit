@@ -45,10 +45,10 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
+use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThread, GetThreadTimes};
-use windows::Win32::Foundation::FILETIME;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
     IsWindowVisible, PostThreadMessageW, WM_APP, WS_EX_TRANSPARENT,
@@ -158,7 +158,8 @@ impl Shared {
         }
     }
     pub fn set_game(&self, window: Option<WindowId>) {
-        self.game.store(window.map_or(0, |w| w.0), Ordering::Relaxed);
+        self.game
+            .store(window.map_or(0, |w| w.0), Ordering::Relaxed);
         self.modes_ready.store(true, Ordering::Release);
     }
     pub fn game(&self) -> Option<WindowId> {
@@ -189,7 +190,8 @@ pub struct Options {
 /// back before the thread starts, so the caller can log and carry on without
 /// pixels (context checks still work).
 pub fn start(main_tid: u32, opts: Options, strictness: Strictness) -> Result<PixelThread, String> {
-    let paths = ModelPaths::find(&ModelPaths::default_dirs(), opts.int8).map_err(|e| e.to_string())?;
+    let paths =
+        ModelPaths::find(&ModelPaths::default_dirs(), opts.int8).map_err(|e| e.to_string())?;
     let shared = Arc::new(Shared::default());
     shared.set_strictness(strictness);
     shared.ocr.store(opts.ocr, Ordering::Relaxed);
@@ -204,7 +206,9 @@ pub fn start(main_tid: u32, opts: Options, strictness: Strictness) -> Result<Pix
             // thread, so scanning never stops for good).
             // SAFETY: pseudo handle for this thread.
             unsafe {
-                use windows::Win32::System::Threading::{SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+                use windows::Win32::System::Threading::{
+                    SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+                };
                 let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
             }
             let dev = Device {
@@ -248,7 +252,10 @@ pub fn start(main_tid: u32, opts: Options, strictness: Strictness) -> Result<Pix
 }
 
 fn new_scanner() -> Result<Scanner<DxgiCapture>, PlatformError> {
-    Scanner::new(DxgiCapture::new(DxgiOptions::default())?, GateConfig::default())
+    Scanner::new(
+        DxgiCapture::new(DxgiOptions::default())?,
+        GateConfig::default(),
+    )
 }
 
 /// A visible top-level window (z-order snapshot).
@@ -287,7 +294,10 @@ unsafe extern "system" fn enum_cb(hwnd: HWND, lp: LPARAM) -> BOOL {
             return true.into();
         }
         let mut rect = RECT::default();
-        if GetWindowRect(hwnd, &mut rect).is_ok() && rect.right > rect.left && rect.bottom > rect.top {
+        if GetWindowRect(hwnd, &mut rect).is_ok()
+            && rect.right > rect.left
+            && rect.bottom > rect.top
+        {
             out.push(Win { hwnd, rect, pid });
         }
     }
@@ -328,7 +338,10 @@ fn window_rect(hwnd: HWND) -> Option<Rect> {
 }
 
 fn intersects(a: Rect, b: Rect) -> bool {
-    a.x < b.x + b.w as i32 && b.x < a.x + a.w as i32 && a.y < b.y + b.h as i32 && b.y < a.y + a.h as i32
+    a.x < b.x + b.w as i32
+        && b.x < a.x + a.w as i32
+        && a.y < b.y + b.h as i32
+        && b.y < a.y + a.h as i32
 }
 
 fn union(a: Rect, b: Rect) -> Rect {
@@ -375,7 +388,12 @@ fn ocr_tiles(r: Rect) -> Vec<Rect> {
 
 /// CPU time of the calling thread (kernel + user).
 fn thread_cpu() -> Duration {
-    let (mut c, mut e, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+    let (mut c, mut e, mut k, mut u) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
     // SAFETY: pseudo handle for this thread; out-pointers to locals.
     if unsafe { GetThreadTimes(GetCurrentThread(), &mut c, &mut e, &mut k, &mut u) }.is_err() {
         return Duration::ZERO;
@@ -404,7 +422,10 @@ fn add_candidate(cands: &mut Vec<Candidate>, r: Rect, now: Instant) {
     if r.w < OCR_MIN_W || r.h < OCR_MIN_H {
         return;
     }
-    let mut merged = Candidate { screen: r, changed: now };
+    let mut merged = Candidate {
+        screen: r,
+        changed: now,
+    };
     cands.retain(|c| {
         if intersects(c.screen, merged.screen) {
             merged.screen = union(c.screen, merged.screen);
@@ -525,7 +546,10 @@ impl<'a> Scan<'a> {
                     && let Some(sc) = scanner.as_mut()
                 {
                     next_game_check = Some(t0 + game_check_every(self.shared.strictness()));
-                    self.shared.stats.game_checks.fetch_add(1, Ordering::Relaxed);
+                    self.shared
+                        .stats
+                        .game_checks
+                        .fetch_add(1, Ordering::Relaxed);
                     let had_detector = self.pipeline.detector_loaded().is_some();
                     let tc = Instant::now();
                     let r = self.game_check(sc.capture(), game, &t);
@@ -578,7 +602,8 @@ impl<'a> Scan<'a> {
                 continue;
             };
             if self.shared.reset.swap(false, Ordering::Relaxed)
-                || (self.shared.rescan.load(Ordering::Relaxed) && last_rescan.elapsed() >= RESCAN_EVERY)
+                || (self.shared.rescan.load(Ordering::Relaxed)
+                    && last_rescan.elapsed() >= RESCAN_EVERY)
             {
                 sc.reset(None);
                 last_rescan = Instant::now();
@@ -605,7 +630,11 @@ impl<'a> Scan<'a> {
     }
 
     /// One poll of every monitor. `Ok(false)` = the watcher is gone.
-    fn tick(&mut self, sc: &mut Scanner<DxgiCapture>, t: &Thresholds) -> Result<bool, PlatformError> {
+    fn tick(
+        &mut self,
+        sc: &mut Scanner<DxgiCapture>,
+        t: &Thresholds,
+    ) -> Result<bool, PlatformError> {
         let now = Instant::now();
         let ocr_on = self.shared.ocr.load(Ordering::Relaxed) && !self.ocr_failed;
         let mut obs: Vec<PixelObs> = Vec::new();
@@ -743,7 +772,13 @@ impl<'a> Scan<'a> {
     }
 
     /// Fold a scan's crops into one observation per window under them.
-    fn observe(&mut self, scan: &ScanResult, map: Mapping, t: &Thresholds, obs: &mut Vec<PixelObs>) {
+    fn observe(
+        &mut self,
+        scan: &ScanResult,
+        map: Mapping,
+        t: &Thresholds,
+        obs: &mut Vec<PixelObs>,
+    ) {
         if scan.crops.is_empty() {
             return;
         }
@@ -794,20 +829,31 @@ impl<'a> Scan<'a> {
         };
         let mut result = None;
         for _ in 0..6 {
-            if let Some(frame) = cap.next_frame(id, Duration::from_millis(50)).map_err(|e| e.to_string())? {
+            if let Some(frame) = cap
+                .next_frame(id, Duration::from_millis(50))
+                .map_err(|e| e.to_string())?
+            {
                 let map = Mapping {
                     origin_x: frame.bounds.x,
                     origin_y: frame.bounds.y,
                     scale: frame.scale,
                 };
-                let s = self.pipeline.scan(&frame.image, &[], t).map_err(|e| e.to_string())?;
+                let s = self
+                    .pipeline
+                    .scan(&frame.image, &[], t)
+                    .map_err(|e| e.to_string())?;
                 result = Some((s, map));
                 break;
             }
         }
         // Leftover crops would need this frame later: not in a game.
         while self.pipeline.has_pending() {
-            if self.pipeline.scan_pending(t).map_err(|e| e.to_string())?.is_none() {
+            if self
+                .pipeline
+                .scan_pending(t)
+                .map_err(|e| e.to_string())?
+                .is_none()
+            {
                 break;
             }
         }
@@ -824,12 +870,19 @@ impl<'a> Scan<'a> {
         let every = OCR_EVERY * (1 + self.shared.battery.load(Ordering::Relaxed) as u32);
         let mut out = Vec::new();
         let rescan: Vec<u64> = if now.duration_since(self.last_ocr_rescan) >= OCR_RESCAN {
-            self.shared.ocr_windows.lock().map(|v| v.clone()).unwrap_or_default()
+            self.shared
+                .ocr_windows
+                .lock()
+                .map(|v| v.clone())
+                .unwrap_or_default()
         } else {
             Vec::new()
         };
         let settled = now.duration_since(self.last_ocr) >= every
-            && self.candidates.iter().any(|c| now.duration_since(c.changed) >= OCR_SETTLE);
+            && self
+                .candidates
+                .iter()
+                .any(|c| now.duration_since(c.changed) >= OCR_SETTLE);
         if !settled && rescan.is_empty() {
             return out;
         }
@@ -862,7 +915,9 @@ impl<'a> Scan<'a> {
                     break;
                 }
                 let (x, y) = centre(c.screen);
-                let Some(w) = window_at(&wins, x, y) else { continue };
+                let Some(w) = window_at(&wins, x, y) else {
+                    continue;
+                };
                 let id = WindowId(w.hwnd.0 as usize as u64);
                 // A window already being re-read covers this one.
                 if jobs.iter().any(|j| j.0 == id && rescan.contains(&id.0)) {
@@ -892,7 +947,12 @@ impl<'a> Scan<'a> {
             if is_browser(&exe) {
                 continue; // URL + UIA text cover browsers
             }
-            match cap.read_full(rect, OCR_TILE_W + OCR_OVERLAP, OCR_TILE_H + OCR_OVERLAP, &mut self.crop) {
+            match cap.read_full(
+                rect,
+                OCR_TILE_W + OCR_OVERLAP,
+                OCR_TILE_H + OCR_OVERLAP,
+                &mut self.crop,
+            ) {
                 Ok(true) => {}
                 Ok(false) => continue,
                 Err(e) => {
@@ -917,7 +977,9 @@ impl<'a> Scan<'a> {
                     }
                 }
             }
-            let Some(ocr) = self.ocr.as_mut() else { return out };
+            let Some(ocr) = self.ocr.as_mut() else {
+                return out;
+            };
             self.ocr_used = now;
             tiles_left -= 1;
             if !counted.iter().any(|c| intersects(*c, rect)) {
@@ -958,7 +1020,10 @@ impl<'a> Scan<'a> {
         }
         if regions > 0 {
             self.shared.stats.ocr_passes.fetch_add(1, Ordering::Relaxed);
-            self.shared.stats.ocr_regions.fetch_add(regions as u64, Ordering::Relaxed);
+            self.shared
+                .stats
+                .ocr_regions
+                .fetch_add(regions as u64, Ordering::Relaxed);
         }
         let strictness = self.shared.strictness();
         for (window, exe, text) in texts {
@@ -1008,12 +1073,14 @@ impl<'a> Scan<'a> {
             } else if share < THROTTLE_LOW && self.throttle > 0 {
                 self.throttle -= 1;
             }
-            self.shared.stats.throttle.store(self.throttle as u8, Ordering::Relaxed);
+            self.shared
+                .stats
+                .throttle
+                .store(self.throttle as u8, Ordering::Relaxed);
             self.cpu_at = (Instant::now(), cpu);
         }
     }
 }
-
 
 #[cfg(test)]
 mod tests {
