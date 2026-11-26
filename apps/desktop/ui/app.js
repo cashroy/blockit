@@ -69,9 +69,9 @@ function toast(text, bad) {
 function showGate(view) {
   $("app").hidden = true;
   $("gate").hidden = false;
-  for (const v of ["busy", "unlock", "setup", "down"]) $("gate-" + v).hidden = v !== view;
+  for (const v of ["busy", "unlock", "token", "setup", "down"]) $("gate-" + v).hidden = v !== view;
   clearInterval(statusTimer);
-  const focus = { unlock: "unlock-pw", setup: "setup-pw" }[view];
+  const focus = { unlock: "unlock-pw", setup: "setup-pw", token: "token-input" }[view];
   if (focus) setTimeout(() => $(focus).focus(), 30);
 }
 
@@ -179,6 +179,45 @@ $("gate-setup").addEventListener("submit", async (e) => {
   }
   await openApp();
   toast("Password set. block it. is protecting this device.");
+});
+
+// ---------- uninstall (S11) ----------
+// The service approves the uninstall for 10 minutes (password typed again,
+// or a partner's one-time token); then the app starts the installer's
+// uninstall and closes, so its own files aren't in use.
+
+async function approveUninstall(proof) {
+  return call({ type: "approve_uninstall", proof });
+}
+
+async function startUninstaller() {
+  const tauri = window.__TAURI__;
+  try {
+    await tauri.core.invoke("run_uninstaller");
+    return null;
+  } catch (e) {
+    return String(e);
+  }
+}
+
+$("to-token").addEventListener("click", () => { $("token-error").textContent = ""; showGate("token"); });
+$("token-back").addEventListener("click", () => showGate("unlock"));
+$("gate-token").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = $("token-input");
+  const err = $("token-error");
+  const btn = e.submitter || e.target.querySelector("button[type=submit]");
+  btn.disabled = true;
+  const r = await approveUninstall({ with: "token", token: input.value });
+  btn.disabled = false;
+  if (isErr(r)) {
+    if (r.code === "internal") return handleError(r);
+    err.textContent = r.message;
+    return input.focus();
+  }
+  input.value = "";
+  const problem = await startUninstaller();
+  err.textContent = problem || "";
 });
 
 $("retry").addEventListener("click", start);
@@ -504,9 +543,36 @@ function password() {
     err,
     h("div", {}, h("button", { class: "btn primary", type: "submit" }, "Change password")));
   return h("div", { class: "stack" },
-    head("Security", "Password", "Needed to change settings, pause, or (soon) uninstall."),
+    head("Security", "Password", "Needed to change settings, pause, update or uninstall."),
     panel(null, form),
-    panel("Forgot it?", h("p", { class: "muted" }, "There's no reset link on purpose. A paired partner will be able to reset it from their phone once accounts arrive.")));
+    uninstallPanel(),
+    panel("Forgot it?", h("p", { class: "muted" }, "There's no reset link on purpose. A paired partner will be able to reset it from their phone once accounts arrive, or give you a one-time uninstall token (enter it on the lock screen).")));
+}
+
+function uninstallPanel() {
+  const err = h("p", { class: "error", role: "alert" });
+  const pw = h("input", { type: "password", required: true, autocomplete: "off" });
+  async function go(update) {
+    if (!pw.value) return (err.textContent = "Type your password to confirm.");
+    if (!update && !confirm("Uninstall block it.? SafeSearch, the browser locks and family DNS are removed too.")) return;
+    const r = await approveUninstall({ with: "password", password: pw.value });
+    pw.value = "";
+    if (isErr(r)) {
+      if (r.code === "internal") return handleError(r);
+      return (err.textContent = r.message);
+    }
+    err.textContent = "";
+    if (update) return toast("Updates allowed for 10 minutes. Run the new installer now.");
+    const problem = await startUninstaller();
+    if (problem) err.textContent = problem;
+  }
+  return panel("Uninstall or update",
+    h("p", { class: "muted" }, "Uninstalling removes block it. and what it changed on this PC: SafeSearch, the browser locks and family DNS. An update keeps everything. Either one needs your password, and Windows will ask for an administrator's OK."),
+    h("label", { class: "field" }, h("span", {}, "Password"), pw),
+    err,
+    h("div", { class: "btn-row" },
+      h("button", { class: "btn primary", type: "button", onclick: () => go(false) }, "Uninstall block it."),
+      h("button", { class: "btn ghost", type: "button", onclick: () => go(true) }, "Allow an update")));
 }
 
 const RENDER = { overview, protection, schedules, allowed, performance, system, reporting, quotes, password };

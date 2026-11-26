@@ -12,6 +12,9 @@
 //!   ([`Lockout`]); each miss is logged (a tamper/accountability signal).
 //! - `SetConfig` can't touch `security` (the hash) or `remote` (pairing):
 //!   the service keeps its own copies.
+//! - `ApproveUninstall` (S11) needs the password typed again, or a
+//!   partner's one-time token (also while locked); both count towards the
+//!   same throttle. The token is used up on success.
 //! - Nothing here logs a password, and the hash never leaves the service.
 
 use crate::state::{Lockout, Record};
@@ -19,6 +22,7 @@ use blockit_core::config::{Config, Strictness};
 use blockit_core::crypto::{self, CryptoError};
 use blockit_core::ipc::{
     MAX_PAUSE_MINUTES, ServiceToUi, Status, UI_IDLE_LOCK_SECS, UiErrorCode, UiToService,
+    UninstallProof,
 };
 use std::time::{Duration, Instant};
 
@@ -63,6 +67,9 @@ pub struct Outcome {
     pub new_config: Option<Box<Config>>,
     /// `Some(Some(t))` = paused until `t`; `Some(None)` = resumed.
     pub pause: Option<Option<i64>>,
+    /// Write an uninstall approval ticket ([`crate::gate`]) valid until
+    /// this time; if writing fails, answer `Internal` instead of `reply`.
+    pub uninstall: Option<crate::gate::Ticket>,
     pub records: Vec<Record>,
 }
 
@@ -168,6 +175,59 @@ fn hash(password: &str) -> Result<String, Outcome> {
     })
 }
 
+fn approve_uninstall(proof: UninstallProof, password_set: bool, st: &mut UiState<'_>) -> Outcome {
+    let mut out = Outcome::default();
+    let via = match proof {
+        // Nothing to protect yet: the MSI lets it go anyway.
+        _ if !password_set => "no_password",
+        UninstallProof::Password { password } => match check_password(st, &password) {
+            Ok(()) => "password",
+            Err(o) => return o,
+        },
+        UninstallProof::Token { token } => {
+            if let Err(wait) = st.lockout.check(st.now) {
+                return err(UiErrorCode::RateLimited, wait_text(wait));
+            }
+            let good = st.config.remote.uninstall_token.as_ref().is_some_and(|t| {
+                t.expires_at_ms > st.now_ms
+                    && crypto::verify_password(token.trim(), &t.hash).unwrap_or(false)
+            });
+            if !good {
+                st.lockout.failed(st.now);
+                let mut o = match st.lockout.check(st.now) {
+                    Err(wait) => err(UiErrorCode::RateLimited, wait_text(wait)),
+                    Ok(()) => err(
+                        UiErrorCode::BadToken,
+                        "That token isn't right, or it was used or has expired.",
+                    ),
+                };
+                o.records.push(Record::UnlockFailed {
+                    at_ms: st.now_ms,
+                    fails: st.lockout.fails,
+                });
+                return o;
+            }
+            st.lockout.succeeded();
+            // One use only.
+            let mut c = st.config.clone();
+            c.remote.uninstall_token = None;
+            out.new_config = Some(Box::new(c));
+            "token"
+        }
+    };
+    let ticket = crate::gate::Ticket::new(st.now_ms, via);
+    out.reply = Some(ServiceToUi::UninstallApproved {
+        until_ms: ticket.until_ms,
+    });
+    out.records.push(Record::UninstallApproved {
+        at_ms: st.now_ms,
+        via: via.into(),
+        until_ms: ticket.until_ms,
+    });
+    out.uninstall = Some(ticket);
+    out
+}
+
 /// Handle one request. `conn` is updated in place (unlock state).
 pub fn handle(req: UiToService, conn: &mut UiConn, st: &mut UiState<'_>) -> Outcome {
     if conn.unlocked
@@ -231,6 +291,7 @@ pub fn handle(req: UiToService, conn: &mut UiConn, st: &mut UiState<'_>) -> Outc
                 ..Outcome::default()
             }
         }
+        UiToService::ApproveUninstall { proof } => approve_uninstall(proof, password_set, st),
         // Everything below needs an unlocked connection.
         _ if !password_set => err(UiErrorCode::Locked, "Set up a password first."),
         _ if !conn.unlocked => err(UiErrorCode::Locked, "Settings are locked."),
@@ -533,5 +594,101 @@ mod tests {
         let o = w.run(&mut c, UiToService::Resume);
         assert_eq!(o.pause, Some(None));
         assert_eq!(w.paused, None);
+    }
+
+    fn approve(w: &mut World, c: &mut UiConn, proof: UninstallProof) -> Outcome {
+        w.run(c, UiToService::ApproveUninstall { proof })
+    }
+
+    #[test]
+    fn uninstall_needs_the_password_again_or_a_token() {
+        let mut w = World::new();
+        let mut fresh = UiConn::new(w.now);
+        // No password yet: approved (the MSI would allow it anyway).
+        let o = approve(
+            &mut w,
+            &mut fresh,
+            UninstallProof::Token { token: "x".into() },
+        );
+        assert!(matches!(
+            o.reply,
+            Some(ServiceToUi::UninstallApproved { .. })
+        ));
+        assert_eq!(o.uninstall.unwrap().via, "no_password");
+
+        let mut c = setup(&mut w);
+        // Unlocked isn't enough: the password must be right.
+        let o = approve(
+            &mut w,
+            &mut c,
+            UninstallProof::Password {
+                password: "nope1234".into(),
+            },
+        );
+        assert_eq!(code(&o), Some(UiErrorCode::WrongPassword));
+        assert!(o.uninstall.is_none());
+        let o = approve(
+            &mut w,
+            &mut c,
+            UninstallProof::Password {
+                password: "hunter22".into(),
+            },
+        );
+        let t = o.uninstall.expect("ticket");
+        assert_eq!(t.via, "password");
+        assert_eq!(
+            o.reply,
+            Some(ServiceToUi::UninstallApproved {
+                until_ms: t.until_ms
+            })
+        );
+        assert!(matches!(&o.records[..], [Record::UninstallApproved { .. }]));
+
+        // Token, from a locked connection.
+        let mut locked = UiConn::new(w.now);
+        let o = approve(
+            &mut w,
+            &mut locked,
+            UninstallProof::Token {
+                token: "PARTNER-TOKEN".into(),
+            },
+        );
+        assert_eq!(code(&o), Some(UiErrorCode::BadToken));
+        w.config.remote.uninstall_token = Some(blockit_core::config::UninstallToken {
+            hash: crypto::hash_password("PARTNER-TOKEN").unwrap(),
+            expires_at_ms: 2_000_000,
+        });
+        let o = approve(
+            &mut w,
+            &mut locked,
+            UninstallProof::Token {
+                token: " PARTNER-TOKEN ".into(),
+            },
+        );
+        assert_eq!(o.uninstall.expect("ticket").via, "token");
+        // Used up.
+        assert_eq!(w.config.remote.uninstall_token, None);
+        let o = approve(
+            &mut w,
+            &mut locked,
+            UninstallProof::Token {
+                token: "PARTNER-TOKEN".into(),
+            },
+        );
+        assert_eq!(code(&o), Some(UiErrorCode::BadToken));
+        // Expired tokens don't work.
+        w.config.remote.uninstall_token = Some(blockit_core::config::UninstallToken {
+            hash: crypto::hash_password("PARTNER-TOKEN").unwrap(),
+            expires_at_ms: 999_999,
+        });
+        let o = approve(
+            &mut w,
+            &mut locked,
+            UninstallProof::Token {
+                token: "PARTNER-TOKEN".into(),
+            },
+        );
+        assert_eq!(code(&o), Some(UiErrorCode::BadToken));
+        assert!(!locked.unlocked);
     }
 }

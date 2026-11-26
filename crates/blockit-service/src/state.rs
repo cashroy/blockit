@@ -403,6 +403,24 @@ pub enum Record {
         at_ms: i64,
         part: String,
     },
+    /// The app approved an uninstall/update (S11): `password`, `token` or
+    /// `no_password`.
+    UninstallApproved {
+        at_ms: i64,
+        via: String,
+        until_ms: i64,
+    },
+    /// An uninstall without approval was stopped: `by` = `installer`
+    /// (the MSI) or `service_control` (someone sent the uninstall control).
+    UninstallRefused {
+        at_ms: i64,
+        by: String,
+    },
+    /// An approved uninstall (or update) is taking block it. away.
+    UninstallStarted {
+        at_ms: i64,
+        upgrade: bool,
+    },
 }
 
 /// Append-only JSON-lines log, rotated to `*.1.jsonl` at `max_bytes`.

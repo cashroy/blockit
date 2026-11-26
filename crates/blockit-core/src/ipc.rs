@@ -20,7 +20,8 @@ use thiserror::Error;
 
 /// 2 (S8): recall samples/import and service-gap reports.
 /// 3 (S9): settings UI (unlock state in [`Status`], more error codes).
-pub const PROTOCOL_VERSION: u32 = 3;
+/// 4 (S11): uninstall approval ([`UiToService::ApproveUninstall`]).
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// The service's pipe.
 pub const PIPE_NAME: &str = r"\\.\pipe\blockit";
@@ -44,6 +45,12 @@ pub const MAX_PAUSE_MINUTES: u32 = 60;
 /// The service locks an unlocked UI connection after this long without a
 /// request (the app also locks itself after this much idle time).
 pub const UI_IDLE_LOCK_SECS: u64 = 300;
+
+/// An uninstall approval (S11) lasts this long: the MSI's uninstall (or an
+/// update) must start within it.
+pub const UNINSTALL_APPROVAL_SECS: u64 = 600;
+/// Where the MSI records itself (`HKLM`): `InstallDir`, `ProductCode`.
+pub const INSTALL_REG_KEY: &str = r"SOFTWARE\blockit";
 
 /// Largest frame we accept. Config + events are a few KB; this stops a bad
 /// peer making us allocate gigabytes.
@@ -160,6 +167,30 @@ pub enum UiToService {
     },
     Resume,
     Lock,
+    /// Allow the MSI to uninstall (or update) block it. for
+    /// [`UNINSTALL_APPROVAL_SECS`]. Needs the password typed again, or a
+    /// partner's one-time token (works while locked: the forgot-password
+    /// path).
+    ApproveUninstall {
+        proof: UninstallProof,
+    },
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "with", rename_all = "snake_case")]
+pub enum UninstallProof {
+    Password { password: String },
+    Token { token: String },
+}
+
+impl std::fmt::Debug for UninstallProof {
+    // Never print the secret.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Password { .. } => f.write_str("Password(..)"),
+            Self::Token { .. } => f.write_str("Token(..)"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -173,6 +204,10 @@ pub enum ServiceToUi {
     Unlocked,
     Config(Box<Config>),
     Ok,
+    /// The MSI may uninstall or update until then.
+    UninstallApproved {
+        until_ms: i64,
+    },
     Error {
         code: UiErrorCode,
         message: String,
@@ -206,6 +241,8 @@ pub enum UiErrorCode {
     /// A remote partner controls this setting.
     ManagedRemotely,
     ProtocolMismatch,
+    /// Uninstall token wrong, used or expired.
+    BadToken,
     Internal,
 }
 
@@ -215,6 +252,7 @@ impl Config {
         let mut c = self.clone();
         c.security.password_hash = None;
         c.remote.pending_pairing = None;
+        c.remote.uninstall_token = None;
         c
     }
 }

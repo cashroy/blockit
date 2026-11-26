@@ -4,7 +4,7 @@
 //! counts and the local event log; serves the settings app (password, sealed
 //! config, pause; S9); keeps SafeSearch in the hosts file, browser
 //! policies and family DNS in place (S10, `protect` + `win::enforce`).
-//! Later: Supabase sync (S13), uninstall gate (S11).
+//! Uninstall gate (S11, `gate`). Later: Supabase sync (S13).
 //!
 //! Usage:
 //!   blockit-service                    run as the service (the SCM starts it)
@@ -17,10 +17,17 @@
 //!                                      are only previewed (files in the data
 //!                                      folder) unless --enforce (elevated),
 //!                                      and removed again on Ctrl+C
+//!   blockit-service msi-gate [--upgrade]
+//!                                      the uninstall gate the MSI runs as
+//!                                      SYSTEM (S11): exit 0 = go ahead
+//!                                      (service stopped, protections
+//!                                      removed unless --upgrade), 10 = no
+//!                                      approval from the app
 //!   blockit-service install | uninstall | start
-//!                                      dev helpers (elevated); the MSI does
-//!                                      the real install in S11
+//!                                      dev helpers (elevated); uninstall
+//!                                      goes through the same gate
 
+pub mod gate;
 pub mod log;
 pub mod protect;
 pub mod state;
@@ -37,6 +44,11 @@ fn main() {
         Some("install") => win::svc::install(),
         Some("uninstall") => win::svc::uninstall(),
         Some("start") => win::svc::start(),
+        Some("msi-gate") => match win::svc::msi_gate(has("--upgrade")) {
+            Ok(0) => Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(e) => Err(e),
+        },
         Some("--version") => {
             println!(
                 "blockit-service {} (protocol {}, config v{})",

@@ -136,3 +136,8 @@ select { padding-right: 12px; cursor: pointer; }
   .savebar { left: 200px; padding: 14px 28px; }
   .page { padding: 32px 28px 120px; }
 }
+
+/* Quiet text button (lock screen links). */
+.textlink { align-self: center; background: none; border: 0; padding: 4px 0; font: inherit; font-size: 15px; font-weight: 700; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.textlink:hover { color: var(--red); }
+.btn-row { display: flex; flex-wrap: wrap; gap: 10px; }

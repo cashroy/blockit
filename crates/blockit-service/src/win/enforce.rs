@@ -44,8 +44,8 @@ use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_READ, KEY_WRITE, REG_DWORD,
     REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_OPTION_NON_VOLATILE, REG_SZ,
-    REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegNotifyChangeKeyValue,
-    RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW,
+    RegNotifyChangeKeyValue, RegOpenKeyExW, RegQueryInfoKeyW, RegQueryValueExW, RegSetValueExW,
 };
 use windows::core::{GUID, PCWSTR, PWSTR, s, w};
 
@@ -674,6 +674,56 @@ fn reg_delete(key: &str, name: &str) -> io::Result<()> {
     }
 }
 
+/// Policy keys our policies may have created, deepest first (S11
+/// uninstall). Each is deleted only when it has no values and no subkeys
+/// left, so someone else's policies stay.
+const POLICY_KEYS: [&str; 8] = [
+    r"Mozilla\Firefox\DNSOverHTTPS",
+    r"Mozilla\Firefox",
+    "Mozilla",
+    r"BraveSoftware\Brave",
+    "BraveSoftware",
+    r"Google\Chrome",
+    "Google",
+    r"Microsoft\Edge",
+];
+
+/// Remove the policy keys left empty once our values are gone.
+pub fn remove_empty_policy_keys() {
+    for key in POLICY_KEYS {
+        let empty = open(&policy_path(key), KEY_READ).is_some_and(|k| {
+            let (mut subkeys, mut values) = (0u32, 0u32);
+            // SAFETY: valid key; out-params.
+            let r = unsafe {
+                RegQueryInfoKeyW(
+                    k.0,
+                    None,
+                    None,
+                    None,
+                    Some(&mut subkeys),
+                    None,
+                    None,
+                    Some(&mut values),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            };
+            r == ERROR_SUCCESS && subkeys == 0 && values == 0
+        });
+        if empty {
+            let path = policy_path(key);
+            // SAFETY: valid path; RegDeleteKeyW only deletes a key with no
+            // subkeys.
+            let r = unsafe { RegDeleteKeyW(HKEY_LOCAL_MACHINE, PCWSTR(path.as_ptr())) };
+            if r == ERROR_SUCCESS {
+                slog!("protection: removed empty policy key {key}");
+            }
+        }
+    }
+}
+
 // ---- adapters + DNS ------------------------------------------------------
 
 /// Ethernet / Wi-Fi / mobile adapters: (`{GUID}` name, GUID).
@@ -886,5 +936,7 @@ pub fn run(ctx: Arc<Ctx>) {
     }
     if real && ctx.clear_protection_on_exit() {
         e.clear();
+    } else if real {
+        slog!("protection: stopping; protections stay in place");
     }
 }

@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  block it. installer (S11), WiX 5. Build with installer\build.ps1.
+
+  Per-machine MSI:
+  - Program Files\block it\  service, agent, app (blockit.exe), the VC++
+    runtime (onnxruntime.dll needs it), models\ (ONNX Runtime + int8 models).
+    Protected ACL: SYSTEM + Administrators full, Users read/execute only.
+  - %ProgramData%\blockit\    the service's data. Protected ACL, owner SYSTEM:
+    SYSTEM + Administrators only (users get settings through the pipe).
+  - Service "blockit": LocalSystem, auto start, restart 1/5/30 s (set by the
+    service itself at start), DACL that
+    also lets interactive users START it (the agent's watchdog), never stop.
+  - Start menu: "block it." (the settings app).
+  - HKLM\SOFTWARE\blockit: InstallDir, DataDir, ProductCode, Version (the app
+    reads ProductCode to start the uninstall).
+
+  Uninstall gate: any removal (uninstall, or the old version during an
+  update) runs blockit_msica.dll!BlockitGate as SYSTEM right after
+  InstallInitialize, before anything is stopped or removed. It asks
+  `blockit-service.exe msi-gate`, which needs an approval the app wrote
+  (password or partner token, 10 min). Without one the user sees why and
+  nothing changes. With one, the service and agents stop and (full uninstall)
+  the hosts block, browser policies and family DNS are removed. A commit
+  action then deletes the data folder.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="block it."
+      Manufacturer="block it."
+      Version="$(var.Version)"
+      UpgradeCode="{AB56DE85-F963-41E4-93AA-D158BAF70417}"
+      Scope="perMachine"
+      Compressed="yes"
+      InstallerVersion="500">
+
+    <SummaryInformation Description="block it. — a free, local blocker for explicit content" />
+
+    <!-- Remove the old version first: its own gate checks the approval. -->
+    <MajorUpgrade
+        Schedule="afterInstallInitialize"
+        DowngradeErrorMessage="A newer version of block it. is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="blockit.ico" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="blockit.ico" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <Property Id="ARPCOMMENTS" Value="Removing it needs the block it. password (Password page in the app)." />
+
+    <!-- No Restart Manager: it stops the service and agents in
+         InstallValidate, before the gate has checked anything (a refused
+         uninstall would still turn protection off for a moment). The gate
+         stops them itself, before any file is removed. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+
+    <Launch Condition="Installed OR VersionNT64" Message="block it. needs 64-bit Windows 10 or later." />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="block it">
+        <Directory Id="MODELSFOLDER" Name="models" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="DATAFOLDER" Name="blockit" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <!-- One feature that can't be left out (removing "just the feature"
+         is a removal and goes through the gate anyway). -->
+    <Feature Id="Main" Title="block it." AllowAbsent="no">
+      <ComponentRef Id="Service" />
+      <ComponentRef Id="Agent" />
+      <ComponentRef Id="App" />
+      <ComponentRef Id="DataFolder" />
+      <ComponentGroupRef Id="Runtime" />
+      <ComponentGroupRef Id="Models" />
+    </Feature>
+
+    <Component Id="Service" Directory="INSTALLFOLDER">
+      <File Id="ServiceExe" Source="$(var.Bin)\blockit-service.exe" KeyPath="yes" />
+      <ServiceInstall
+          Id="BlockitService"
+          Name="blockit"
+          DisplayName="block it."
+          Description="Keeps block it. running: starts its agent in each user session and holds its settings."
+          Type="ownProcess"
+          Start="auto"
+          ErrorControl="normal"
+          Account="LocalSystem"
+          Vital="yes">
+        <!-- Restart-on-failure (1/5/30 s): the service sets it itself at
+             start (win/svc.rs set_recovery); MSI's table for it is flaky. -->
+        <!-- Same as the dev install's SERVICE_SDDL (win/svc.rs). -->
+        <PermissionEx Sddl="D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)" />
+      </ServiceInstall>
+      <ServiceControl Id="BlockitService" Name="blockit" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+      <!-- Install folder: not inherited from Program Files. -->
+      <CreateFolder>
+        <PermissionEx Sddl="O:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)" />
+      </CreateFolder>
+      <RegistryKey Root="HKLM" Key="SOFTWARE\blockit">
+        <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" />
+        <RegistryValue Name="ProductCode" Type="string" Value="[ProductCode]" />
+        <RegistryValue Name="Version" Type="string" Value="$(var.Version)" />
+      </RegistryKey>
+    </Component>
+
+    <Component Id="Agent" Directory="INSTALLFOLDER">
+      <File Id="AgentExe" Source="$(var.Bin)\blockit-agent.exe" KeyPath="yes" />
+    </Component>
+
+    <Component Id="App" Directory="INSTALLFOLDER">
+      <File Id="AppExe" Source="$(var.Bin)\blockit.exe" KeyPath="yes" />
+      <Shortcut
+          Id="StartMenuApp"
+          Directory="ProgramMenuFolder"
+          Name="block it."
+          Description="block it. settings"
+          Target="[#AppExe]"
+          WorkingDirectory="INSTALLFOLDER" />
+    </Component>
+
+    <Component Id="DataFolder" Directory="DATAFOLDER">
+      <CreateFolder>
+        <PermissionEx Sddl="O:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" />
+      </CreateFolder>
+      <RegistryValue Root="HKLM" Key="SOFTWARE\blockit" Name="DataDir" Type="string" Value="[DATAFOLDER]" KeyPath="yes" />
+    </Component>
+
+    <!-- App-local VC++ runtime (allowed by its redist licence). -->
+    <ComponentGroup Id="Runtime" Directory="INSTALLFOLDER">
+      <Component><File Source="$(var.Crt)\vcruntime140.dll" /></Component>
+      <Component><File Source="$(var.Crt)\vcruntime140_1.dll" /></Component>
+      <Component><File Source="$(var.Crt)\msvcp140.dll" /></Component>
+      <Component><File Source="$(var.Crt)\msvcp140_1.dll" /></Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="Models" Directory="MODELSFOLDER">
+      <Component><File Source="$(var.Models)\onnxruntime.dll" /></Component>
+      <Component><File Source="$(var.Models)\DirectML.dll" /></Component>
+      <Component><File Source="$(var.Models)\nsfw_mobilenet_v2_140_224.int8.onnx" /></Component>
+      <Component><File Source="$(var.Models)\nudenet_320n.int8.onnx" /></Component>
+      <Component><File Source="$(var.Models)\MODELS.md" /></Component>
+    </ComponentGroup>
+
+    <!-- Uninstall gate + clean-up (crates/blockit-msica). -->
+    <Binary Id="BlockitCA" SourceFile="$(var.CaDll)" />
+    <CustomAction Id="BlockitGate" BinaryRef="BlockitCA" DllEntry="BlockitGate"
+                  Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="BlockitPurge" BinaryRef="BlockitCA" DllEntry="BlockitPurge"
+                  Execute="commit" Impersonate="no" Return="ignore" />
+    <SetProperty Id="BlockitGate" Value="[INSTALLFOLDER]|[UPGRADINGPRODUCTCODE]"
+                 Before="BlockitGate" Sequence="execute" Condition="REMOVE" />
+    <SetProperty Id="BlockitPurge" Value="[DATAFOLDER]"
+                 Before="BlockitPurge" Sequence="execute" Condition="REMOVE AND NOT UPGRADINGPRODUCTCODE" />
+    <InstallExecuteSequence>
+      <Custom Action="BlockitGate" After="InstallInitialize" Condition="REMOVE" />
+      <Custom Action="BlockitPurge" Before="InstallFinalize" Condition="REMOVE AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

@@ -213,6 +213,7 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "windows",
 ]
 
 [[package]]
@@ -262,6 +263,13 @@ dependencies = [
  "image",
  "serde",
  "serde_json",
+ "windows",
+]
+
+[[package]]
+name = "blockit-msica"
+version = "0.1.0"
+dependencies = [
  "windows",
 ]
 

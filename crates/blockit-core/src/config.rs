@@ -406,6 +406,9 @@ pub struct RemotePairing {
     pub heartbeat_secs: u32,
     /// Short-lived code shown on the device while a partner pairs.
     pub pending_pairing: Option<PairingCode>,
+    /// One-time uninstall token a partner issued (S13 delivers it; S11
+    /// checks it). Only the hash is kept, and it's used up on success.
+    pub uninstall_token: Option<UninstallToken>,
 }
 
 impl Default for RemotePairing {
@@ -419,8 +422,16 @@ impl Default for RemotePairing {
             last_command_seq: 0,
             heartbeat_secs: DEFAULT_HEARTBEAT_SECS,
             pending_pairing: None,
+            uninstall_token: None,
         }
     }
+}
+
+/// A partner's one-time uninstall token: Argon2id hash + expiry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UninstallToken {
+    pub hash: String,
+    pub expires_at_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

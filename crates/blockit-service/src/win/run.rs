@@ -52,6 +52,9 @@ pub struct Ctx {
     /// On stop, tell agents to exit (uninstall). A plain stop leaves them
     /// protecting; they report the gap when the service is back.
     pub shutdown_agents: AtomicBool,
+    /// On stop, take the system protections away too (approved uninstall;
+    /// an update keeps them).
+    pub remove_protection: AtomicBool,
     pub agent_exe: PathBuf,
     pub data: PathBuf,
     /// Change the system (hosts, policies, DNS). `false` only in
@@ -119,6 +122,7 @@ impl Ctx {
             launcher,
             launch,
             shutdown_agents: AtomicBool::new(false),
+            remove_protection: AtomicBool::new(false),
             agent_exe,
             data: data.clone(),
             enforce,
@@ -164,7 +168,30 @@ impl Ctx {
     /// Take the system protections away when stopping: on uninstall, and
     /// when leaving the dev console. A plain service stop leaves them.
     pub fn clear_protection_on_exit(&self) -> bool {
-        self.shutdown_agents.load(Ordering::Relaxed) || self.launcher == Launcher::Console
+        self.remove_protection.load(Ordering::Relaxed) || self.launcher == Launcher::Console
+    }
+
+    /// May the uninstall/update controls stop us (S11)? A valid approval
+    /// ticket, or no password set yet. Refusals are logged.
+    pub fn uninstall_allowed(&self) -> bool {
+        let st = self.lock();
+        let loaded = if st.config_unreadable {
+            Err("unreadable".to_string())
+        } else {
+            Ok(crate::state::Loaded::Config(st.config.clone()))
+        };
+        let ticket = crate::gate::read_ticket(&self.data, &Dpapi);
+        match crate::gate::decide(&loaded, ticket.as_ref(), unix_ms()) {
+            crate::gate::Verdict::Allow(_) => true,
+            crate::gate::Verdict::Refuse(why) => {
+                slog!("uninstall control refused: {why}");
+                st.record(&Record::UninstallRefused {
+                    at_ms: unix_ms(),
+                    by: "service_control".into(),
+                });
+                false
+            }
+        }
     }
 }
 
@@ -723,6 +750,22 @@ fn ui_request(ctx: &Ctx, conn: &mut UiConn, req: UiToService) -> ServiceToUi {
         st.record(r);
     }
     let mut reply = out.reply.unwrap_or(ServiceToUi::Ok);
+    if let Some(t) = &out.uninstall {
+        match crate::gate::write_ticket(&ctx.data, &Dpapi, t) {
+            Ok(()) => slog!(
+                "uninstall approved in the app (via {}) for {} min",
+                t.via,
+                blockit_core::ipc::UNINSTALL_APPROVAL_SECS / 60
+            ),
+            Err(e) => {
+                slog!("couldn't store the uninstall approval: {e}");
+                reply = ServiceToUi::Error {
+                    code: UiErrorCode::Internal,
+                    message: "Couldn't save the approval.".into(),
+                };
+            }
+        }
+    }
     let mut to_agents = Vec::new();
     if let Some(c) = out.new_config {
         match st.commit(*c) {

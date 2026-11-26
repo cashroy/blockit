@@ -1,8 +1,10 @@
-//! Service Control Manager glue, the data folder, and dev install/uninstall.
+//! Service Control Manager glue, the data folder, the MSI's uninstall gate
+//! (`msi-gate`, S11) and dev install/uninstall.
 //!
 //! `install`/`uninstall` here are for development and testing (they need an
-//! elevated prompt). S11's MSI does the real install: service, ACLs on the
-//! install and data folders, and the password/token-gated uninstall.
+//! elevated prompt). The MSI (`installer/`) does the real install: service,
+//! ACLs on the install and data folders, Start menu entry. Both uninstall
+//! paths go through the same gate ([`crate::gate`]).
 
 use crate::slog;
 use crate::win::launch::Launcher;
@@ -24,19 +26,23 @@ use windows::Win32::System::Services::{
     OpenSCManagerW, OpenServiceW, QueryServiceStatus, RegisterServiceCtrlHandlerExW, SC_ACTION,
     SC_ACTION_RESTART, SC_HANDLE, SC_MANAGER_ALL_ACCESS, SERVICE_ACCEPT_SESSIONCHANGE,
     SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_ALL_ACCESS, SERVICE_AUTO_START,
-    SERVICE_CONFIG_DESCRIPTION, SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONTROL_INTERROGATE,
-    SERVICE_CONTROL_SESSIONCHANGE, SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP,
-    SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW, SERVICE_QUERY_STATUS,
-    SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATUS,
-    SERVICE_STATUS_CURRENT_STATE, SERVICE_STATUS_HANDLE, SERVICE_STOP, SERVICE_STOP_PENDING,
-    SERVICE_STOPPED, SERVICE_TABLE_ENTRYW, SERVICE_USER_DEFINED_CONTROL, SERVICE_WIN32_OWN_PROCESS,
+    SERVICE_CHANGE_CONFIG, SERVICE_CONFIG_DESCRIPTION, SERVICE_CONFIG_FAILURE_ACTIONS,
+    SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_SESSIONCHANGE, SERVICE_CONTROL_SHUTDOWN,
+    SERVICE_CONTROL_STOP, SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW,
+    SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATUS,
+    SERVICE_STATUS_CURRENT_STATE, SERVICE_STATUS_HANDLE, SERVICE_STOP_PENDING, SERVICE_STOPPED,
+    SERVICE_TABLE_ENTRYW, SERVICE_USER_DEFINED_CONTROL, SERVICE_WIN32_OWN_PROCESS,
     StartServiceCtrlDispatcherW, StartServiceW,
 };
 use windows::core::{PCWSTR, PWSTR};
 
-/// Custom control: tell agents to exit, then stop (uninstall). Only
-/// callers with `SERVICE_USER_DEFINED_CONTROL` (admins) can send it.
+/// Custom control: tell agents to exit, remove the system protections,
+/// then stop (uninstall). Only callers with `SERVICE_USER_DEFINED_CONTROL`
+/// (admins) can send it, and it's ignored without an approval ticket.
 pub const CONTROL_SHUTDOWN_AGENTS: u32 = 128;
+/// Custom control: tell agents to exit and stop, keeping the protections
+/// (update: the new version takes over). Same approval rule.
+pub const CONTROL_UPGRADE: u32 = 129;
 
 /// Service DACL: Windows' default plus `SERVICE_START` (RP) for interactive
 /// users, so an agent can start a stopped service again (the agent half of
@@ -110,6 +116,9 @@ fn build_ctx(launcher: Launcher, launch: bool, enforce: bool) -> io::Result<Arc<
     let data = data_dir(console);
     crate::log::init(Some(data.join("service.log")), console);
     prepare_data_dir(&data, !console);
+    // An approval is for the uninstall/update that follows it, not for
+    // later (a restart means that one finished or was rolled back).
+    crate::gate::remove_ticket(&data);
     Ok(Arc::new(Ctx::new(
         launcher,
         launch,
@@ -174,10 +183,31 @@ unsafe extern "system" fn handler(
 ) -> u32 {
     let ctx = CTX.get();
     match control {
-        SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN | CONTROL_SHUTDOWN_AGENTS => {
+        SERVICE_CONTROL_STOP
+        | SERVICE_CONTROL_SHUTDOWN
+        | CONTROL_SHUTDOWN_AGENTS
+        | CONTROL_UPGRADE => {
             if let Some(c) = ctx {
-                if control == CONTROL_SHUTDOWN_AGENTS {
+                if control == CONTROL_SHUTDOWN_AGENTS || control == CONTROL_UPGRADE {
+                    if !c.uninstall_allowed() {
+                        return NO_ERROR.0;
+                    }
                     c.shutdown_agents.store(true, Ordering::Relaxed);
+                    c.remove_protection
+                        .store(control == CONTROL_SHUTDOWN_AGENTS, Ordering::Relaxed);
+                    slog!(
+                        "{} control accepted: agents exit, protections {}",
+                        if control == CONTROL_UPGRADE {
+                            "update"
+                        } else {
+                            "uninstall"
+                        },
+                        if control == CONTROL_UPGRADE {
+                            "stay"
+                        } else {
+                            "removed"
+                        }
+                    );
                 }
                 set_status(SERVICE_STOP_PENDING, 10_000);
                 c.stop.set();
@@ -209,6 +239,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut PWSTR) {
         Ok(ctx) => {
             let _ = CTX.set(ctx.clone());
             set_status(SERVICE_RUNNING, 0);
+            ensure_recovery();
             // A panic in the loop must not leave the SCM thinking we run.
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run::run(ctx)));
             if r.is_err() {
@@ -265,6 +296,62 @@ fn open_service(scm: &Sc, access: u32) -> io::Result<Sc> {
         .map_err(win_io)
 }
 
+/// Description + restart after 1, 5, 30 s on a crash. The service sets
+/// this itself at every start (the MSI's failure-actions table is
+/// unreliable); SYSTEM may, through the Administrators entry in the DACL.
+fn set_recovery(svc: &Sc) -> io::Result<()> {
+    let mut desc = wide(
+        "Keeps block it. running: starts its agent in each user session and holds its settings.",
+    );
+    let d = SERVICE_DESCRIPTIONW {
+        lpDescription: PWSTR(desc.as_mut_ptr()),
+    };
+    let mut actions = [
+        SC_ACTION {
+            Type: SC_ACTION_RESTART,
+            Delay: 1000,
+        },
+        SC_ACTION {
+            Type: SC_ACTION_RESTART,
+            Delay: 5000,
+        },
+        SC_ACTION {
+            Type: SC_ACTION_RESTART,
+            Delay: 30_000,
+        },
+    ];
+    let fa = SERVICE_FAILURE_ACTIONSW {
+        dwResetPeriod: 24 * 3600,
+        cActions: actions.len() as u32,
+        lpsaActions: actions.as_mut_ptr(),
+        ..Default::default()
+    };
+    // SAFETY: valid handle; structs live for the calls.
+    unsafe {
+        ChangeServiceConfig2W(
+            svc.0,
+            SERVICE_CONFIG_DESCRIPTION,
+            Some((&d as *const SERVICE_DESCRIPTIONW).cast()),
+        )
+        .map_err(win_io)?;
+        ChangeServiceConfig2W(
+            svc.0,
+            SERVICE_CONFIG_FAILURE_ACTIONS,
+            Some((&fa as *const SERVICE_FAILURE_ACTIONSW).cast()),
+        )
+        .map_err(win_io)
+    }
+}
+
+fn ensure_recovery() {
+    let r = open_scm(windows::Win32::System::Services::SC_MANAGER_CONNECT)
+        .and_then(|scm| open_service(&scm, SERVICE_CHANGE_CONFIG | SERVICE_START))
+        .and_then(|svc| set_recovery(&svc));
+    if let Err(e) = r {
+        slog!("couldn't set the service's restart-on-failure: {e}");
+    }
+}
+
 /// Dev install (elevated): register, set recovery + DACL, start.
 pub fn install() -> io::Result<()> {
     let exe = std::env::current_exe()?;
@@ -305,47 +392,10 @@ pub fn install() -> io::Result<()> {
             Err(win_io(e))
         }
     })?;
-    let mut desc = wide(
-        "Keeps block it. running: starts its agent in each user session and holds its settings.",
-    );
-    let d = SERVICE_DESCRIPTIONW {
-        lpDescription: PWSTR(desc.as_mut_ptr()),
-    };
-    let mut actions = [
-        SC_ACTION {
-            Type: SC_ACTION_RESTART,
-            Delay: 1000,
-        },
-        SC_ACTION {
-            Type: SC_ACTION_RESTART,
-            Delay: 5000,
-        },
-        SC_ACTION {
-            Type: SC_ACTION_RESTART,
-            Delay: 30_000,
-        },
-    ];
-    let fa = SERVICE_FAILURE_ACTIONSW {
-        dwResetPeriod: 24 * 3600,
-        cActions: actions.len() as u32,
-        lpsaActions: actions.as_mut_ptr(),
-        ..Default::default()
-    };
+    set_recovery(&svc)?;
     let sd = SecurityDescriptor::from_sddl(SERVICE_SDDL)?;
     // SAFETY: valid handle; structs live for the calls.
     unsafe {
-        ChangeServiceConfig2W(
-            svc.0,
-            SERVICE_CONFIG_DESCRIPTION,
-            Some((&d as *const SERVICE_DESCRIPTIONW).cast()),
-        )
-        .map_err(win_io)?;
-        ChangeServiceConfig2W(
-            svc.0,
-            SERVICE_CONFIG_FAILURE_ACTIONS,
-            Some((&fa as *const SERVICE_FAILURE_ACTIONSW).cast()),
-        )
-        .map_err(win_io)?;
         windows::Win32::System::Services::SetServiceObjectSecurity(
             svc.0,
             DACL_SECURITY_INFORMATION,
@@ -370,23 +420,110 @@ fn state_of(svc: &Sc) -> Option<SERVICE_STATUS_CURRENT_STATE> {
     Some(st.dwCurrentState)
 }
 
-/// Dev uninstall (elevated): tell agents to exit, stop, delete.
-pub fn uninstall() -> io::Result<()> {
-    let scm = open_scm(SC_MANAGER_ALL_ACCESS)?;
-    let svc = open_service(
-        &scm,
-        SERVICE_STOP
-            | SERVICE_QUERY_STATUS
-            | SERVICE_USER_DEFINED_CONTROL
-            | windows::Win32::Storage::FileSystem::DELETE.0,
-    )?;
+/// Send `control` to the service if it runs, and wait until it stopped.
+/// `Ok(false)` = not installed.
+fn stop_with(control: u32) -> io::Result<bool> {
+    let scm = open_scm(windows::Win32::System::Services::SC_MANAGER_CONNECT)?;
+    let svc = match open_service(&scm, SERVICE_QUERY_STATUS | SERVICE_USER_DEFINED_CONTROL) {
+        Ok(s) => s,
+        // 1060 = not installed.
+        Err(e) if e.raw_os_error() == Some(1060) => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    if state_of(&svc).is_none_or(|s| s == SERVICE_STOPPED) {
+        slog!("service wasn't running");
+        return Ok(true);
+    }
     let mut st = SERVICE_STATUS::default();
-    // SAFETY: valid handle; out-param. Fails harmlessly if not running.
-    let _ = unsafe { ControlService(svc.0, CONTROL_SHUTDOWN_AGENTS, &mut st) };
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while state_of(&svc).is_some_and(|s| s != SERVICE_STOPPED) && Instant::now() < deadline {
+    // SAFETY: valid handle; out-param.
+    unsafe { ControlService(svc.0, control, &mut st) }.map_err(win_io)?;
+    let t0 = Instant::now();
+    let deadline = t0 + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        if state_of(&svc).is_none_or(|s| s == SERVICE_STOPPED) {
+            slog!(
+                "service stopped {} ms after control {control}",
+                t0.elapsed().as_millis()
+            );
+            return Ok(true);
+        }
         std::thread::sleep(Duration::from_millis(200));
     }
+    Err(io::Error::other(
+        "the service didn't stop (was the approval refused?)",
+    ))
+}
+
+/// The uninstall gate (S11), run by the MSI as SYSTEM before anything is
+/// stopped or removed (and by the dev `uninstall`). Checks the approval
+/// ([`crate::gate::decide`]); if allowed, stops the service and its agents
+/// and, unless `upgrade`, removes the hosts block, browser policies and
+/// family DNS (also when the service wasn't running). Returns the exit
+/// code: 0, or [`crate::gate::EXIT_REFUSED`].
+pub fn msi_gate(upgrade: bool) -> io::Result<i32> {
+    use crate::gate::{self, Verdict};
+    use crate::state::{EventLog, Record, SealedConfig, unix_ms};
+    let data = data_dir(false);
+    // Into the service log too: it's where the owner looks.
+    crate::log::init(Some(data.join("service.log")), true);
+    let events = EventLog {
+        path: data.join("events.jsonl"),
+        max_bytes: 1024 * 1024,
+    };
+    let loaded = SealedConfig::new(data.clone(), blockit_core::dpapi::Dpapi).load();
+    let ticket = gate::read_ticket(&data, &blockit_core::dpapi::Dpapi);
+    let what = if upgrade { "update" } else { "uninstall" };
+    match gate::decide(&loaded, ticket.as_ref(), unix_ms()) {
+        Verdict::Refuse(why) => {
+            slog!("{what} refused: {why}");
+            let _ = events.append(&Record::UninstallRefused {
+                at_ms: unix_ms(),
+                by: "installer".into(),
+            });
+            return Ok(gate::EXIT_REFUSED);
+        }
+        Verdict::Allow(why) => slog!("{what} allowed: {why}"),
+    }
+    let _ = events.append(&Record::UninstallStarted {
+        at_ms: unix_ms(),
+        upgrade,
+    });
+    let control = if upgrade {
+        CONTROL_UPGRADE
+    } else {
+        CONTROL_SHUTDOWN_AGENTS
+    };
+    let log_path = data.join("service.log");
+    let log_from = std::fs::metadata(&log_path).map_or(0, |m| m.len());
+    let stopped = stop_with(control);
+    // What the service logged while stopping, for the installer's log (the
+    // data folder, service.log included, is deleted after an uninstall).
+    if let Ok(bytes) = std::fs::read(&log_path) {
+        let new = bytes.get(log_from as usize..).unwrap_or_default();
+        for line in String::from_utf8_lossy(new).lines() {
+            eprintln!("service: {line}");
+        }
+    }
+    stopped?;
+    if !upgrade {
+        // The service cleared them as it stopped; do it again in case it
+        // wasn't running (needs dns_backup.json, still in the data folder).
+        crate::win::enforce::Enforcer::new(true, data.clone()).clear();
+        crate::win::enforce::remove_empty_policy_keys();
+    }
+    Ok(0)
+}
+
+/// Dev uninstall (elevated): the same gate as the MSI, then delete the
+/// service. Leaves the data folder (the MSI removes it).
+pub fn uninstall() -> io::Result<()> {
+    if msi_gate(false)? != 0 {
+        return Err(io::Error::other(
+            "not approved: unlock the block it. app and choose Uninstall first",
+        ));
+    }
+    let scm = open_scm(SC_MANAGER_ALL_ACCESS)?;
+    let svc = open_service(&scm, windows::Win32::Storage::FileSystem::DELETE.0)?;
     // SAFETY: valid handle with DELETE.
     unsafe { DeleteService(svc.0) }.map_err(win_io)?;
     println!("stopped and removed");
