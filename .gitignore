@@ -15,3 +15,7 @@
 /tools/.venv/
 /models/*.dll
 /tools/models/downloads/
+# settings app: copies of design/ made by build.rs, Tauri's generated schemas
+/apps/desktop/ui/theme.css
+/apps/desktop/ui/fonts/
+/apps/desktop/gen/

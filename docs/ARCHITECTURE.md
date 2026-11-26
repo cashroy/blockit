@@ -68,10 +68,20 @@ The Supabase anon key is safe to ship in the website and the app because all acc
 - **Launch**: one agent per logged-on session (`WTSEnumerateSessions` + `WTSQueryUserToken` + `CreateProcessAsUser` on `winsta0\default`, `--managed`), rescanned on session-change notifications and every 15 s.
 - **Mutual watchdog**: service waits on every agent's process handle → restart after 1, 2, 4 … 30 s (reset after 2 min alive; exit code 3 = "restart me", immediate); a connected agent silent for 45 s or one that never connects within 60 s is killed (`0xB10C`) and restarted. Agent: heartbeat every 10 s (answered by a ping), reconnect every 2 s, **starts a stopped service** every 10 s (service DACL grants interactive users `SERVICE_START`, not stop), keeps protecting with its last config meanwhile, and reports `ServiceGap {from, to}` when back. A plain service stop leaves agents running; the dev `uninstall` sends control 128 first so they exit.
 - **What flows**: service → agent: `Welcome`, `Config` (without secrets; pushed again when `config.json` changes), `Ping`, `Shutdown`. Agent → service: `Hello`, `Heartbeat`, `Blocked` (category/source/action/app), `RecallSample`, `RecallImport` (old local counts, once), `ServiceGap`, `Usage` (CPU ppm, working set).
-- **Service data** (`%ProgramData%\blockit`, SYSTEM + Administrators only, owner SYSTEM, protected DACL): `config.json` (plain JSON until S9's DPAPI; a broken file keeps the last good config), `recall.json`, `events.jsonl` (blocks, gaps, agent exits, start/stop; rotated at 1 MB), `service.log` (512 KB). `--console` uses `%LOCALAPPDATA%\blockit\service`.
+- **Service data** (`%ProgramData%\blockit`, SYSTEM + Administrators only, owner SYSTEM, protected DACL): `config.dat` (S9, see "Settings app"), `recall.json`, `events.jsonl` (blocks, gaps, agent exits, start/stop; rotated at 1 MB), `service.log` (512 KB). `--console` uses `%LOCALAPPDATA%\blockit\service`.
 - **Agent log**: a `--managed` agent has no console, so its stderr goes to `%LOCALAPPDATA%\blockit\agent.log` (fresh each start, previous kept as `agent.old.log`; same content as the console, never titles/URLs/screen text). An `agent.verbose` file in that folder turns on `--verbose`.
 - **Capture refused** (access denied at logon or under the lock screen): the agent starts anyway and the scan thread retries every second, logging once and then `capture back`.
 - **RAM rules in the agent**: one heavy lazy model at a time (before the OCR engine loads, a detector unused for 5 s is freed, and vice versa); the block card's Direct2D/DirectWrite objects are trimmed after they're created (~13 MB of start-up pages) and freed with the last card.
+
+## Settings app + password (S9)
+
+- **App** `blockit.exe` (`apps/desktop`, Tauri 2 over WebView2, plain HTML/CSS/JS in `ui/` styled by `design/theme.css`). No tray, no autostart, stores nothing: every read/write is a pipe request to the service, and closing the window ends the process. It only trusts a pipe server in session 0 (or the dev `blockit-service.exe` next to it), so a squatted pipe can't collect the password.
+- **Protocol 3**: the service tells agents from the app by the first message (`AgentToService::Hello` vs `UiToService::Hello`). Any interactive user may connect as the app (pipe ACL); the **password is the gate**, checked in the service (`blockit-service/src/ui.rs`). At most 4 app connections; idle ones close after 30 min.
+- **Rules**: until a password exists only `GetStatus` and `SetupPassword` work; `SetupPassword` is refused once one exists, **and when the stored config can't be read** (so corrupting `config.dat` never re-opens first-run setup). Config/pause/password changes need an unlocked connection; it relocks after 5 min without a request (the app also locks itself after 5 idle minutes), on `Lock`, or when it closes. Wrong passwords: 5 free tries shared by all connections, then 30 s doubling to 15 min. `SetConfig` keeps the service's own `security` (hash) and `remote` (pairing). Pause: 1–60 min, sent to agents (and to agents that connect later); agents drop every cover and verdict while paused and expire it themselves; a service restart ends a pause.
+- **Password**: Argon2id (m = 19 MiB, t = 2, p = 1), ~25 ms per hash; only the hash is stored, it never leaves the service.
+- **Config at rest**: `config.dat` = `BLOCKIT1` + a DPAPI blob sealed with the **service account's** key (SYSTEM), plus a fixed entropy, so only SYSTEM can unseal it (a machine-scope blob could be unsealed by any process that can read the file). The previous good copy is kept as `config.dat.bak`; an unreadable current file falls back to it. A plain `config.json` in the data folder is imported (then deleted) only when no sealed config exists yet (S8 upgrade) or in `--console` dev mode; otherwise it is ignored and logged.
+- **Logged** (`events.jsonl`): `password_set`, `password_changed`, `unlock_failed` (with the miss count), `settings_changed` (section names only), `paused`, `resumed`. S13 sends these to partners.
+- **Admins**: an administrator can still stop/replace the service or become SYSTEM; that's S11's job (uninstall gate, service DACL) plus S13's tamper alerts, not the password's.
 
 ## Detection cascade (agent)
 
@@ -127,7 +137,7 @@ crates/
   blockit-service/   binary: service, enforcement, sync, watchdog, uninstall gate
   blockit-cloud/     Supabase client (auth, heartbeat, commands, reports)
 apps/
-  desktop/           Tauri settings app (uses design/theme.css)
+  desktop/           Tauri settings app, blockit.exe (uses design/theme.css)
   partner-web/       static partner dashboard (GitHub Pages)
 models/              ONNX models + MODELS.md (source, license, hash)
 tools/               model conversion / eval scripts (Python)

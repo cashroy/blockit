@@ -1,7 +1,8 @@
 //! blockit-service: the Windows service (SYSTEM, session 0). Starts the
 //! agent in every logged-on user session and restarts it if it dies or
 //! hangs; owns the config (sent to agents over the named pipe), the recall
-//! counts and the local event log. Later: password/DPAPI (S9), DNS and
+//! counts and the local event log; serves the settings app (password, sealed
+//! config, pause; S9). Later: DNS and
 //! browser policies (S10), Supabase sync (S13), uninstall gate (S11).
 //!
 //! Usage:

@@ -1,7 +1,7 @@
 //! Configuration schema.
 //!
 //! The service owns the config and stores it DPAPI-sealed (S9); everything else
-//! receives copies over IPC. The format is JSON via serde. Every struct uses
+//! receives copies over IPC (the settings app edits it through the service). The format is JSON via serde. Every struct uses
 //! `#[serde(default)]` so older files load after fields are added; bump
 //! [`CONFIG_VERSION`] only for changes that need a migration.
 

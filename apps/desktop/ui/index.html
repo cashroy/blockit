@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>block it.</title>
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="app.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <!-- Shown while the app is locked, being set up, or can't reach the service. -->
+  <main id="gate" class="gate" hidden>
+    <section class="gate-card">
+      <div class="brand gate-brand">block it<span class="dot">.</span></div>
+
+      <div id="gate-busy" class="gate-view">
+        <h1>Connecting<span class="red">.</span></h1>
+        <p class="muted">Talking to the block it. service.</p>
+      </div>
+
+      <form id="gate-unlock" class="gate-view" hidden autocomplete="off">
+        <span class="eyebrow">Settings</span>
+        <h1>Locked<span class="red">.</span></h1>
+        <p class="muted">Enter your block it. password to change settings.</p>
+        <label class="field">
+          <span>Password</span>
+          <input id="unlock-pw" type="password" required autofocus>
+        </label>
+        <p class="error" id="unlock-error" role="alert"></p>
+        <button class="btn primary wide" type="submit">Unlock</button>
+      </form>
+
+      <form id="gate-setup" class="gate-view" hidden autocomplete="off">
+        <span class="eyebrow">First run</span>
+        <h1>Set up block it<span class="red">.</span></h1>
+        <p class="muted">Who is this device protecting?</p>
+        <div class="choices" role="radiogroup" aria-label="Mode">
+          <label class="choice">
+            <input type="radio" name="setup-mode" value="self" checked>
+            <strong>Myself</strong>
+            <span>I'm protecting myself. A partner can help later.</span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="setup-mode" value="parent">
+            <strong>My child</strong>
+            <span>Starts at Strict. Keep the password to yourself.</span>
+          </label>
+        </div>
+        <label class="field">
+          <span>Password</span>
+          <input id="setup-pw" type="password" required minlength="6">
+        </label>
+        <label class="field">
+          <span>Password again</span>
+          <input id="setup-pw2" type="password" required minlength="6">
+        </label>
+        <p class="hint">At least 6 characters. You'll need it to change settings or pause.</p>
+        <p class="error" id="setup-error" role="alert"></p>
+        <button class="btn primary wide" type="submit">Set password</button>
+      </form>
+
+      <div id="gate-down" class="gate-view" hidden>
+        <span class="eyebrow">Service</span>
+        <h1>Can't connect<span class="red">.</span></h1>
+        <p class="muted" id="down-message"></p>
+        <button class="btn primary wide" id="retry" type="button">Try again</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- The settings, once unlocked. -->
+  <div id="app" class="shell" hidden>
+    <nav class="side" aria-label="Settings">
+      <div class="brand side-brand">block it<span class="dot">.</span></div>
+      <ul id="nav"></ul>
+      <button class="btn small ghost" id="lock" type="button">Lock</button>
+    </nav>
+    <main class="page" id="page" tabindex="-1"></main>
+    <div class="savebar" id="savebar" hidden>
+      <span><strong>Unsaved changes</strong></span>
+      <span class="savebar-msg" id="save-msg" role="status"></span>
+      <button class="btn small ghost-light" id="discard" type="button">Discard</button>
+      <button class="btn small light" id="save" type="button">Save</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>
