@@ -105,17 +105,24 @@ fn prepare_data_dir(dir: &Path, secure: bool) {
     }
 }
 
-fn build_ctx(launcher: Launcher, launch: bool) -> io::Result<Arc<Ctx>> {
+fn build_ctx(launcher: Launcher, launch: bool, enforce: bool) -> io::Result<Arc<Ctx>> {
     let console = launcher == Launcher::Console;
     let data = data_dir(console);
     crate::log::init(Some(data.join("service.log")), console);
     prepare_data_dir(&data, !console);
-    Ok(Arc::new(Ctx::new(launcher, launch, agent_exe()?, data)?))
+    Ok(Arc::new(Ctx::new(
+        launcher,
+        launch,
+        enforce,
+        agent_exe()?,
+        data,
+    )?))
 }
 
-/// `--console [--no-launch]`: run in this console until Ctrl+C.
-pub fn run_console(launch: bool) -> io::Result<()> {
-    let ctx = build_ctx(Launcher::Console, launch)?;
+/// `--console [--no-launch] [--enforce]`: run in this console until
+/// Ctrl+C. System protections are a preview unless `enforce` (elevated).
+pub fn run_console(launch: bool, enforce: bool) -> io::Result<()> {
+    let ctx = build_ctx(Launcher::Console, launch, enforce)?;
     let _ = CTX.set(ctx.clone());
     unsafe extern "system" fn on_ctrl(_: u32) -> windows::core::BOOL {
         if let Some(c) = CTX.get() {
@@ -198,7 +205,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut PWSTR) {
     };
     STATUS.store(h.0 as usize, Ordering::Relaxed);
     set_status(SERVICE_START_PENDING, 5000);
-    match build_ctx(Launcher::Service, true) {
+    match build_ctx(Launcher::Service, true, true) {
         Ok(ctx) => {
             let _ = CTX.set(ctx.clone());
             set_status(SERVICE_RUNNING, 0);

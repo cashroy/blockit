@@ -451,13 +451,14 @@ function system() {
   const pr = draft.protection;
   return h("div", { class: "stack" },
     head("System", "System", "Locks around the browser so the filter can't be stepped around."),
-    h("section", { class: "panel soon" },
-      h("h3", {}, "Coming next ", h("span", { class: "tag red" }, "Not enforced yet")),
-      h("p", { class: "muted" }, "These are saved now. block it. starts applying them in the next update."),
-      row("SafeSearch", "Force SafeSearch on Google, Bing, DuckDuckGo and YouTube.", toggle(() => pr.safe_search, (v) => (pr.safe_search = v))),
-      row("Family DNS", "Use a family-safe DNS service for the whole device.", toggle(() => pr.family_dns, (v) => (pr.family_dns = v))),
+    panel("Search and DNS",
+      row("SafeSearch", "Force SafeSearch on Google, Bing, DuckDuckGo and YouTube (YouTube is strict on Strict, moderate otherwise).", toggle(() => pr.safe_search, (v) => (pr.safe_search = v))),
+      row("Family DNS", "Use Cloudflare for Families (1.1.1.3) for the whole device. Turning it off puts your old DNS back.", toggle(() => pr.family_dns, (v) => (pr.family_dns = v)))),
+    panel("Browsers",
       row("Turn off secure DNS in browsers", "Browsers' own DNS would skip the checks above.", toggle(() => pr.disable_browser_doh, (v) => (pr.disable_browser_doh = v))),
-      row("Block private windows", "No incognito or InPrivate windows.", toggle(() => pr.block_incognito, (v) => (pr.block_incognito = v)))));
+      row("Block private windows", "No incognito, InPrivate or private windows.", toggle(() => pr.block_incognito, (v) => (pr.block_incognito = v))),
+      h("p", { class: "hint" }, "Works in Chrome, Edge, Brave and Firefox. They'll say they're \"managed by your organization\": that's block it. A browser that was already open may need a restart."),
+      h("p", { class: "hint" }, "If any of these are changed outside block it., they're put back within seconds.")));
 }
 
 function reporting() {

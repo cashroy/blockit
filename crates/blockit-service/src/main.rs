@@ -2,22 +2,27 @@
 //! agent in every logged-on user session and restarts it if it dies or
 //! hangs; owns the config (sent to agents over the named pipe), the recall
 //! counts and the local event log; serves the settings app (password, sealed
-//! config, pause; S9). Later: DNS and
-//! browser policies (S10), Supabase sync (S13), uninstall gate (S11).
+//! config, pause; S9); keeps SafeSearch in the hosts file, browser
+//! policies and family DNS in place (S10, `protect` + `win::enforce`).
+//! Later: Supabase sync (S13), uninstall gate (S11).
 //!
 //! Usage:
 //!   blockit-service                    run as the service (the SCM starts it)
-//!   blockit-service --console [--no-launch]
+//!   blockit-service --console [--no-launch] [--enforce]
 //!                                      run in this console until Ctrl+C,
 //!                                      data in %LOCALAPPDATA%\blockit\service;
 //!                                      starts the agent in this session, or
 //!                                      with --no-launch accepts an agent you
-//!                                      start yourself
+//!                                      start yourself; system protections
+//!                                      are only previewed (files in the data
+//!                                      folder) unless --enforce (elevated),
+//!                                      and removed again on Ctrl+C
 //!   blockit-service install | uninstall | start
 //!                                      dev helpers (elevated); the MSI does
 //!                                      the real install in S11
 
 pub mod log;
+pub mod protect;
 pub mod state;
 pub mod ui;
 #[cfg(windows)]
@@ -28,7 +33,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |f: &str| args.iter().any(|a| a == f);
     let r = match args.first().map(String::as_str) {
-        Some("--console") => win::svc::run_console(!has("--no-launch")),
+        Some("--console") => win::svc::run_console(!has("--no-launch"), has("--enforce")),
         Some("install") => win::svc::install(),
         Some("uninstall") => win::svc::uninstall(),
         Some("start") => win::svc::start(),

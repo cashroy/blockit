@@ -15,7 +15,7 @@ use crate::state::{
 };
 use crate::ui::{UiConn, UiState};
 use crate::win::launch::{Child, KILLED_HUNG, Launcher, adopt, running_agents};
-use blockit_core::config::Config;
+use blockit_core::config::{Config, Protection, Strictness};
 use blockit_core::dpapi::Dpapi;
 use blockit_core::ipc::{
     AGENT_EXIT_RESTART, AgentToService, PIPE_NAME, PROTOCOL_VERSION, ServiceToAgent, ServiceToUi,
@@ -53,6 +53,12 @@ pub struct Ctx {
     /// protecting; they report the gap when the service is back.
     pub shutdown_agents: AtomicBool,
     pub agent_exe: PathBuf,
+    pub data: PathBuf,
+    /// Change the system (hosts, policies, DNS). `false` only in
+    /// `--console` without `--enforce` (preview files instead).
+    pub enforce: bool,
+    /// The config changed: re-check the system protections now.
+    pub protect_wake: Event,
     state: Mutex<State>,
 }
 
@@ -89,6 +95,7 @@ impl Ctx {
     pub fn new(
         launcher: Launcher,
         launch: bool,
+        enforce: bool,
         agent_exe: PathBuf,
         data: PathBuf,
     ) -> std::io::Result<Self> {
@@ -113,6 +120,9 @@ impl Ctx {
             launch,
             shutdown_agents: AtomicBool::new(false),
             agent_exe,
+            data: data.clone(),
+            enforce,
+            protect_wake: Event::new()?,
             state: Mutex::new(State {
                 config,
                 store,
@@ -134,6 +144,27 @@ impl Ctx {
     fn lock(&self) -> MutexGuard<'_, State> {
         // A panicking connection thread must not stop enforcement.
         self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The protection section in force, and the strictness right now
+    /// (schedules can raise it; YouTube follows it).
+    pub fn protection(&self) -> (Protection, Strictness) {
+        let (day, minute) = crate::win::svc::local_clock();
+        let st = self.lock();
+        (
+            st.config.protection,
+            st.config.effective_strictness(day, minute),
+        )
+    }
+
+    pub fn record(&self, r: &Record) {
+        self.lock().record(r);
+    }
+
+    /// Take the system protections away when stopping: on uninstall, and
+    /// when leaving the dev console. A plain service stop leaves them.
+    pub fn clear_protection_on_exit(&self) -> bool {
+        self.shutdown_agents.load(Ordering::Relaxed) || self.launcher == Launcher::Console
     }
 }
 
@@ -200,6 +231,13 @@ pub fn run(ctx: Arc<Ctx>) {
             .spawn(move || accept_loop(ctx))
             .ok()
     };
+    let protect = {
+        let ctx = ctx.clone();
+        std::thread::Builder::new()
+            .name("protect".into())
+            .spawn(move || crate::win::enforce::run(ctx))
+            .ok()
+    };
     if ctx.launch {
         adopt_running(&ctx);
     }
@@ -240,6 +278,9 @@ pub fn run(ctx: Arc<Ctx>) {
         }
     }
     stop_agents(&ctx);
+    if let Some(t) = protect {
+        let _ = t.join();
+    }
     ctx.lock().record(&Record::ServiceStop { at_ms: unix_ms() });
     if let Some(t) = acc {
         let _ = t.join();
@@ -392,6 +433,7 @@ fn reload_config(ctx: &Ctx) {
     }
     st.store.imported();
     slog!("imported config.json (now sealed in config.dat); sending it to agents");
+    ctx.protect_wake.set();
     let msg = config_msg(&st.config);
     let pipes = st.agent_pipes();
     drop(st);
@@ -687,6 +729,7 @@ fn ui_request(ctx: &Ctx, conn: &mut UiConn, req: UiToService) -> ServiceToUi {
             Ok(()) => {
                 slog!("settings saved from the app; sending them to agents");
                 to_agents.push(config_msg(&st.config));
+                ctx.protect_wake.set();
             }
             Err(e) => {
                 slog!("couldn't store settings: {e}");

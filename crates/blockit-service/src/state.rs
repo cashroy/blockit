@@ -397,6 +397,12 @@ pub enum Record {
     Resumed {
         at_ms: i64,
     },
+    /// A system protection (`hosts`, `browser_policies`, `dns`) was
+    /// changed outside block it. and put back (S10).
+    ProtectionRestored {
+        at_ms: i64,
+        part: String,
+    },
 }
 
 /// Append-only JSON-lines log, rotated to `*.1.jsonl` at `max_bytes`.
