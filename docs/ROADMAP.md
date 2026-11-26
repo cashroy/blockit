@@ -122,13 +122,14 @@ eleaselockit-agent.exe --capture-check` should print `PASS` (control: un-exclud
 - ☐ **S11 Installer + uninstall gate**: MSI, ACLs, service DACL, password/token uninstall.
 
 ## Phase 3 — Accounts & remote
-- ☐ **S12 Supabase schema + auth**: tables, RLS policies, device registration, pairing code.
+- ☐ **S12 Supabase schema + auth**: tables, RLS policies, device registration, pairing code. Include a `quotes` table (partner-written card quotes, see S15).
 - ☐ **S13 Remote commands + heartbeats**: realtime/poll, signed one-time commands, tamper alerts.
-- ☐ **S14 Website + partner dashboard**: static site on Cloudflare Pages (landing page + login + dashboard), phone-friendly, house style, approve/deny unblock requests, pause, uninstall token. Self mode and Parent mode wording. **Installable PWA** (manifest, service worker, offline queue).
+- ☐ **S14 Website + partner dashboard**: static site on Cloudflare Pages (landing page + login + dashboard), phone-friendly, house style, approve/deny unblock requests, pause, uninstall token, **add/edit/delete card quotes** (text + author). Self mode and Parent mode wording. **Installable PWA** (manifest, service worker, offline queue).
 - ☐ **S14b Web app lock + push**: WebAuthn passkeys (Face ID / Touch ID / fingerprint), PIN fallback with server-side check + lockout, fresh biometric check on sensitive actions (Edge Function verify), Web Push for unblock requests and tamper alerts.
 
 ## Phase 4 — Polish & extras
-- ☐ **S15 Streaks + urge support screen**, stats page, weekly report to partner.
+- ☐ **S15 Streaks + urge support screen**, stats page, weekly report to partner, **quotes on the block card**.
+  > **Owner request (2026-11-26): a quote on every block card.** Shown as `"…" — Author`. A large built-in pack (hundreds+, short, encouraging, no religious/political slant unless the owner says so; public-domain or clearly attributed) embedded in the agent like the lists. Parents/partners add their own on the dashboard (S14); they sync to the device and are cached in the config, so they work offline. When any partner quotes exist, **50% of cards show a partner quote**, otherwise a built-in one; don't repeat the last few. Cap length (≈200 chars) so the card layout holds. Self mode with no partner: the user can add their own in the settings app (S9 page can be stubbed). Budget: the pack is text only, keep it under ~100 KB.
 - ☐ **S16 Own small model**: fine-tune MobileNetV4-small (teacher-labelled), eval vs v1, swap if better.
 - ☐ **S17 Release** (only when you say so): make repo public, SignPath signing, auto-update, link from cashroy.github.io, docs.
 
@@ -155,6 +156,7 @@ eleaselockit-agent.exe --capture-check` should print `PASS` (control: un-exclud
 - Game mode + battery mode
 - Tamper alerts when a device goes silent
 - SafeSearch + family DNS + browser DoH/incognito lockdown
+- Quotes on the block card: big built-in pack + partner-written ones (50% chance when present)
 - Streak counter + "urge" screen (breathing timer, reasons you wrote, call-partner button)
 - Weekly partner summary (counts only, never images)
 - "False block" report to improve lists locally
