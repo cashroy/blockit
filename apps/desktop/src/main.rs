@@ -72,22 +72,69 @@ fn installed_product_code() -> Option<String> {
     ok.then_some(code)
 }
 
+/// Started by Windows' "Uninstall" (Settings > Apps): the installer points
+/// the Apps entry at `blockit.exe --uninstall`, so people land on the
+/// password form instead of a raw msiexec that would only refuse.
+#[cfg(windows)]
+#[tauri::command]
+fn launched_for_uninstall() -> bool {
+    std::env::args().skip(1).any(|a| a == "--uninstall")
+}
+
 /// Start the installer's uninstall (the service approved it a moment ago)
-/// and close, so the app's own files aren't in use. msiexec asks for an
-/// administrator's OK itself.
+/// and close, so the app's own files aren't in use.
+///
+/// Elevated (`runas`: Windows asks for an administrator's OK here, so a
+/// "No" is reported in the app) and `/passive`: a progress bar, no modal
+/// dialogs. With a full UI, Windows Installer's files-in-use check lists the
+/// agents and stops for Retry/Ignore before the gate (which stops them
+/// itself) has run.
 #[cfg(windows)]
 #[tauri::command]
 fn run_uninstaller(app: tauri::AppHandle) -> Result<(), String> {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED};
+    use windows::Win32::UI::Shell::{
+        SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{HSTRING, PCWSTR};
+
     let code = installed_product_code().ok_or(
         "Approved for 10 minutes, but this copy wasn't installed with the block it. installer. \
          Run `blockit-service uninstall` as an administrator instead.",
     )?;
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let msiexec = std::path::Path::new(&root).join(r"System32\msiexec.exe");
-    std::process::Command::new(msiexec)
-        .args(["/x", &code])
-        .spawn()
-        .map_err(|e| format!("Couldn't start the uninstaller: {e}"))?;
+    let system32 = std::path::Path::new(&root).join("System32");
+    let msiexec = HSTRING::from(system32.join("msiexec.exe").as_os_str());
+    // Not the app's own working folder (the Start menu entry starts it in
+    // the install folder): msiexec holding it open left it behind, empty.
+    let dir = HSTRING::from(system32.as_os_str());
+    let params = HSTRING::from(format!("/x {code} /passive /norestart"));
+    let verb = HSTRING::from("runas");
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(msiexec.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        lpDirectory: PCWSTR(dir.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: `info` is filled in and its strings outlive the call.
+    if let Err(e) = unsafe { ShellExecuteExW(&mut info) } {
+        return Err(if e.code() == ERROR_CANCELLED.to_hresult() {
+            "Windows didn't get an administrator's OK, so nothing was removed. \
+             The approval lasts 10 minutes: try again."
+                .into()
+        } else {
+            format!("Couldn't start the uninstaller: {e}")
+        });
+    }
+    if !info.hProcess.is_invalid() {
+        // SAFETY: the handle came from ShellExecuteExW and is closed once.
+        let _ = unsafe { CloseHandle(info.hProcess) };
+    }
     app.exit(0);
     Ok(())
 }
@@ -96,7 +143,11 @@ fn run_uninstaller(app: tauri::AppHandle) -> Result<(), String> {
 fn main() {
     let r = tauri::Builder::default()
         .manage(link::Link::default())
-        .invoke_handler(tauri::generate_handler![service, run_uninstaller])
+        .invoke_handler(tauri::generate_handler![
+            service,
+            run_uninstaller,
+            launched_for_uninstall
+        ])
         .run(tauri::generate_context!());
     if let Err(e) = r {
         eprintln!("blockit: {e}");

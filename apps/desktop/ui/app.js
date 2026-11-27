@@ -69,9 +69,9 @@ function toast(text, bad) {
 function showGate(view) {
   $("app").hidden = true;
   $("gate").hidden = false;
-  for (const v of ["busy", "unlock", "token", "setup", "down"]) $("gate-" + v).hidden = v !== view;
+  for (const v of ["busy", "unlock", "token", "setup", "down", "remove"]) $("gate-" + v).hidden = v !== view;
   clearInterval(statusTimer);
-  const focus = { unlock: "unlock-pw", setup: "setup-pw", token: "token-input" }[view];
+  const focus = { unlock: "unlock-pw", setup: "setup-pw", token: "token-input", remove: "remove-pw" }[view];
   if (focus) setTimeout(() => $(focus).focus(), 30);
 }
 
@@ -83,9 +83,32 @@ async function start() {
     return showGate("down");
   }
   status = strip(r);
+  if (await forUninstall()) {
+    // No password yet: nothing to confirm (the service approves it freely).
+    const free = !status.password_set;
+    $("remove-pw").closest("label").hidden = free;
+    $("remove-pw").required = !free;
+    $("remove-token").hidden = free;
+    $("remove-confirm").textContent = free
+      ? "No password is set yet, so no password is needed."
+      : "Type your password to confirm.";
+    return showGate("remove");
+  }
   if (!status.password_set) return showGate("setup");
   if (!status.unlocked) return showGate("unlock");
   await openApp();
+}
+
+// Opened by Windows' Uninstall (blockit.exe --uninstall): ask once, at the
+// first start, then behave like a normal launch ("Keep block it.").
+async function forUninstall() {
+  if (forUninstall.asked) return false;
+  forUninstall.asked = true;
+  try {
+    return !!(window.__TAURI__ && await window.__TAURI__.core.invoke("launched_for_uninstall"));
+  } catch {
+    return false;
+  }
 }
 
 async function openApp() {
@@ -216,6 +239,26 @@ $("gate-token").addEventListener("submit", async (e) => {
     return input.focus();
   }
   input.value = "";
+  const problem = await startUninstaller();
+  err.textContent = problem || "";
+});
+
+$("remove-token").addEventListener("click", () => { $("token-error").textContent = ""; showGate("token"); });
+$("remove-cancel").addEventListener("click", start);
+$("gate-remove").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = $("remove-pw");
+  const err = $("remove-error");
+  const btn = e.submitter || e.target.querySelector("button[type=submit]");
+  btn.disabled = true;
+  const r = await approveUninstall({ with: "password", password: input.value });
+  input.value = "";
+  btn.disabled = false;
+  if (isErr(r)) {
+    if (r.code === "internal") return handleError(r);
+    err.textContent = r.message;
+    return input.focus();
+  }
   const problem = await startUninstaller();
   err.textContent = problem || "";
 });

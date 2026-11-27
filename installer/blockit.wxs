@@ -47,12 +47,17 @@
     <Property Id="ARPNOMODIFY" Value="1" />
     <Property Id="ARPNOREPAIR" Value="1" />
     <Property Id="ARPCOMMENTS" Value="Removing it needs the block it. password (Password page in the app)." />
+    <!-- Hidden from Settings > Apps: the App component adds the entry. -->
+    <Property Id="ARPSYSTEMCOMPONENT" Value="1" />
 
-    <!-- No Restart Manager: it stops the service and agents in
-         InstallValidate, before the gate has checked anything (a refused
-         uninstall would still turn protection off for a moment). The gate
-         stops them itself, before any file is removed. -->
-    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <!-- Restart Manager may only detect, never shut down: with full RM it
+         stops the service and agents in InstallValidate, before the gate has
+         checked anything (a refused uninstall would still turn protection off
+         for a moment). The gate stops them itself, before any file is
+         removed. Not "Disable": the legacy files-in-use check matches by file
+         name, so every process with System32's msvcp140.dll loaded counts as
+         holding our app-local copy (~14 s scan, false "close these apps"). -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="DisableShutdown" />
 
     <Launch Condition="Installed OR VersionNT64" Message="block it. needs 64-bit Windows 10 or later." />
 
@@ -119,6 +124,23 @@
           Description="block it. settings"
           Target="[#AppExe]"
           WorkingDirectory="INSTALLFOLDER" />
+      <!-- The Settings > Apps entry. Windows Installer's own one is hidden
+           (ARPSYSTEMCOMPONENT): its Uninstall runs msiexec with a full UI,
+           which stops at a files-in-use box (the agents) before the gate
+           even says no. This one opens the app's password form; the app
+           then runs msiexec /passive. A direct msiexec /x is still gated. -->
+      <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\blockit">
+        <RegistryValue Name="DisplayName" Type="string" Value="block it." />
+        <RegistryValue Name="DisplayVersion" Type="string" Value="$(var.Version)" />
+        <RegistryValue Name="Publisher" Type="string" Value="block it." />
+        <RegistryValue Name="DisplayIcon" Type="string" Value="[#AppExe],0" />
+        <RegistryValue Name="InstallLocation" Type="string" Value="[INSTALLFOLDER]" />
+        <RegistryValue Name="UninstallString" Type="string" Value="&quot;[#AppExe]&quot; --uninstall" />
+        <RegistryValue Name="Comments" Type="string" Value="Removing it needs the block it. password." />
+        <RegistryValue Name="EstimatedSize" Type="integer" Value="60000" />
+        <RegistryValue Name="NoModify" Type="integer" Value="1" />
+        <RegistryValue Name="NoRepair" Type="integer" Value="1" />
+      </RegistryKey>
     </Component>
 
     <Component Id="DataFolder" Directory="DATAFOLDER">

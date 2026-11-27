@@ -45,6 +45,21 @@
         <button class="textlink" id="token-back" type="button">Back</button>
       </form>
 
+      <!-- Opened by Windows' Uninstall (Settings > Apps): blockit.exe --uninstall. -->
+      <form id="gate-remove" class="gate-view" hidden autocomplete="off">
+        <span class="eyebrow">Uninstall</span>
+        <h1>Remove block it<span class="red">.</span></h1>
+        <p class="muted">This removes block it. and what it changed on this PC: SafeSearch, the browser locks and family DNS. <span id="remove-confirm">Type your password to confirm.</span> Windows will then ask for an administrator's OK.</p>
+        <label class="field">
+          <span>Password</span>
+          <input id="remove-pw" type="password" required>
+        </label>
+        <p class="error" id="remove-error" role="alert"></p>
+        <button class="btn primary wide" type="submit">Uninstall block it.</button>
+        <button class="textlink" id="remove-token" type="button">Forgot it? Use a token from your partner</button>
+        <button class="textlink" id="remove-cancel" type="button">Keep block it.</button>
+      </form>
+
       <form id="gate-setup" class="gate-view" hidden autocomplete="off">
         <span class="eyebrow">First run</span>
         <h1>Set up block it<span class="red">.</span></h1>
