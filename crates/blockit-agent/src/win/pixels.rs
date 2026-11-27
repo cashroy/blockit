@@ -545,7 +545,20 @@ impl<'a> Scan<'a> {
                 if t0 >= due
                     && let Some(sc) = scanner.as_mut()
                 {
-                    next_game_check = Some(t0 + game_check_every(self.shared.strictness()));
+                    // Covered because of text: re-read soon, so the card
+                    // goes once the text is gone (not 2 × 20 s later).
+                    let covered = self
+                        .shared
+                        .ocr_windows
+                        .lock()
+                        .is_ok_and(|v| v.contains(&game.0));
+                    next_game_check = Some(
+                        t0 + if covered {
+                            OCR_RESCAN
+                        } else {
+                            game_check_every(self.shared.strictness())
+                        },
+                    );
                     self.shared
                         .stats
                         .game_checks
@@ -565,12 +578,14 @@ impl<'a> Scan<'a> {
                         super::trim_working_set();
                     }
                     match r {
-                        Ok(obs) if !obs.is_empty() => {
-                            if !self.send(ScanMsg::Pixels(obs)) {
+                        Ok((obs, text)) => {
+                            if !obs.is_empty() && !self.send(ScanMsg::Pixels(obs)) {
+                                return;
+                            }
+                            if !text.is_empty() && !self.send(ScanMsg::Text(text)) {
                                 return;
                             }
                         }
-                        Ok(_) => {}
                         Err(e) => eprintln!("blockit-agent: game check: {e}"),
                     }
                 }
@@ -818,14 +833,14 @@ impl<'a> Scan<'a> {
         cap: &mut DxgiCapture,
         game: WindowId,
         t: &Thresholds,
-    ) -> Result<Vec<PixelObs>, String> {
+    ) -> Result<(Vec<PixelObs>, Vec<TextObs>), String> {
         let hwnd = HWND(game.0 as usize as *mut _);
         let Some(r) = window_rect(hwnd) else {
-            return Ok(Vec::new());
+            return Ok(Default::default());
         };
         let (x, y) = centre(r);
         let Some(id) = cap.monitor_at(x, y) else {
-            return Ok(Vec::new());
+            return Ok(Default::default());
         };
         let mut result = None;
         for _ in 0..6 {
@@ -858,17 +873,44 @@ impl<'a> Scan<'a> {
             }
         }
         let mut obs = Vec::new();
+        let mut text = Vec::new();
         if let Some((s, map)) = result {
             self.observe(&s, map, t, &mut obs);
+            // The model alone never blocks a game (the agent ignores its
+            // verdicts there): a flagged frame, or a game already covered
+            // because of text, is read by OCR and the text decides.
+            let flagged = obs.iter().any(|o| o.verdict != CropVerdict::Clean);
+            let covered = self
+                .shared
+                .ocr_windows
+                .lock()
+                .is_ok_and(|v| v.contains(&game.0));
+            if (flagged || covered) && !self.ocr_failed {
+                let pid = windows_z()
+                    .iter()
+                    .find(|x| x.hwnd == hwnd)
+                    .map_or(0, |x| x.pid);
+                text = self.ocr_read(cap, vec![(game, pid, r)], Instant::now());
+                if self.shared.verbose.load(Ordering::Relaxed) {
+                    eprintln!(
+                        "[{}] game check OCR (flagged {flagged}, covered {covered}): {}",
+                        crate::now_ms(),
+                        if text.iter().any(|t| t.explicit) {
+                            "explicit"
+                        } else {
+                            "clean"
+                        }
+                    );
+                }
+            }
         }
-        Ok(obs)
+        Ok((obs, text))
     }
 
     /// OCR settled regions (≤ 1 pass per [`OCR_EVERY`]) and re-read
     /// OCR-blocked windows.
     fn ocr_tick(&mut self, cap: &mut DxgiCapture, now: Instant) -> Vec<TextObs> {
         let every = OCR_EVERY * (1 + self.shared.battery.load(Ordering::Relaxed) as u32);
-        let mut out = Vec::new();
         let rescan: Vec<u64> = if now.duration_since(self.last_ocr_rescan) >= OCR_RESCAN {
             self.shared
                 .ocr_windows
@@ -884,7 +926,7 @@ impl<'a> Scan<'a> {
                 .iter()
                 .any(|c| now.duration_since(c.changed) >= OCR_SETTLE);
         if !settled && rescan.is_empty() {
-            return out;
+            return Vec::new();
         }
         let wins = windows_z();
         // (window, exe, rect) jobs.
@@ -926,6 +968,19 @@ impl<'a> Scan<'a> {
                 jobs.push((id, w.pid, c.screen));
             }
         }
+        jobs.truncate(OCR_MAX_REGIONS + rescan.len().min(OCR_MAX_REGIONS));
+        self.ocr_read(cap, jobs, now)
+    }
+
+    /// OCR these (window, pid, screen rect) regions of the current frame
+    /// and score the text per window.
+    fn ocr_read(
+        &mut self,
+        cap: &mut DxgiCapture,
+        jobs: Vec<(WindowId, u32, Rect)>,
+        now: Instant,
+    ) -> Vec<TextObs> {
+        let mut out = Vec::new();
         let mut texts: Vec<(WindowId, String, String)> = Vec::new();
         let mut regions = 0;
         let mut tiles_left = OCR_MAX_TILES;
@@ -935,7 +990,6 @@ impl<'a> Scan<'a> {
         // goes through ~4 copies on its way into the engine (~30 MB peak).
         let jobs: Vec<(WindowId, u32, Rect)> = jobs
             .into_iter()
-            .take(OCR_MAX_REGIONS + rescan.len().min(OCR_MAX_REGIONS))
             .flat_map(|(id, pid, r)| ocr_tiles(r).into_iter().map(move |t| (id, pid, t)))
             .collect();
         let mut counted: Vec<Rect> = Vec::new();

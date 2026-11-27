@@ -251,6 +251,10 @@ fn update_modes<C: ContextSource>(
         let recognised = fg.fullscreen && facts.is_game(fg.pid, &perf.games);
         game::game_mode(perf.game_mode, fg.fullscreen, &fg.exe, recognised).then_some(fg.window)
     });
+    for t in agent.set_game(game_win) {
+        crate::log_transition(&t);
+        agent::apply(agent, overlay, &t);
+    }
     let visible = game::card_in_capture(perf.card_in_capture, facts.capture_app());
     if visible != !overlay.excludes_from_capture() {
         agent.set_capture_visible(visible);

@@ -171,6 +171,10 @@ pub struct Agent<C> {
     capture_visible: bool,
     /// Filtering paused (from the settings app) until this Unix ms time.
     paused_until_ms: Option<i64>,
+    /// Game mode: a recognised fullscreen game in front. The pixel model
+    /// never blocks it alone (games scored up to 1.0, S8/S11); its frames
+    /// are read by OCR when the model flags them, and text decides.
+    game: Option<WindowId>,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -221,7 +225,31 @@ impl<C: ContextSource> Agent<C> {
             recall: RecallProbes::default(),
             capture_visible: false,
             paused_until_ms: None,
+            game: None,
         }
+    }
+
+    /// Game mode on (`Some(game window)`) or off. A pixel block already on
+    /// the game (scanned before game mode was known) is lifted.
+    pub fn set_game(&mut self, game: Option<WindowId>) -> Vec<Transition> {
+        let mut out = Vec::new();
+        if self.game == game {
+            return out;
+        }
+        self.game = game;
+        if let Some(w) = game {
+            self.voters.remove(&w);
+            if let Some(t) = self.windows.get_mut(&w)
+                && t.pixels.is_blocked()
+            {
+                t.pixels = Hysteresis::new(PIXEL_HYSTERESIS);
+                t.pixel_hit = None;
+                if !t.blocked() {
+                    out.push(Transition::Cleared { window: w });
+                }
+            }
+        }
+        out
     }
 
     /// The last foreground reading.
@@ -415,8 +443,8 @@ impl<C: ContextSource> Agent<C> {
             return out;
         }
         for o in obs {
-            if self.sees_own_card(o.window) {
-                continue;
+            if self.sees_own_card(o.window) || self.game == Some(o.window) {
+                continue; // game: pixels never block alone (see `game`)
             }
             self.recall.observe(o.window, o.verdict, now);
             if self.config.allowlist.allows_app(&o.exe) {
@@ -1012,6 +1040,35 @@ mod tests {
             !a.recall.active(),
             "no probe: pixels would only see the card"
         );
+    }
+
+    #[test]
+    fn game_mode_pixels_never_block_alone() {
+        use CropVerdict::*;
+        let (mut a, _ctx) = agent();
+        let t0 = Instant::now();
+        // Blocked by pixels before game mode was known: lifted.
+        let t = a.on_pixels(&[obs(5, "game.exe", Positive)], t0);
+        assert!(matches!(t[..], [Transition::Blocked { .. }]));
+        assert_eq!(
+            a.set_game(Some(WindowId(5))),
+            vec![Transition::Cleared {
+                window: WindowId(5)
+            }]
+        );
+        for i in 1..6 {
+            assert!(
+                a.on_pixels(&[obs(5, "game.exe", Positive)], t0 + i * MS)
+                    .is_empty()
+            );
+        }
+        // On-screen text still blocks the game.
+        let t = a.on_ocr(&[text(5, "game.exe", true)], t0 + 10 * MS);
+        assert!(matches!(t[..], [Transition::Blocked { .. }]));
+        // Other windows and the game after game mode keep pixel blocking.
+        let t = a.on_pixels(&[obs(6, "app.exe", Positive)], t0 + 20 * MS);
+        assert!(matches!(t[..], [Transition::Blocked { .. }]));
+        assert!(a.set_game(None).is_empty());
     }
 
     #[test]
