@@ -21,7 +21,8 @@ use thiserror::Error;
 /// 2 (S8): recall samples/import and service-gap reports.
 /// 3 (S9): settings UI (unlock state in [`Status`], more error codes).
 /// 4 (S11): uninstall approval ([`UiToService::ApproveUninstall`]).
-pub const PROTOCOL_VERSION: u32 = 4;
+/// 5 (S13): online features (registration, pairing code, partners).
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// The service's pipe.
 pub const PIPE_NAME: &str = r"\\.\pipe\blockit";
@@ -174,6 +175,35 @@ pub enum UiToService {
     ApproveUninstall {
         proof: UninstallProof,
     },
+    /// S13: online status (works while locked; nothing secret in it).
+    GetRemote,
+    /// S13, unlocked: register this device online (anonymous sign-in, a
+    /// new device key) or turn online features back on.
+    EnableRemote {
+        device_name: String,
+    },
+    /// S13, unlocked: stop syncing (partners are told first).
+    DisableRemote,
+    /// S13, unlocked: a pairing code for a partner (10 min, single use).
+    CreatePairingCode,
+    /// S13, unlocked: drop a partner (audited; the partner is told).
+    RemovePartner {
+        partner_id: uuid::Uuid,
+    },
+}
+
+/// Online state for the settings app (S13).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RemoteView {
+    pub enabled: bool,
+    pub registered: bool,
+    /// Last successful check-in (Unix ms).
+    pub last_checkin_ms: Option<i64>,
+    /// Commands arrive live (Realtime) rather than by the 60 s poll.
+    pub live: bool,
+    pub partners: Vec<crate::config::Partner>,
+    /// Plain-language problem, e.g. offline or sign-in lost.
+    pub problem: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -207,6 +237,11 @@ pub enum ServiceToUi {
     /// The MSI may uninstall or update until then.
     UninstallApproved {
         until_ms: i64,
+    },
+    Remote(RemoteView),
+    PairingCode {
+        code: String,
+        expires_at_ms: i64,
     },
     Error {
         code: UiErrorCode,
@@ -243,6 +278,8 @@ pub enum UiErrorCode {
     ProtocolMismatch,
     /// Uninstall token wrong, used or expired.
     BadToken,
+    /// S13: the backend couldn't be reached or refused.
+    Offline,
     Internal,
 }
 

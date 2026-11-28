@@ -141,3 +141,6 @@ select { padding-right: 12px; cursor: pointer; }
 .textlink { align-self: center; background: none; border: 0; padding: 4px 0; font: inherit; font-size: 15px; font-weight: 700; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .textlink:hover { color: var(--red); }
 .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* S13 pairing code: big, spaced, easy to read out over the phone. */
+.pair-code { margin: 0; font-size: 44px; font-weight: 900; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; user-select: all; }

@@ -360,8 +360,38 @@ pub enum Record {
     ServiceStart {
         at_ms: i64,
         version: String,
+        /// The previous run ended with a `ServiceStop` record (S13; absent
+        /// in older logs).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clean: Option<bool>,
     },
     ServiceStop {
+        at_ms: i64,
+        /// `shutdown` (Windows is shutting down), `stop` (someone stopped
+        /// the service), `uninstall`, `update`, `console` (S13).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    /// The PC is going to sleep / woke up (S13: a clean silence).
+    Suspend {
+        at_ms: i64,
+    },
+    Wake {
+        at_ms: i64,
+    },
+    /// A partner's "reset local password" command set a new password.
+    PasswordReset {
+        at_ms: i64,
+    },
+    /// A remote command was applied or rejected (S13).
+    RemoteCommand {
+        at_ms: i64,
+        seq: u64,
+        command: String,
+        applied: bool,
+    },
+    /// Online features were turned off in the app (with the password).
+    RemoteOff {
         at_ms: i64,
     },
     UnblockRequest {
@@ -423,6 +453,36 @@ pub enum Record {
     },
 }
 
+impl Record {
+    /// When it happened (Unix ms).
+    pub fn at_ms(&self) -> i64 {
+        match self {
+            Self::Block { event, .. } => event.at_ms,
+            Self::ServiceGap { at_ms, .. }
+            | Self::AgentExit { at_ms, .. }
+            | Self::ServiceStart { at_ms, .. }
+            | Self::ServiceStop { at_ms, .. }
+            | Self::Suspend { at_ms }
+            | Self::Wake { at_ms }
+            | Self::PasswordReset { at_ms }
+            | Self::RemoteCommand { at_ms, .. }
+            | Self::RemoteOff { at_ms }
+            | Self::UnblockRequest { at_ms, .. }
+            | Self::FalseBlockReport { at_ms, .. }
+            | Self::SettingsChanged { at_ms, .. }
+            | Self::PasswordSet { at_ms }
+            | Self::PasswordChanged { at_ms }
+            | Self::UnlockFailed { at_ms, .. }
+            | Self::Paused { at_ms, .. }
+            | Self::Resumed { at_ms }
+            | Self::ProtectionRestored { at_ms, .. }
+            | Self::UninstallApproved { at_ms, .. }
+            | Self::UninstallRefused { at_ms, .. }
+            | Self::UninstallStarted { at_ms, .. } => *at_ms,
+        }
+    }
+}
+
 /// Append-only JSON-lines log, rotated to `*.1.jsonl` at `max_bytes`.
 #[derive(Debug)]
 pub struct EventLog {
@@ -460,7 +520,7 @@ pub fn redact(mut e: BlockEvent, config: &Config) -> BlockEvent {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use blockit_core::event::{Action, Category, Source};
 

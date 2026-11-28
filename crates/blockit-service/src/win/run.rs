@@ -62,6 +62,14 @@ pub struct Ctx {
     pub enforce: bool,
     /// The config changed: re-check the system protections now.
     pub protect_wake: Event,
+    /// S13: stop the cloud thread (after `ServiceStop` is recorded, so its
+    /// last upload includes it).
+    pub cloud_stop: Event,
+    /// S13: the cloud thread has work (UI request, live command, flush).
+    pub cloud_wake: Event,
+    pub cloud: crate::win::cloud::Shared,
+    /// Why we're stopping: `shutdown`, `stop`, `uninstall`, `update`.
+    pub stop_reason: Mutex<Option<&'static str>>,
     state: Mutex<State>,
 }
 
@@ -127,6 +135,10 @@ impl Ctx {
             data: data.clone(),
             enforce,
             protect_wake: Event::new()?,
+            cloud_stop: Event::new()?,
+            cloud_wake: Event::new()?,
+            cloud: crate::win::cloud::Shared::new(),
+            stop_reason: Mutex::new(None),
             state: Mutex::new(State {
                 config,
                 store,
@@ -163,6 +175,111 @@ impl Ctx {
 
     pub fn record(&self, r: &Record) {
         self.lock().record(r);
+    }
+
+    /// A copy of the config in force.
+    pub fn config(&self) -> Config {
+        self.lock().config.clone()
+    }
+
+    /// Change the config from inside the service (S13: pairing, partners),
+    /// store it sealed and push it to agents.
+    pub fn update_config(&self, f: impl FnOnce(&mut Config)) -> std::io::Result<()> {
+        let mut st = self.lock();
+        let mut c = st.config.clone();
+        f(&mut c);
+        if c == st.config {
+            return Ok(());
+        }
+        st.commit(c)?;
+        let msg = config_msg(&st.config);
+        let pipes = st.agent_pipes();
+        drop(st);
+        broadcast(pipes, &msg);
+        Ok(())
+    }
+
+    /// A remote command that was rejected still uses up its seq.
+    pub fn remote_rejected(&self, seq: u64, kind: &str) {
+        let mut st = self.lock();
+        let mut c = st.config.clone();
+        c.remote.last_command_seq = c.remote.last_command_seq.max(seq);
+        if let Err(e) = st.commit(c) {
+            slog!("couldn't store the command seq: {e}");
+        }
+        st.record(&Record::RemoteCommand {
+            at_ms: unix_ms(),
+            seq,
+            command: kind.into(),
+            applied: false,
+        });
+    }
+
+    /// Apply a checked remote command (S13) and remember its seq in the
+    /// same sealed write, so it can never be applied twice.
+    pub fn apply_remote(
+        &self,
+        seq: u64,
+        kind: &str,
+        a: blockit_cloud::command::Action,
+    ) -> Result<(), String> {
+        use blockit_cloud::command::Action;
+        if matches!(a, Action::ApproveUnblock { .. }) {
+            // The device doesn't send unblock requests yet (the card's
+            // button is off), so there's nothing to approve.
+            self.remote_rejected(seq, kind);
+            return Err("unblock requests aren't on for this device yet".into());
+        }
+        let now = unix_ms();
+        let mut guard = self.lock();
+        let st = &mut *guard;
+        let mut c = st.config.clone();
+        c.remote.last_command_seq = c.remote.last_command_seq.max(seq);
+        let sections = crate::cloud::apply_to_config(&a, &mut c);
+        let mut to_agents = Vec::new();
+        let mut records = Vec::new();
+        match &a {
+            Action::Pause { minutes } => {
+                let until_ms = now + *minutes as i64 * 60_000;
+                st.paused_until_ms = Some(until_ms);
+                to_agents.push(ServiceToAgent::Pause { until_ms });
+                records.push(Record::Paused { at_ms: now, until_ms });
+            }
+            Action::Resume => {
+                st.paused_until_ms = None;
+                to_agents.push(ServiceToAgent::Resume);
+                records.push(Record::Resumed { at_ms: now });
+            }
+            Action::ResetPassword(_) => {
+                st.lockout = Lockout::default();
+                records.push(Record::PasswordReset { at_ms: now });
+            }
+            _ => {}
+        }
+        if let Err(e) = st.commit(c) {
+            slog!("couldn't store a remote command: {e}");
+            return Err("couldn't save on the device".into());
+        }
+        if !sections.is_empty() {
+            to_agents.insert(0, config_msg(&st.config));
+            self.protect_wake.set();
+        }
+        records.push(Record::RemoteCommand {
+            at_ms: now,
+            seq,
+            command: kind.into(),
+            applied: true,
+        });
+        for r in &records {
+            st.record(r);
+        }
+        slog!("remote command {seq} ({kind}) applied");
+        let pipes = st.agent_pipes();
+        drop(guard);
+        for m in &to_agents {
+            broadcast(pipes.clone(), m);
+        }
+        Ok(())
     }
 
     /// Take the system protections away when stopping: on uninstall, and
@@ -247,10 +364,20 @@ pub fn run(ctx: Arc<Ctx>) {
         ctx.launcher,
         ctx.agent_exe.display()
     );
+    let clean = crate::cloud::last_stop_was_clean(&ctx.data.join("events.jsonl"));
     ctx.lock().record(&Record::ServiceStart {
         at_ms: unix_ms(),
         version: blockit_core::VERSION.into(),
+        clean,
     });
+    let cloud = {
+        let ctx = ctx.clone();
+        std::thread::Builder::new()
+            .name("cloud".into())
+            .stack_size(512 * 1024)
+            .spawn(move || crate::win::cloud::run(ctx))
+            .ok()
+    };
     let acc = {
         let ctx = ctx.clone();
         std::thread::Builder::new()
@@ -308,7 +435,23 @@ pub fn run(ctx: Arc<Ctx>) {
     if let Some(t) = protect {
         let _ = t.join();
     }
-    ctx.lock().record(&Record::ServiceStop { at_ms: unix_ms() });
+    let reason = ctx
+        .stop_reason
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .or(if ctx.launcher == Launcher::Console {
+            Some("console")
+        } else {
+            None
+        });
+    ctx.lock().record(&Record::ServiceStop {
+        at_ms: unix_ms(),
+        reason: reason.map(str::to_string),
+    });
+    ctx.cloud_stop.set();
+    if let Some(t) = cloud {
+        let _ = t.join();
+    }
     if let Some(t) = acc {
         let _ = t.join();
     }
@@ -744,8 +887,12 @@ fn ui_request(ctx: &Ctx, conn: &mut UiConn, req: UiToService) -> ServiceToUi {
         now: Instant::now(),
         now_ms: unix_ms(),
     };
-    let out = crate::ui::handle(req, conn, &mut view);
+    let mut out = crate::ui::handle(req, conn, &mut view);
     st.paused_until_ms = view.paused_until_ms;
+    if let Some(r) = out.remote.take() {
+        drop(guard);
+        return crate::win::cloud::ui(ctx, *r);
+    }
     for r in &out.records {
         st.record(r);
     }

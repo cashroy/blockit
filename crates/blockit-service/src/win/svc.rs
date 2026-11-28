@@ -25,9 +25,9 @@ use windows::Win32::System::Services::{
     ChangeServiceConfig2W, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
     OpenSCManagerW, OpenServiceW, QueryServiceStatus, RegisterServiceCtrlHandlerExW, SC_ACTION,
     SC_ACTION_RESTART, SC_HANDLE, SC_MANAGER_ALL_ACCESS, SERVICE_ACCEPT_SESSIONCHANGE,
-    SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_ALL_ACCESS, SERVICE_AUTO_START,
+    SERVICE_ACCEPT_POWEREVENT, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_ALL_ACCESS, SERVICE_AUTO_START,
     SERVICE_CHANGE_CONFIG, SERVICE_CONFIG_DESCRIPTION, SERVICE_CONFIG_FAILURE_ACTIONS,
-    SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_SESSIONCHANGE, SERVICE_CONTROL_SHUTDOWN,
+    SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_POWEREVENT, SERVICE_CONTROL_SESSIONCHANGE, SERVICE_CONTROL_SHUTDOWN,
     SERVICE_CONTROL_STOP, SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW,
     SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATUS,
     SERVICE_STATUS_CURRENT_STATE, SERVICE_STATUS_HANDLE, SERVICE_STOP_PENDING, SERVICE_STOPPED,
@@ -153,7 +153,10 @@ fn set_status(state: SERVICE_STATUS_CURRENT_STATE, wait_hint_ms: u32) {
         return;
     }
     let accepted = if state == SERVICE_RUNNING {
-        SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_SESSIONCHANGE
+        SERVICE_ACCEPT_STOP
+            | SERVICE_ACCEPT_SHUTDOWN
+            | SERVICE_ACCEPT_SESSIONCHANGE
+            | SERVICE_ACCEPT_POWEREVENT
     } else {
         0
     };
@@ -177,7 +180,7 @@ fn set_status(state: SERVICE_STATUS_CURRENT_STATE, wait_hint_ms: u32) {
 
 unsafe extern "system" fn handler(
     control: u32,
-    _event: u32,
+    event: u32,
     _data: *mut core::ffi::c_void,
     _context: *mut core::ffi::c_void,
 ) -> u32 {
@@ -209,6 +212,13 @@ unsafe extern "system" fn handler(
                         }
                     );
                 }
+                let reason = match control {
+                    SERVICE_CONTROL_SHUTDOWN => "shutdown",
+                    CONTROL_SHUTDOWN_AGENTS => "uninstall",
+                    CONTROL_UPGRADE => "update",
+                    _ => "stop",
+                };
+                *c.stop_reason.lock().unwrap_or_else(|p| p.into_inner()) = Some(reason);
                 set_status(SERVICE_STOP_PENDING, 10_000);
                 c.stop.set();
             }
@@ -217,6 +227,27 @@ unsafe extern "system" fn handler(
         SERVICE_CONTROL_SESSIONCHANGE => {
             if let Some(c) = ctx {
                 c.wake.set();
+            }
+            NO_ERROR.0
+        }
+        SERVICE_CONTROL_POWEREVENT => {
+            // S13: tell partners about sleep before the network goes, so a
+            // sleeping PC isn't reported as silent.
+            use windows::Win32::UI::WindowsAndMessaging::{PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND};
+            if let Some(c) = ctx {
+                let at_ms = crate::state::unix_ms();
+                match event {
+                    PBT_APMSUSPEND => {
+                        c.record(&crate::state::Record::Suspend { at_ms });
+                        c.cloud.flush_now.store(true, Ordering::Relaxed);
+                        c.cloud_wake.set();
+                    }
+                    PBT_APMRESUMEAUTOMATIC => {
+                        c.record(&crate::state::Record::Wake { at_ms });
+                        c.cloud_wake.set();
+                    }
+                    _ => {}
+                }
             }
             NO_ERROR.0
         }

@@ -71,6 +71,9 @@ pub struct Outcome {
     /// this time; if writing fails, answer `Internal` instead of `reply`.
     pub uninstall: Option<crate::gate::Ticket>,
     pub records: Vec<Record>,
+    /// S13: the checks passed; the online request goes to the cloud thread
+    /// (network, outside the state lock), which writes the reply.
+    pub remote: Option<Box<UiToService>>,
 }
 
 fn err(code: UiErrorCode, message: impl Into<String>) -> Outcome {
@@ -134,6 +137,7 @@ fn wait_text(d: Duration) -> String {
 }
 
 /// Check `password` against the stored hash, with throttling.
+#[allow(clippy::result_large_err)] // an Outcome is the reply; built once per request
 fn check_password(st: &mut UiState<'_>, password: &str) -> Result<(), Outcome> {
     if let Err(wait) = st.lockout.check(st.now) {
         return Err(err(UiErrorCode::RateLimited, wait_text(wait)));
@@ -165,6 +169,7 @@ fn check_password(st: &mut UiState<'_>, password: &str) -> Result<(), Outcome> {
     }
 }
 
+#[allow(clippy::result_large_err)]
 fn hash(password: &str) -> Result<String, Outcome> {
     crypto::hash_password(password).map_err(|e| match e {
         CryptoError::PasswordTooShort => err(
@@ -292,6 +297,10 @@ pub fn handle(req: UiToService, conn: &mut UiConn, st: &mut UiState<'_>) -> Outc
             }
         }
         UiToService::ApproveUninstall { proof } => approve_uninstall(proof, password_set, st),
+        UiToService::GetRemote => Outcome {
+            remote: Some(Box::new(req)),
+            ..Outcome::default()
+        },
         // Everything below needs an unlocked connection.
         _ if !password_set => err(UiErrorCode::Locked, "Set up a password first."),
         _ if !conn.unlocked => err(UiErrorCode::Locked, "Settings are locked."),
@@ -346,6 +355,13 @@ pub fn handle(req: UiToService, conn: &mut UiConn, st: &mut UiState<'_>) -> Outc
                 ..Outcome::default()
             }
         }
+        UiToService::EnableRemote { .. }
+        | UiToService::DisableRemote
+        | UiToService::CreatePairingCode
+        | UiToService::RemovePartner { .. } => Outcome {
+            remote: Some(Box::new(req)),
+            ..Outcome::default()
+        },
     }
 }
 

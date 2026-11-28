@@ -386,6 +386,7 @@ const PAGES = [
   ["allowed", "Allowed"],
   ["performance", "Performance"],
   ["system", "System"],
+  ["partner", "Partner"],
   ["reporting", "Reporting"],
   ["quotes", "Quotes"],
   ["password", "Password"],
@@ -427,7 +428,7 @@ function overview() {
         s.paired && h("span", { class: "tag" }, "Partner paired")),
       actions),
     panel("Pausing",
-      h("p", { class: "muted" }, "A pause lasts at most an hour and ends by itself. Each pause is written to this device's log, and a paired partner will see it once accounts arrive.")));
+      h("p", { class: "muted" }, "A pause lasts at most an hour and ends by itself. Each pause is written to this device's log, and a paired partner sees it.")));
 }
 
 async function pause(minutes) {
@@ -551,7 +552,117 @@ function reporting() {
       row("Block counts", "How many blocks, when, and in which app.", toggle(() => r.send_block_counts, (v) => (r.send_block_counts = v))),
       row("Site names", "Also the site's name, for blocks in a browser.", toggle(() => r.include_domains, (v) => (r.include_domains = v))),
       row("Weekly summary", "A short weekly email with the counts.", toggle(() => r.weekly_summary, (v) => (r.weekly_summary = v))),
-      h("p", { class: "hint" }, status && status.paired ? "A partner is paired." : "Nothing is sent: no partner is paired yet. Accounts arrive in a later update.")));
+      h("p", { class: "hint" }, status && status.paired ? "A partner is paired." : "Nothing is sent: no partner is paired yet (see Partner).")));
+}
+
+// ---------- partner (S13: online features, pairing code) ----------
+
+let remote = null;        // last RemoteView
+let pairing = null;       // { code, expires_at_ms } while one is on screen
+let remoteTimer = 0;
+
+async function loadRemote() {
+  const r = await call({ type: "get_remote" });
+  if (isErr(r)) return null;
+  remote = strip(r);
+  return remote;
+}
+
+function partnerPage() {
+  const box = h("div", { class: "stack" },
+    head("Partner", "Partner", "Someone you trust can see counts and alerts, and help from their phone. Never screenshots, never what was on screen."));
+  const body = h("div", { class: "stack" }, panel(null, h("p", { class: "muted" }, "Checking…")));
+  box.append(body);
+  const fill = async () => {
+    const v = await loadRemote();
+    if (page !== "partner") return;
+    body.replaceChildren(...partnerPanels(v));
+  };
+  fill();
+  clearInterval(remoteTimer);
+  // While a code is on screen, watch for the partner to appear.
+  remoteTimer = setInterval(() => {
+    if (page !== "partner") return clearInterval(remoteTimer);
+    if (pairing && !document.hidden) fill();
+  }, 5000);
+  return box;
+}
+
+function partnerPanels(v) {
+  if (!v) return [panel(null, h("p", { class: "error" }, "Couldn't read the online status."))];
+  if (!v.enabled) {
+    const name = h("input", { type: "text", maxlength: "64", value: "My PC", autocomplete: "off" });
+    const err = h("p", { class: "error", role: "alert" });
+    return [panel("Online features are off",
+      h("p", { class: "muted" }, "Turning them on lets a partner see block counts and alerts (for example if block it. is stopped), approve requests and help if you forget your password. Only counts, app names and times leave this PC."),
+      h("label", { class: "field" }, h("span", {}, "Name for this PC (your partner sees it)"), name),
+      err,
+      h("div", {}, h("button", { class: "btn primary", type: "button", onclick: async (e) => {
+        e.target.disabled = true;
+        err.textContent = "";
+        const r = await call({ type: "enable_remote", device_name: name.value });
+        e.target.disabled = false;
+        if (isErr(r)) return r.code === "locked" ? handleError(r) : (err.textContent = r.message);
+        remote = strip(r);
+        toast("Online features are on.");
+        render();
+      } }, "Turn on online features")))];
+  }
+  const out = [];
+  const seen = v.last_checkin_ms ? `Last in touch at ${fmtTime(v.last_checkin_ms)}.` : "Not in touch yet.";
+  out.push(panel("Online",
+    h("p", { class: v.problem ? "error" : "muted" }, v.problem || `${seen} ${v.live ? "Partner actions arrive instantly." : "Partner actions arrive within a minute."}`)));
+
+  const err = h("p", { class: "error", role: "alert" });
+  const codeBox = h("div", { class: "stack" });
+  const showCode = () => {
+    if (!pairing || pairing.expires_at_ms < Date.now()) {
+      pairing = null;
+      codeBox.replaceChildren();
+      return;
+    }
+    codeBox.replaceChildren(
+      h("p", { class: "pair-code", "aria-label": "Pairing code" }, pairing.code),
+      h("p", { class: "hint" }, `Your partner types this on the block it. website. It works once, until ${fmtTime(pairing.expires_at_ms)}.`));
+  };
+  showCode();
+  out.push(panel("Add a partner",
+    h("p", { class: "muted" }, v.partners.length ? "Up to 5 partners." : "No partner yet. Make a code and give it to them."),
+    codeBox, err,
+    h("div", {}, h("button", { class: "btn primary", type: "button", onclick: async () => {
+      err.textContent = "";
+      const r = await call({ type: "create_pairing_code" });
+      if (isErr(r)) return r.code === "locked" ? handleError(r) : (err.textContent = r.message);
+      pairing = strip(r);
+      showCode();
+    } }, pairing ? "New code" : "Show a pairing code"))));
+
+  if (v.partners.length) {
+    pairing = null;
+    out.push(panel("Partners", ...v.partners.map((p) => row(p.display_name,
+      `${p.role === "parent" ? "Parent" : "Accountability partner"} since ${new Date(p.paired_at_ms).toLocaleDateString()}`,
+      h("button", { class: "btn small ghost", type: "button", onclick: async () => {
+        if (!confirm(`Remove ${p.display_name}? They'll be told, and your other partners will see it.`)) return;
+        const r = await call({ type: "remove_partner", partner_id: p.user_id });
+        if (isErr(r)) return handleError(r);
+        remote = strip(r);
+        toast(`${p.display_name} was removed.`);
+        render();
+      } }, "Remove")))));
+  }
+
+  out.push(panel("Turn off online features",
+    h("p", { class: "muted" }, "Your partners are told first. Protection on this PC keeps working."),
+    h("div", {}, h("button", { class: "btn ghost", type: "button", onclick: async () => {
+      if (!confirm("Turn off online features? Your partners will be told.")) return;
+      const r = await call({ type: "disable_remote" });
+      if (isErr(r)) return handleError(r);
+      remote = strip(r);
+      pairing = null;
+      toast("Online features are off.");
+      render();
+    } }, "Turn off"))));
+  return out;
 }
 
 function quotes() {
@@ -589,7 +700,7 @@ function password() {
     head("Security", "Password", "Needed to change settings, pause, update or uninstall."),
     panel(null, form),
     uninstallPanel(),
-    panel("Forgot it?", h("p", { class: "muted" }, "There's no reset link on purpose. A paired partner will be able to reset it from their phone once accounts arrive, or give you a one-time uninstall token (enter it on the lock screen).")));
+    panel("Forgot it?", h("p", { class: "muted" }, "There's no reset link on purpose. A paired partner can reset it from their phone, or give you a one-time uninstall token (enter it on the lock screen).")));
 }
 
 function uninstallPanel() {
@@ -618,7 +729,7 @@ function uninstallPanel() {
       h("button", { class: "btn ghost", type: "button", onclick: () => go(true) }, "Allow an update")));
 }
 
-const RENDER = { overview, protection, schedules, allowed, performance, system, reporting, quotes, password };
+const RENDER = { overview, protection, schedules, allowed, performance, system, partner: partnerPage, reporting, quotes, password };
 
 function render() {
   if (!draft) return;

@@ -1,0 +1,794 @@
+//! The `cloud` thread (S13): keeps this device in touch with Supabase while
+//! online features are on (`remote.enabled`).
+//!
+//! - **Check-in** (`device_checkin`) every `remote.heartbeat_secs` (5 min):
+//!   the heartbeat the tamper sweep watches, plus the partner list.
+//! - **Commands**: a Realtime socket (own thread, blocked in a receive)
+//!   only wakes us; commands are always read with
+//!   `device_pending_commands` and checked (seq, server-clock expiry,
+//!   signature when a partner key is known) before they're applied and
+//!   acked. While the socket isn't live we poll every 60 s.
+//! - **Events**: new `events.jsonl` records → `device_events` (count-only,
+//!   see `crate::cloud::to_event`), at most once a minute, and once more
+//!   as the service stops (so `uninstall_started` gets out before the
+//!   uninstaller deletes the data folder).
+//!
+//! Idle cost: one wait per 25 s while the socket is up (its heartbeat), a
+//! check-in every 5 min; nothing at all while online features are off.
+
+use crate::cloud::{self as logic, Creds, load_creds, save_creds};
+use crate::slog;
+use crate::state::{Record, unix_ms};
+use crate::win::run::Ctx;
+use blockit_cloud::client::{Checkin, Client, Pending, Project};
+use blockit_cloud::command::{Decision, decide};
+use blockit_cloud::http::{NetError, WebSocket, WsConnect};
+use blockit_cloud::keys::{DeviceKey, b64_decode, b64_encode};
+use blockit_cloud::realtime::{self, Incoming};
+use blockit_cloud::report::fold_blocks;
+use blockit_cloud::winhttp::WinHttp;
+use blockit_core::config::{Partner, PartnerRole};
+use blockit_core::dpapi::Dpapi;
+use blockit_core::ipc::{RemoteView, ServiceToUi, UiErrorCode, UiToService};
+use blockit_core::pipe::{Waited, wait_any};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+/// Poll this often while Realtime isn't live.
+const POLL_FALLBACK: Duration = Duration::from_secs(60);
+/// Upload new local events at most this often.
+const UPLOAD_EVERY: Duration = Duration::from_secs(60);
+/// While a pairing code is on screen, check in this often so the new
+/// partner shows up quickly.
+const PAIRING_CHECKIN: Duration = Duration::from_secs(20);
+/// Realtime socket silent this long (heartbeat replies stopped): drop it.
+const RT_STALE_MS: i64 = 70_000;
+const RT_RETRY_MIN: Duration = Duration::from_secs(30);
+const RT_RETRY_MAX: Duration = Duration::from_secs(600);
+/// A UI request waits this long for the cloud thread.
+const UI_TIMEOUT: Duration = Duration::from_secs(30);
+
+struct Job {
+    req: UiToService,
+    reply: Sender<ServiceToUi>,
+}
+
+/// What the rest of the service shares with the cloud thread.
+#[derive(Debug)]
+pub struct Shared {
+    tx: Mutex<Sender<Job>>,
+    rx: Mutex<Option<Receiver<Job>>>,
+    view: Mutex<RemoteView>,
+    /// Upload new events now (sleep, uninstall).
+    pub flush_now: AtomicBool,
+}
+
+impl std::fmt::Debug for Job {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Job")
+    }
+}
+
+impl Shared {
+    pub fn new() -> Self {
+        let (tx, rx) = channel();
+        Self {
+            tx: Mutex::new(tx),
+            rx: Mutex::new(Some(rx)),
+            view: Mutex::new(RemoteView::default()),
+            flush_now: AtomicBool::new(false),
+        }
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// A settings-app request that passed the checks in `ui::handle`.
+pub fn ui(ctx: &Ctx, req: UiToService) -> ServiceToUi {
+    if req == UiToService::GetRemote {
+        return ServiceToUi::Remote(view(ctx));
+    }
+    let (reply, rx) = channel();
+    if lock(&ctx.cloud.tx).send(Job { req, reply }).is_err() {
+        return offline_err("Online features aren't running.");
+    }
+    ctx.cloud_wake.set();
+    rx.recv_timeout(UI_TIMEOUT)
+        .unwrap_or_else(|_| offline_err("block it. online didn't answer in time."))
+}
+
+fn view(ctx: &Ctx) -> RemoteView {
+    let cfg = ctx.config();
+    let mut v = lock(&ctx.cloud.view).clone();
+    v.enabled = cfg.remote.enabled;
+    v.registered = cfg.remote.device_id.is_some();
+    v.partners = cfg.remote.partners.clone();
+    if !v.enabled {
+        v.live = false;
+    }
+    v
+}
+
+fn offline_err(msg: &str) -> ServiceToUi {
+    ServiceToUi::Error {
+        code: UiErrorCode::Offline,
+        message: msg.into(),
+    }
+}
+
+fn net_err(e: &NetError) -> ServiceToUi {
+    match e {
+        NetError::Offline(_) => {
+            offline_err("Can't reach block it. online. Check the internet connection.")
+        }
+        NetError::Status(_, m) | NetError::Bad(m) => offline_err(&format!("block it. online: {m}")),
+    }
+}
+
+/// 32 bytes from the OS CSPRNG.
+fn random_seed() -> Option<Zeroizing<[u8; 32]>> {
+    use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
+    let mut seed = Zeroizing::new([0u8; 32]);
+    // SAFETY: writes exactly the slice we pass.
+    let st = unsafe { BCryptGenRandom(None, &mut seed[..], BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+    st.is_ok().then_some(seed)
+}
+
+/// The Realtime connection, shared with its reader thread.
+#[derive(Default)]
+struct Rt {
+    ws: Mutex<Option<Arc<dyn WebSocket>>>,
+    alive: AtomicBool,
+    joined: AtomicBool,
+    change: AtomicBool,
+    last_rx_ms: AtomicI64,
+    refs: AtomicU64,
+}
+
+impl Rt {
+    fn next_ref(&self) -> u64 {
+        self.refs.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn live(&self) -> bool {
+        self.joined.load(Ordering::Relaxed)
+            && unix_ms() - self.last_rx_ms.load(Ordering::Relaxed) < RT_STALE_MS
+    }
+
+    fn send(&self, text: &str) -> bool {
+        let ws = lock(&self.ws).clone();
+        ws.is_some_and(|w| w.send_text(text).is_ok())
+    }
+
+    fn close(&self) {
+        if let Some(w) = lock(&self.ws).clone() {
+            w.close();
+        }
+    }
+}
+
+struct Worker {
+    ctx: Arc<Ctx>,
+    http: Arc<WinHttp>,
+    project: Project,
+    creds: Creds,
+    /// Access token and when to refresh it.
+    session: Option<(Zeroizing<String>, Instant)>,
+    next_checkin: Instant,
+    checkin_fails: u32,
+    next_poll: Instant,
+    last_upload: Option<Instant>,
+    log_len: u64,
+    pairing_until: Option<Instant>,
+    rt: Arc<Rt>,
+    rt_retry_at: Instant,
+    rt_fails: u32,
+    rt_next_hb: Instant,
+    /// Outcomes already decided, by command id (re-ack the same answer).
+    decided: HashMap<Uuid, (&'static str, String)>,
+}
+
+pub fn run(ctx: Arc<Ctx>) {
+    let Some(rx) = lock(&ctx.cloud.rx).take() else {
+        return;
+    };
+    let http = match WinHttp::new() {
+        Ok(h) => Arc::new(h),
+        Err(e) => {
+            slog!("online features unavailable: {e}");
+            return;
+        }
+    };
+    let now = Instant::now();
+    let creds = load_creds(&ctx.data, &Dpapi).unwrap_or_default();
+    let mut w = Worker {
+        ctx: ctx.clone(),
+        http,
+        project: blockit_cloud::project(),
+        creds,
+        session: None,
+        next_checkin: now,
+        checkin_fails: 0,
+        next_poll: now,
+        last_upload: None,
+        log_len: 0,
+        pairing_until: None,
+        rt: Arc::new(Rt::default()),
+        rt_retry_at: now,
+        rt_fails: 0,
+        rt_next_hb: now,
+        decided: HashMap::new(),
+    };
+    loop {
+        let wait = w.next_wait();
+        let r = wait_any(&[ctx.cloud_stop.raw(), ctx.cloud_wake.raw()], wait);
+        if ctx.cloud_stop.is_set() {
+            break;
+        }
+        if r == Waited::Failed {
+            std::thread::sleep(Duration::from_secs(5));
+        }
+        ctx.cloud_wake.reset();
+        while let Ok(job) = rx.try_recv() {
+            let r = w.handle_ui(job.req);
+            let _ = job.reply.send(r);
+        }
+        w.tick();
+    }
+    w.final_flush();
+    w.rt.close();
+}
+
+impl Worker {
+    fn client(&self) -> Client<'_> {
+        Client {
+            http: &*self.http,
+            project: &self.project,
+        }
+    }
+
+    fn online(&self) -> bool {
+        let cfg = self.ctx.config();
+        cfg.remote.enabled && self.creds.device_id.is_some() && !self.creds.lost
+    }
+
+    fn save(&self) {
+        if let Err(e) = save_creds(&self.ctx.data, &Dpapi, &self.creds) {
+            slog!("cloud.dat: {e}");
+        }
+    }
+
+    fn set_problem(&self, p: Option<&str>) {
+        lock(&self.ctx.cloud.view).problem = p.map(str::to_string);
+    }
+
+    fn next_wait(&self) -> u32 {
+        if !self.online() {
+            return 10 * 60 * 1000;
+        }
+        let now = Instant::now();
+        let mut due = self.next_checkin.min(self.next_poll).min(now + UPLOAD_EVERY);
+        if self.rt.alive.load(Ordering::Relaxed) {
+            due = due.min(self.rt_next_hb);
+        } else {
+            due = due.min(self.rt_retry_at);
+        }
+        due.saturating_duration_since(now).as_millis().clamp(50, 600_000) as u32
+    }
+
+    /// A valid access token, refreshing (and storing the rotated refresh
+    /// token) when it's within 5 minutes of expiry.
+    fn token(&mut self) -> Result<Zeroizing<String>, NetError> {
+        if let Some((t, refresh_at)) = &self.session
+            && Instant::now() < *refresh_at
+        {
+            return Ok(t.clone());
+        }
+        if self.creds.refresh_token.is_empty() {
+            return Err(NetError::Bad("not signed in".into()));
+        }
+        match self.client().refresh(&self.creds.refresh_token) {
+            Ok(t) => {
+                self.creds.refresh_token = t.refresh_token.clone();
+                self.save();
+                let at = Instant::now() + Duration::from_secs(t.expires_in.saturating_sub(300).max(60));
+                let tok = Zeroizing::new(t.access_token.clone());
+                self.session = Some((tok.clone(), at));
+                if self.rt.joined.load(Ordering::Relaxed)
+                    && let Some(d) = self.creds.device_id
+                {
+                    self.rt.send(&realtime::access_token(d, &tok, self.rt.next_ref()));
+                }
+                Ok(tok)
+            }
+            Err(NetError::Status(s, m)) if (400..500).contains(&s) && s != 429 => {
+                slog!("online sign-in refused ({s}: {m}); this device must turn online features on again");
+                self.creds.lost = true;
+                self.save();
+                self.session = None;
+                self.set_problem(Some(
+                    "This PC's online sign-in was lost. Turn online features off and on again, then pair again.",
+                ));
+                Err(NetError::Status(s, m))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn tick(&mut self) {
+        if !self.online() {
+            if self.rt.alive.load(Ordering::Relaxed) {
+                self.rt.close();
+            }
+            return;
+        }
+        let now = Instant::now();
+        if self.rt.change.swap(false, Ordering::Relaxed) {
+            self.next_poll = now;
+        }
+        if now >= self.next_checkin {
+            self.checkin();
+        }
+        self.upload_if_due(false);
+        if Instant::now() >= self.next_poll {
+            self.poll();
+        }
+        self.realtime();
+    }
+
+    fn checkin(&mut self) {
+        let res = self.token().and_then(|t| {
+            self.client().rpc::<Checkin>(
+                &t,
+                "device_checkin",
+                json!({ "p_app_version": blockit_core::VERSION }),
+            )
+        });
+        let now = Instant::now();
+        let heartbeat = Duration::from_secs(self.ctx.config().remote.heartbeat_secs.max(60) as u64);
+        let pairing = self.pairing_until.is_some_and(|t| now < t);
+        match res {
+            Ok(c) => {
+                if self.checkin_fails > 0 {
+                    slog!("online again");
+                }
+                self.checkin_fails = 0;
+                {
+                    let mut v = lock(&self.ctx.cloud.view);
+                    v.last_checkin_ms = Some(unix_ms());
+                    v.problem = None;
+                }
+                self.mirror_partners(&c);
+                if c.pending > 0 {
+                    self.next_poll = now;
+                }
+                self.next_checkin = now + if pairing { PAIRING_CHECKIN } else { heartbeat };
+                self.upload_if_due(true);
+            }
+            Err(e) => {
+                self.checkin_fails += 1;
+                if self.checkin_fails == 1 {
+                    slog!("check-in failed: {e}");
+                }
+                if !self.creds.lost {
+                    self.set_problem(Some("Offline: will keep trying."));
+                }
+                let back = Duration::from_secs(30u64 << self.checkin_fails.min(4)).min(heartbeat);
+                self.next_checkin = now + back;
+            }
+        }
+    }
+
+    fn mirror_partners(&self, c: &Checkin) {
+        let partners: Vec<Partner> = c
+            .partners
+            .iter()
+            .map(|p| Partner {
+                user_id: p.partner_id,
+                display_name: p.display_name.chars().take(40).collect(),
+                role: if p.role == "parent" {
+                    PartnerRole::Parent
+                } else {
+                    PartnerRole::Accountability
+                },
+                paired_at_ms: p.paired_at_ms,
+            })
+            .collect();
+        if self.ctx.config().remote.partners != partners {
+            slog!("partners now: {}", partners.len());
+            if let Err(e) = self.ctx.update_config(|c| c.remote.partners = partners) {
+                slog!("couldn't store partners: {e}");
+            }
+        }
+    }
+
+    fn log_path(&self) -> std::path::PathBuf {
+        self.ctx.data.join("events.jsonl")
+    }
+
+    fn upload_if_due(&mut self, force: bool) {
+        let len = std::fs::metadata(self.log_path()).map_or(0, |m| m.len());
+        let flush = self.ctx.cloud.flush_now.swap(false, Ordering::Relaxed);
+        let due = self
+            .last_upload
+            .is_none_or(|t| t.elapsed() >= UPLOAD_EVERY);
+        if len == self.log_len && !force && !flush {
+            return;
+        }
+        if !(due || flush || force) {
+            return;
+        }
+        if self.upload().is_ok() {
+            self.log_len = len;
+        }
+        self.last_upload = Some(Instant::now());
+    }
+
+    fn upload(&mut self) -> Result<(), NetError> {
+        let Some(device) = self.creds.device_id else {
+            return Ok(());
+        };
+        let recs = logic::records_after(&self.log_path(), self.creds.event_cursor_ms);
+        let Some(last) = recs.last().map(Record::at_ms) else {
+            return Ok(());
+        };
+        let cfg = self.ctx.config();
+        let rows = fold_blocks(
+            recs.iter()
+                .filter_map(|r| logic::to_event(r, &cfg, device))
+                .collect(),
+        );
+        if !rows.is_empty() {
+            let t = self.token()?;
+            for chunk in rows.chunks(200) {
+                let body = serde_json::to_value(chunk).unwrap_or(Value::Null);
+                match self.client().insert(&t, "device_events", &body) {
+                    Ok(()) => {}
+                    // A row the server refuses would block every later
+                    // upload: log it and move on.
+                    Err(NetError::Status(s, m)) if (400..500).contains(&s) && s != 401 && s != 429 => {
+                        slog!("events refused ({s}: {m}); skipped");
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        self.creds.event_cursor_ms = last;
+        self.save();
+        Ok(())
+    }
+
+    fn poll(&mut self) {
+        let res = self.token().and_then(|t| {
+            self.client()
+                .rpc::<Pending>(&t, "device_pending_commands", json!({}))
+                .map(|p| (t, p))
+        });
+        let live = self.rt.live();
+        let heartbeat = Duration::from_secs(self.ctx.config().remote.heartbeat_secs.max(60) as u64);
+        self.next_poll = Instant::now() + if live { heartbeat } else { POLL_FALLBACK };
+        let (t, p) = match res {
+            Ok(x) => x,
+            Err(e) => {
+                if self.checkin_fails == 0 {
+                    slog!("command poll failed: {e}");
+                }
+                return;
+            }
+        };
+        let Some(device) = self.creds.device_id else {
+            return;
+        };
+        for c in &p.commands {
+            let last = self.ctx.config().remote.last_command_seq;
+            let (status, result): (&'static str, String) = match self.decided.get(&c.id) {
+                Some(d) => d.clone(),
+                None => match decide(c, device, last, p.now_ms, &()) {
+                    Decision::AckAgain => ("applied", "already applied".into()),
+                    Decision::Reject(why) => {
+                        slog!("remote command {} ({}) rejected: {why}", c.seq, c.kind);
+                        self.ctx.remote_rejected(c.seq, &c.kind);
+                        ("rejected", why)
+                    }
+                    Decision::Apply(a) => match self.ctx.apply_remote(c.seq, &c.kind, a) {
+                        Ok(()) => ("applied", "ok".into()),
+                        Err(why) => ("rejected", why),
+                    },
+                },
+            };
+            self.decided.insert(c.id, (status, result.clone()));
+            let ack = self.client().rpc::<Value>(
+                &t,
+                "ack_command",
+                json!({ "p_id": c.id, "p_status": status, "p_result": result }),
+            );
+            match ack {
+                Ok(_) => {
+                    self.decided.remove(&c.id);
+                }
+                Err(e) => slog!("ack for command {} failed: {e}", c.seq),
+            }
+        }
+        if self.decided.len() > 200 {
+            self.decided.clear();
+        }
+    }
+
+    fn realtime(&mut self) {
+        let now = Instant::now();
+        if self.rt.alive.load(Ordering::Relaxed) {
+            if self.rt.joined.load(Ordering::Relaxed)
+                && unix_ms() - self.rt.last_rx_ms.load(Ordering::Relaxed) > RT_STALE_MS
+            {
+                slog!("live updates went quiet; reconnecting");
+                self.rt.close();
+                return;
+            }
+            if now >= self.rt_next_hb {
+                self.rt.send(&realtime::heartbeat(self.rt.next_ref()));
+                self.rt_next_hb = now + Duration::from_secs(realtime::HEARTBEAT_SECS);
+            }
+            if self.rt.live() {
+                self.rt_fails = 0;
+            }
+            return;
+        }
+        if now < self.rt_retry_at {
+            return;
+        }
+        let (Some(device), Ok(token)) = (self.creds.device_id, self.token()) else {
+            self.rt_retry_at = now + RT_RETRY_MIN;
+            return;
+        };
+        let back = RT_RETRY_MIN
+            .saturating_mul(1 << self.rt_fails.min(5))
+            .min(RT_RETRY_MAX);
+        self.rt_fails += 1;
+        self.rt_retry_at = now + back;
+        self.rt_next_hb = now + Duration::from_secs(realtime::HEARTBEAT_SECS);
+        self.rt.alive.store(true, Ordering::Relaxed);
+        let rt = self.rt.clone();
+        let ctx = self.ctx.clone();
+        let http = self.http.clone();
+        let url = self.project.realtime_url();
+        let spawned = std::thread::Builder::new()
+            .name("realtime".into())
+            .stack_size(256 * 1024)
+            .spawn(move || realtime_reader(&rt, &ctx, &*http, &url, device, &token));
+        if spawned.is_err() {
+            self.rt.alive.store(false, Ordering::Relaxed);
+        }
+    }
+
+    fn handle_ui(&mut self, req: UiToService) -> ServiceToUi {
+        match req {
+            UiToService::EnableRemote { device_name } => self.enable(&device_name),
+            UiToService::DisableRemote => {
+                self.ctx.record(&Record::RemoteOff { at_ms: unix_ms() });
+                if self.online() && self.upload().is_err() {
+                    slog!("couldn't tell partners online features were turned off");
+                }
+                self.rt.close();
+                if let Err(e) = self.ctx.update_config(|c| c.remote.enabled = false) {
+                    slog!("couldn't store settings: {e}");
+                    return offline_err("Couldn't save the settings.");
+                }
+                slog!("online features turned off in the app");
+                ServiceToUi::Remote(view(&self.ctx))
+            }
+            UiToService::CreatePairingCode => {
+                if !self.online() {
+                    return offline_err("Turn online features on first.");
+                }
+                let res = self.token().and_then(|t| {
+                    self.client()
+                        .rpc::<Value>(&t, "create_pairing_code", json!({}))
+                });
+                match res {
+                    Ok(v) => {
+                        let code = v
+                            .get(0)
+                            .and_then(|r| r.get("code"))
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        if code.is_empty() {
+                            return offline_err("No pairing code came back.");
+                        }
+                        self.pairing_until = Some(Instant::now() + Duration::from_secs(600));
+                        self.next_checkin = Instant::now() + PAIRING_CHECKIN;
+                        ServiceToUi::PairingCode {
+                            code,
+                            expires_at_ms: unix_ms() + 600_000,
+                        }
+                    }
+                    Err(e) => net_err(&e),
+                }
+            }
+            UiToService::RemovePartner { partner_id } => {
+                if !self.online() {
+                    return offline_err("Turn online features on first.");
+                }
+                let res = self.token().and_then(|t| {
+                    self.client().rpc::<Value>(
+                        &t,
+                        "device_remove_partner",
+                        json!({ "p_partner": partner_id }),
+                    )
+                });
+                match res {
+                    Ok(_) => {
+                        slog!("a partner was removed in the app");
+                        self.checkin();
+                        ServiceToUi::Remote(view(&self.ctx))
+                    }
+                    Err(e) => net_err(&e),
+                }
+            }
+            UiToService::GetRemote => ServiceToUi::Remote(view(&self.ctx)),
+            _ => offline_err("Not an online request."),
+        }
+    }
+
+    /// Register (first time, or after the sign-in was lost) or just turn
+    /// syncing back on.
+    fn enable(&mut self, name: &str) -> ServiceToUi {
+        let now_ms = unix_ms();
+        if self.creds.device_id.is_some() && !self.creds.lost {
+            self.creds.event_cursor_ms = self.creds.event_cursor_ms.max(now_ms);
+            self.save();
+            if let Err(e) = self.ctx.update_config(|c| c.remote.enabled = true) {
+                slog!("couldn't store settings: {e}");
+                return offline_err("Couldn't save the settings.");
+            }
+            slog!("online features turned on again");
+            self.next_checkin = Instant::now();
+            self.checkin();
+            return ServiceToUi::Remote(view(&self.ctx));
+        }
+        let name: String = name.trim().chars().take(64).collect();
+        let name = if name.is_empty() { "Windows PC".to_string() } else { name };
+        let Some(seed) = random_seed() else {
+            return offline_err("Couldn't make a device key.");
+        };
+        let key = DeviceKey::from_seed(&seed);
+        let tokens = match self.client().sign_up_anonymously() {
+            Ok(t) => t,
+            Err(e) => return net_err(&e),
+        };
+        // Store the session before registering: its refresh token is the
+        // only way back to this user.
+        self.creds = Creds {
+            user_id: Some(tokens.user.id),
+            refresh_token: tokens.refresh_token.clone(),
+            device_id: None,
+            key_seed: b64_encode(&seed[..]),
+            event_cursor_ms: now_ms,
+            lost: false,
+        };
+        self.save();
+        self.session = Some((
+            Zeroizing::new(tokens.access_token.clone()),
+            Instant::now() + Duration::from_secs(tokens.expires_in.saturating_sub(300).max(60)),
+        ));
+        let cfg = self.ctx.config();
+        let mode = serde_json::to_value(cfg.mode).unwrap_or(json!("self"));
+        let res = self.token().and_then(|t| {
+            self.client().rpc::<Uuid>(
+                &t,
+                "register_device",
+                json!({
+                    "p_name": name,
+                    "p_platform": "windows",
+                    "p_mode": mode,
+                    "p_public_key": key.public_b64(),
+                    "p_app_version": blockit_core::VERSION,
+                }),
+            )
+        });
+        let id = match res {
+            Ok(id) => id,
+            Err(e) => return net_err(&e),
+        };
+        self.creds.device_id = Some(id);
+        self.save();
+        let user = tokens.user.id;
+        let key_id = key.key_id();
+        if let Err(e) = self.ctx.update_config(|c| {
+            c.remote.enabled = true;
+            c.remote.device_id = Some(id);
+            c.remote.owner_user_id = Some(user);
+            c.remote.device_key_id = Some(key_id);
+            c.remote.last_command_seq = 0;
+            c.remote.partners.clear();
+        }) {
+            slog!("couldn't store settings: {e}");
+            return offline_err("Couldn't save the settings.");
+        }
+        slog!("registered online as a new device");
+        self.set_problem(None);
+        self.next_checkin = Instant::now();
+        self.checkin();
+        ServiceToUi::Remote(view(&self.ctx))
+    }
+
+    /// Last upload as the service stops (short timeouts: Windows gives a
+    /// stopping service only seconds at shutdown).
+    fn final_flush(&mut self) {
+        if !self.online() {
+            return;
+        }
+        if let Ok(h) = WinHttp::with_timeout(3000) {
+            self.http = Arc::new(h);
+        }
+        match self.upload() {
+            Ok(()) => slog!("events sent before stopping"),
+            Err(e) => slog!("couldn't send events before stopping: {e}"),
+        }
+    }
+}
+
+fn realtime_reader(rt: &Rt, ctx: &Ctx, conn: &dyn WsConnect, url: &str, device: Uuid, token: &str) {
+    let ws: Arc<dyn WebSocket> = match conn.connect(url) {
+        Ok(w) => Arc::from(w),
+        Err(e) => {
+            slog!("live updates unavailable ({e}); checking every minute");
+            rt.alive.store(false, Ordering::Relaxed);
+            return;
+        }
+    };
+    *lock(&rt.ws) = Some(ws.clone());
+    rt.last_rx_ms.store(unix_ms(), Ordering::Relaxed);
+    let join_ref = rt.next_ref();
+    let _ = ws.send_text(&realtime::join(device, token, join_ref));
+    let mut was_live = false;
+    while let Ok(text) = ws.recv_text() {
+        rt.last_rx_ms.store(unix_ms(), Ordering::Relaxed);
+        match realtime::parse(&text) {
+            Incoming::Reply { r, ok, why } if r == Some(join_ref) => {
+                if !ok {
+                    slog!("live updates refused ({why}); checking every minute");
+                    break;
+                }
+                rt.joined.store(true, Ordering::Relaxed);
+            }
+            Incoming::System { ok, why } => {
+                if ok && !was_live {
+                    was_live = true;
+                    slog!("live updates on");
+                } else if !ok {
+                    slog!("live updates: {why}");
+                }
+            }
+            Incoming::Change => {
+                rt.change.store(true, Ordering::Relaxed);
+                ctx.cloud_wake.set();
+            }
+            Incoming::Closed(_) => break,
+            Incoming::Reply { .. } | Incoming::Other => {}
+        }
+    }
+    ws.close();
+    *lock(&rt.ws) = None;
+    rt.joined.store(false, Ordering::Relaxed);
+    rt.alive.store(false, Ordering::Relaxed);
+    if was_live {
+        slog!("live updates off; checking every minute");
+    }
+    ctx.cloud_wake.set();
+}
+
+/// For dev checks of the stored key (never logs the seed).
+#[allow(dead_code)]
+pub fn device_key(c: &Creds) -> Option<DeviceKey> {
+    let seed = Zeroizing::new(<[u8; 32]>::try_from(b64_decode(&c.key_seed)?).ok()?);
+    Some(DeviceKey::from_seed(&seed))
+}

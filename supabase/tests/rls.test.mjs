@@ -5,6 +5,8 @@
 //   DATABASE_URL=postgres://... npm test
 //                                    -> an already-migrated database, e.g. a local
 //                                       `supabase start` (postgres:postgres@127.0.0.1:54322).
+//   + DB_BASE_ROLE=postgres          -> log in as another role (e.g. the CLI's temporary
+//                                       `cli_login_postgres`) and act as postgres.
 //
 // Every test runs inside one transaction that is rolled back, so nothing is
 // left behind in either mode. Identities are switched the way PostgREST does
@@ -21,6 +23,13 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const migrationsDir = path.join(here, '..', 'migrations');
 
 let db; // { query(sql, params) -> {rows}, exec(sql), close() }
+const BASE_ROLE = process.env.DB_BASE_ROLE;
+
+// Back to the test's own superuser-ish identity.
+async function resetRole() {
+  await db.query('reset role');
+  if (BASE_ROLE) await db.query(`set local role ${BASE_ROLE}`);
+}
 
 before(async () => {
   if (process.env.DATABASE_URL) {
@@ -60,14 +69,14 @@ function scenario(name, fn) {
     const s = {
       async user({ anon = false } = {}) {
         const id = randomUUID();
-        await db.query('reset role');
+        await resetRole();
         await db.query('insert into auth.users (id, email, is_anonymous) values ($1, $2, $3)', [
           id, anon ? null : `${id}@test.invalid`, anon,
         ]);
         return { id, anon };
       },
       async as(u) {
-        await db.query('reset role');
+        await resetRole();
         if (u === 'postgres') return;
         if (u === null) {
           await db.query("select set_config('request.jwt.claims', '{\"role\":\"anon\"}', true)");
@@ -124,7 +133,7 @@ function scenario(name, fn) {
     try {
       await fn(s);
     } finally {
-      await db.query('reset role').catch(() => {});
+      await resetRole().catch(() => {});
       await db.exec('rollback');
     }
   });
@@ -549,4 +558,114 @@ scenario('every public table has RLS on, and anon has no grants', async (s) => {
   const anonFns = await s.rows(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname in ('public', 'private') and has_function_privilege('anon', p.oid, 'execute')`);
   assert.deepEqual(anonFns, []);
+});
+
+// ------------------------------------------------------------------- S13
+
+scenario('S13 check-in: heartbeat + partners + pending count, devices only', async (s) => {
+  const a = await s.device('A');
+  const p = await s.partner();
+  await s.pair(a, p, 'Mum');
+  await s.as(p);
+  await s.rows("select public.issue_command($1, 'pause', '{\"minutes\":5}')", [a.deviceId]);
+  await s.fails('select public.device_checkin()', [], /not a device/);
+  await s.as(a);
+  const { device_checkin: c } = await s.one("select public.device_checkin('0.13.0')");
+  assert.ok(Math.abs(c.now_ms - Date.now()) < 120000);
+  assert.equal(c.pending, 1);
+  assert.deepEqual(c.partners.map((x) => [x.partner_id, x.display_name, x.role]), [[p.id, 'Mum', 'accountability']]);
+  const d = await s.one('select app_version, last_seen_at from public.devices');
+  assert.equal(d.app_version, '0.13.0');
+  assert.ok(d.last_seen_at);
+});
+
+scenario('S13 pending commands: own device, pending only, seq order, expiry in ms', async (s) => {
+  const a = await s.device('A');
+  const b = await s.device('B');
+  const p = await s.partner();
+  await s.pair(a, p);
+  await s.as(p);
+  await s.rows("select public.issue_command($1, 'pause', '{\"minutes\":5}', 60)", [a.deviceId]);
+  await s.rows("select public.issue_command($1, 'resume')", [a.deviceId]);
+  await s.as(a);
+  let { device_pending_commands: r } = await s.one('select public.device_pending_commands()');
+  assert.deepEqual(r.commands.map((c) => [c.seq, c.kind]), [[1, 'pause'], [2, 'resume']]);
+  assert.ok(r.commands[0].expires_at_ms - r.now_ms <= 60000 && r.commands[0].expires_at_ms > r.now_ms);
+  assert.equal(r.commands[0].issued_by, p.id);
+  await s.rows("select public.ack_command($1, 'applied')", [r.commands[0].id]);
+  ({ device_pending_commands: r } = await s.one('select public.device_pending_commands()'));
+  assert.deepEqual(r.commands.map((c) => c.seq), [2]);
+  await s.as(b);
+  ({ device_pending_commands: r } = await s.one('select public.device_pending_commands()'));
+  assert.deepEqual(r.commands, []);
+  await s.as(p);
+  await s.fails('select public.device_pending_commands()', [], /not a device/);
+});
+
+scenario('S13 events: detail is a short word list, new kinds allowed', async (s) => {
+  const a = await s.device('A');
+  await s.as(a);
+  const ins = 'insert into public.device_events (device_id, kind, detail, occurred_at) values ($1, $2, $3, now())';
+  await s.rows(ins, [a.deviceId, 'service_stop', 'shutdown']);
+  await s.rows(ins, [a.deviceId, 'settings_changed', 'protection,allowlist']);
+  await s.rows(ins, [a.deviceId, 'tamper', 'service_gap']);
+  await s.fails(ins, [a.deviceId, 'service_stop', 'Someone stopped it at 3am'], /check/);
+  await s.fails(ins, [a.deviceId, 'service_stop', 'https://x.com'], /check/);
+  await s.fails(ins, [a.deviceId, 'whatever', null], /check/);
+});
+
+scenario('S13 device removes a partner: audited, partner notified, others see it', async (s) => {
+  const a = await s.device('Laptop');
+  const p = await s.partner();
+  const q = await s.partner();
+  await s.pair(a, p, 'Mum');
+  await s.pair(a, q, 'Dad');
+  await s.as(p);
+  await s.rows("insert into public.quotes (device_id, partner_id, text, author) values ($1, $2, 'Keep going', 'Mum')", [a.deviceId, p.id]);
+  await s.as(q);
+  await s.fails('select public.device_remove_partner($1)', [p.id], /not a device/);
+  await s.as(a);
+  await s.rows('select public.device_remove_partner($1)', [p.id]);
+  await s.fails('select public.device_remove_partner($1)', [p.id], /no such partner/);
+  assert.deepEqual((await s.rows('select partner_id from public.partnerships')).map((r) => r.partner_id), [q.id]);
+  await s.as(p);
+  assert.equal((await s.rows('select * from public.devices')).length, 0);
+  const n = await s.one('select device_name, kind from public.partner_notices');
+  assert.deepEqual(n, { device_name: 'Laptop', kind: 'removed_by_device' });
+  await s.as(q);
+  assert.equal((await s.rows("select * from public.device_events where kind = 'partner_removed'")).length, 1);
+  assert.equal((await s.rows('select * from public.partner_notices')).length, 0);
+  await s.as('postgres');
+  assert.equal((await s.rows('select * from public.quotes')).length, 0);
+});
+
+scenario('S13 tamper sweep: silent > 30 min flagged once, clean goodbyes are not', async (s) => {
+  const a = await s.device('A');
+  const b = await s.device('B');
+  const c = await s.device('C');
+  const fresh = await s.device('D');
+  const never = await s.device('E');
+  for (const d of [a, b, c, fresh]) {
+    await s.as(d);
+    await s.rows('select public.device_checkin()');
+  }
+  await s.as(b);
+  await s.rows("insert into public.device_events (device_id, kind, detail, occurred_at) values ($1, 'service_stop', 'shutdown', now())", [b.deviceId]);
+  await s.as(c);
+  await s.rows("insert into public.device_events (device_id, kind, detail, occurred_at) values ($1, 'service_stop', 'stop', now())", [c.deviceId]);
+  await s.as('postgres');
+  await s.rows("update public.devices set last_seen_at = now() - interval '31 minutes' where id = any($1)", [[a.deviceId, b.deviceId, c.deviceId]]);
+  assert.equal((await s.one('select private.tamper_sweep() as n')).n, 2, 'A (no goodbye) and C (plain stop)');
+  assert.equal((await s.one('select private.tamper_sweep() as n')).n, 0, 'once per silence');
+  const flagged = await s.rows("select device_id from public.device_events where kind = 'tamper' and detail = 'silent' order by device_id");
+  assert.deepEqual(flagged.map((r) => r.device_id).sort(), [a.deviceId, c.deviceId].sort());
+  // A comes back, goes silent again: flagged again.
+  await s.as(a);
+  await s.rows('select public.device_checkin()');
+  await s.as('postgres');
+  await s.rows("update public.devices set last_seen_at = now() - interval '40 minutes', silent_flagged_at = now() - interval '50 minutes' where id = $1", [a.deviceId]);
+  assert.equal((await s.one('select private.tamper_sweep() as n')).n, 1);
+  void fresh; void never;
+  await s.as(a);
+  await s.fails('select private.tamper_sweep()', [], /permission denied/);
 });

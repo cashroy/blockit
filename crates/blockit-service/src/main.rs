@@ -4,7 +4,7 @@
 //! counts and the local event log; serves the settings app (password, sealed
 //! config, pause; S9); keeps SafeSearch in the hosts file, browser
 //! policies and family DNS in place (S10, `protect` + `win::enforce`).
-//! Uninstall gate (S11, `gate`). Later: Supabase sync (S13).
+//! Uninstall gate (S11, `gate`). Supabase sync (S13, `cloud` + `win::cloud`).
 //!
 //! Usage:
 //!   blockit-service                    run as the service (the SCM starts it)
@@ -27,6 +27,7 @@
 //!                                      dev helpers (elevated); uninstall
 //!                                      goes through the same gate
 
+pub mod cloud;
 pub mod gate;
 pub mod log;
 pub mod protect;

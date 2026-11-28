@@ -14,6 +14,7 @@ publish = false
 blockit-core = { path = "crates/blockit-core" }
 blockit-detect = { path = "crates/blockit-detect" }
 blockit-capture = { path = "crates/blockit-capture" }
+blockit-cloud = { path = "crates/blockit-cloud" }
 
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
@@ -21,6 +22,8 @@ thiserror = "=2.0.21"
 argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "password-hash", "getrandom"] }
 uuid = { version = "=1.29.3", features = ["serde"] }
 zeroize = "=1.9.2"
+# Device key (S13): Ed25519, pure Rust (no precomputed tables: it signs rarely).
+ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize"] }
 windows-numerics = "=0.3.1"
 # Settings app (apps/desktop). No Tauri CLI needed: `cargo build -p
 # blockit-app`; custom-protocol embeds ui/ (no dev server).
@@ -52,6 +55,7 @@ windows = { version = "=0.62.2", features = [
     "Win32_Graphics_Gdi",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinHttp",
     "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_Security_Authorization",
