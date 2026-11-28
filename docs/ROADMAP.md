@@ -81,6 +81,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - **Open source, but the repo stays private until the owner says otherwise.** Don't publish, push publicly, or link it anywhere public.
 - Platforms: Windows, then macOS.
 - Backend: Supabase. Website: Cloudflare Pages (free, works with a private repo).
+- **Owner decision 2026-11-28: no custom domain for now.** Website on the free `*.pages.dev` address (aim for `blockit.pages.dev`); alerts go by **web push** (S14b), not email. Email needs a domain whose DNS we control (Resend sending, Cloudflare Email Routing receiving): if the owner later gets a free `cashroy.eu.org` (slow approval) or similar, add it then. Supabase's built-in auth email is test-only (few per hour, team addresses only), so partner login should not depend on email until then (passkey / magic link while testing).
 - Everything must stay on free tiers.
 - Name: **"block it."**, all lowercase (red dot). Owner decision 2026-11-24. The owner will supply the icon later.
 - Website is an installable phone web app, locked with Face ID / Touch ID and/or a PIN.
