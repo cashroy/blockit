@@ -1,0 +1,13 @@
+{
+  "name": "blockit-supabase-tests",
+  "private": true,
+  "type": "module",
+  "description": "RLS + RPC tests for supabase/migrations. Runs on PGlite (no Docker) or, with DATABASE_URL, on a local Supabase.",
+  "scripts": {
+    "test": "node --test rls.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.5.16",
+    "pg": "8.23.1"
+  }
+}

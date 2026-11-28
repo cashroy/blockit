@@ -171,6 +171,16 @@ design/              theme tokens from cashroy.github.io
 - **Offline-first**: device applies the last known config; command queue syncs when online.
 - **Tamper alert**: device heartbeat every 5 min; a scheduled function flags devices silent for >30 min (while previously online) and notifies partners.
 
+## Supabase schema (S12)
+
+`supabase/migrations/` (3 files), tests in `supabase/tests` (PGlite, no Docker; see `supabase/README.md`).
+
+- **Principals.** A **device** signs in with Supabase **anonymous sign-in** and owns exactly one `devices` row (`auth_user_id`); it's the "owner" of its data, so Self mode needs no human account. A **partner** (accountability or parent) is an email account linked by `partnerships(device_id, partner_id, role, display_name)`. A user is never both (checked by the RPCs). Config `remote.owner_user_id` = the device's auth user.
+- **Pairing.** Device: `create_pairing_code()` → `XXXX-XXXX` (8 chars from 31, no 0/O/1/I/L, CSPRNG via `gen_random_uuid`), 10 min, one live code per device, only its SHA-256 stored. Partner: `claim_pairing_code(code, display_name)` → device id or NULL; single use; 10 wrong codes/hour per partner; max 5 partners per device; role = `parent` for parent-mode devices. A partner can leave (their quotes + verse picks go with it); a device can't drop a partner silently (S13: audited path).
+- **Visibility.** A partner sees only their **own** partnership row, the devices they're paired with, and their own quotes/verse picks/commands; all of a device's partners see its events and unblock requests. A device sees only its own row and everything addressed to it. `anon` has no table or function grants at all. Helpers in schema `private` (not exposed by the API), `SECURITY DEFINER` with `search_path = ''`. Column-level grants stop devices editing `last_seen_at`, keys or ids, and partners editing devices.
+- **Content to the device.** `quotes` (text ≤200, author ≤60, ≤200 per partner per device). `verse_picks` stores **references only** (USFM book code + chapter + verse or a range of ≤6), checked against `bible_books` (66 books, chapter counts); only while `devices.verses_enabled` (off by default, set on the device). No verse text column exists.
+- **Remote (S13).** `commands(device_id, seq, kind, payload ≤2 KB, expires_at ≤7 d, signature, status)`: only via `issue_command()` (paired, non-anonymous, seq = per-device +1 under a row lock); device acks once via `ack_command()`. `uninstall_token` / `reset_password` payloads may hold only `{hash: $argon2id$…, expires_at_ms}`: the secret is made on the partner's phone and never reaches the server. `device_heartbeat()` sets `last_seen_at`. `device_events` is append-only (kind, category, exe name without path, domain, count, timestamp; no update/delete). `unblock_requests` created by the device (always pending), decided by a partner with `decide_unblock_request()`, which also queues `approve_unblock`/`deny_unblock`.
+
 ## Web app (manage from your phone)
 
 The website at `apps/partner-web` is a **Progressive Web App**: it uses a manifest and a service worker so it can be installed with "Add to Home Screen" (iOS Safari, Android Chrome, desktop). It opens full-screen with the block it. icon and works on a bad connection; commands queue until the phone is back online.
