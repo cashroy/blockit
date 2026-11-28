@@ -1,0 +1,8 @@
+{
+  "_comment": "Public values only (they ship in the app and the website; RLS guards the data). Never put the service_role key or the database password here.",
+  "name": "blockit",
+  "ref": "xpjfgvqxryvtzpinhrbs",
+  "region": "eu-west-2",
+  "url": "https://xpjfgvqxryvtzpinhrbs.supabase.co",
+  "publishable_key": "sb_publishable_B11lqvZ44G75gcZyuLrOQQ_A03glsYZ"
+}

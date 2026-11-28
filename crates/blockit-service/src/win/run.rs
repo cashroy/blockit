@@ -594,6 +594,9 @@ fn reload_config(ctx: &Ctx) {
             if c.security.password_hash.is_none() {
                 c.security = st.config.security.clone();
             }
+            // Pairing, device id and command seq belong to the service
+            // (S13): a dropped-in file never changes them.
+            c.remote = st.config.remote.clone();
             c
         }
     };

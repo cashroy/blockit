@@ -29,5 +29,7 @@ pub fn project() -> Project {
     }
 }
 
-pub const PROJECT_URL: &str = "https://REPLACE.supabase.co";
-pub const PROJECT_KEY: &str = "REPLACE";
+/// Project `blockit` (ref xpjfgvqxryvtzpinhrbs, London, free plan).
+pub const PROJECT_URL: &str = "https://xpjfgvqxryvtzpinhrbs.supabase.co";
+/// Publishable key (public; replaces the legacy anon key).
+pub const PROJECT_KEY: &str = "sb_publishable_B11lqvZ44G75gcZyuLrOQQ_A03glsYZ";

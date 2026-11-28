@@ -17,13 +17,28 @@ npx supabase@3.1.0 start
 $env:DATABASE_URL = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"; npm test --prefix supabase\tests
 ```
 
-## Linking a real project (owner step, free tier)
+## The hosted project (linked 2026-11-28, S13)
 
-Not done yet: needs the owner's sign-in. Nothing here costs money on the free plan.
+`blockit`, ref `xpjfgvqxryvtzpinhrbs`, West Europe (London), **free plan**, org `cashroy`. Public values are in `project.json` (URL + publishable key; also compiled into `blockit-cloud`). The service-role key and the database password stay in the dashboard / the owner's password manager, never in the repo.
 
-1. Create a free project at supabase.com (region near you). Keep the database password.
-2. Auth → Sign In / Providers: turn on **Anonymous sign-ins** (devices use them) and Email. Turn on CAPTCHA protection for anonymous sign-ins if abuse ever shows up.
-3. `npx supabase@3.1.0 login`, then `npx supabase@3.1.0 link --project-ref <ref>`, then `npx supabase@3.1.0 db push`.
-4. Optional check against the real DB: `$env:DATABASE_URL = "<session pooler URL>"; npm test --prefix supabase\tests` (all rolled back).
+- Auth: Anonymous sign-ins **on** (devices), Email on (partners). Turn on CAPTCHA for anonymous sign-ins if abuse ever shows up (rate limit is 30/hour/IP).
+- pg_cron job `blockit-tamper-sweep` (every 5 min) and the `supabase_realtime` publication (commands, partnerships) are created by migration `…04_s13_sync.sql`.
 
-The **anon key** may ship in the app and website (RLS does the guarding). The **service-role key** never leaves Supabase.
+**Push migrations** (no DB password needed: the CLI makes a temporary login role):
+
+```powershell
+npx.cmd supabase@3.1.0 login        # once per machine, in a real terminal (asks for a code from the browser)
+npx.cmd supabase@3.1.0 link --project-ref xpjfgvqxryvtzpinhrbs
+npx.cmd supabase@3.1.0 db push --remote
+```
+
+**Tests against the hosted DB** (all rolled back): get a temporary login role from the Management API (`POST /v1/projects/<ref>/cli/login-role`, with the CLI's token), then
+
+```powershell
+$env:NODE_EXTRA_CA_CERTS = "<path>\prod-ca-2021.crt"   # Supabase Root 2021 CA (dashboard > Database > SSL)
+$env:DATABASE_URL = "postgresql://cli_login_postgres.<ref>:<temp password>@aws-1-eu-west-2.pooler.supabase.com:5432/postgres?sslmode=require"
+$env:DB_BASE_ROLE = "postgres"
+npm test --prefix supabase	ests
+```
+
+The anon/publishable key may ship in the app and website (RLS does the guarding). The **service-role key** never leaves Supabase.

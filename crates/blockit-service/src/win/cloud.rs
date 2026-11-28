@@ -67,6 +67,8 @@ pub struct Shared {
     view: Mutex<RemoteView>,
     /// Upload new events now (sleep, uninstall).
     pub flush_now: AtomicBool,
+    /// Realtime is joined and recently heard from.
+    live: AtomicBool,
 }
 
 impl std::fmt::Debug for Job {
@@ -83,6 +85,7 @@ impl Shared {
             rx: Mutex::new(Some(rx)),
             view: Mutex::new(RemoteView::default()),
             flush_now: AtomicBool::new(false),
+            live: AtomicBool::new(false),
         }
     }
 }
@@ -111,9 +114,7 @@ fn view(ctx: &Ctx) -> RemoteView {
     v.enabled = cfg.remote.enabled;
     v.registered = cfg.remote.device_id.is_some();
     v.partners = cfg.remote.partners.clone();
-    if !v.enabled {
-        v.live = false;
-    }
+    v.live = v.enabled && ctx.cloud.live.load(Ordering::Relaxed);
     v
 }
 
@@ -242,6 +243,7 @@ pub fn run(ctx: Arc<Ctx>) {
             let _ = job.reply.send(r);
         }
         w.tick();
+        ctx.cloud.live.store(w.online() && w.rt.live(), Ordering::Relaxed);
     }
     w.final_flush();
     w.rt.close();
@@ -759,6 +761,7 @@ fn realtime_reader(rt: &Rt, ctx: &Ctx, conn: &dyn WsConnect, url: &str, device: 
                     break;
                 }
                 rt.joined.store(true, Ordering::Relaxed);
+                ctx.cloud.live.store(true, Ordering::Relaxed);
             }
             Incoming::System { ok, why } => {
                 if ok && !was_live {
@@ -780,6 +783,7 @@ fn realtime_reader(rt: &Rt, ctx: &Ctx, conn: &dyn WsConnect, url: &str, device: 
     *lock(&rt.ws) = None;
     rt.joined.store(false, Ordering::Relaxed);
     rt.alive.store(false, Ordering::Relaxed);
+    ctx.cloud.live.store(false, Ordering::Relaxed);
     if was_live {
         slog!("live updates off; checking every minute");
     }
