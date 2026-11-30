@@ -10,6 +10,7 @@ import { signinGuard } from './guard.js';
 import { redirectIfOldAddress } from './redirect.js';
 import { codeFromText, pairLink, qrSvg } from './qr.js';
 import { canScan, scanQr } from './scan.js';
+import { lockPrefs, setLockPrefs, createLockTimer, isPin, weakPin } from './lock.js';
 
 redirectIfOldAddress();
 
@@ -20,6 +21,8 @@ let recovering = false; // arrived from a "reset password" email
 let channel = null;
 let installEvent = null;
 let booted = false;
+let locked = false; // S14b app lock showing
+const lockTimer = createLockTimer();
 
 // ----------------------------------------------------------------- shell
 
@@ -35,6 +38,7 @@ function nav() {
 }
 
 function page(...kids) {
+  if (locked && session) return; // a page that finished loading after the lock came up
   root.replaceChildren(nav(), h('main', { class: 'wrap' }, ...kids));
   window.scrollTo(0, 0);
 }
@@ -45,6 +49,7 @@ function route() {
   if (/^(access_token|error)=/.test(raw)) return;
   const [path, ...rest] = raw.replace(/^\//, '').split('/');
   if (recovering) return newPasswordPage();
+  if (session && locked) return lockPage();
   // A QR / invite link: #/pair/XXXX-XXXX. Keep the code through sign-in.
   if (path === 'pair' && rest[0]) {
     const c = codeFromText(rest[0]);
@@ -58,6 +63,7 @@ function route() {
     return signInPage();
   }
   if (path === 'recovery-code') return recoveryCodePage(rest[0] === 'new');
+  if (path === 'lock-setup') return lockSetupPage();
   if (path === 'role') return rolePage();
   if (path === 'pair') return pairPage(takePending());
   if (path === 'account') return accountPage();
@@ -458,12 +464,12 @@ function renderRequests(el, reqs, w, refresh) {
   if (!pending.length) return el.replaceChildren();
   el.replaceChildren(section(w.requests, pending.map((r) => {
     const mins = h('select', {}, MINUTES.map((m) => h('option', { value: m }, `for ${minLabel(m)}`)));
-    const decide = (approve) => (e) => busy(e.currentTarget, async () => {
+    const decide = (approve) => (e) => busy(e.currentTarget, () => guarded(async () => {
       const s = await api.act({ t: 'decide', id: r.id, approve, minutes: Number(mins.value) },
         approve ? 'Approve request' : 'Deny request');
       toast(s === 'queued' ? 'Saved. It will be sent when you are online.' : approve ? 'Approved.' : 'Denied.');
       refresh();
-    });
+    }));
     return h('div', { class: 'request' },
       h('p', {}, h('strong', {}, r.domain ?? r.app_name), ` · ${fmtDate(r.created_at)}`),
       h('div', { class: 'row wrap-gap' }, mins,
@@ -473,11 +479,11 @@ function renderRequests(el, reqs, w, refresh) {
 }
 
 function sendCmd(d, kind, payload, label, refresh) {
-  return async (e) => busy(e.currentTarget, async () => {
+  return async (e) => busy(e.currentTarget, () => guarded(async () => {
     const s = await api.act({ t: 'cmd', device: d.id, kind, payload }, label);
     toast(s === 'queued' ? 'Saved. It will be sent when you are online.' : `${label}: sent. The PC applies it within a minute.`);
     refresh();
-  });
+  }));
 }
 
 function renderControls(el, d, w, refresh) {
@@ -485,7 +491,7 @@ function renderControls(el, d, w, refresh) {
   const strict = h('select', {}, STRICTNESS.map((s) => h('option', { value: s.value }, `${s.label}: ${s.hint}`)));
   strict.value = 'standard';
   const secretOut = h('div');
-  const secret = (kind, label, hint) => (e) => busy(e.currentTarget, async () => {
+  const secret = (kind, label, hint) => (e) => busy(e.currentTarget, () => guarded(async () => {
     if (!confirm(kind === 'uninstall_token'
       ? `Make a one-time uninstall token for ${d.name}? Anyone with it can remove block it.`
       : `Reset the block it. password on ${d.name}?`)) return;
@@ -497,8 +503,9 @@ function renderControls(el, d, w, refresh) {
       status === 'queued' ? h('p', { class: 'small' }, 'Saved: it will be sent when you are online.') : null,
       h('p', { class: 'small muted' }, 'It is shown only now. We never store it, only a scrambled copy goes to the PC.')));
     refresh();
-  });
+  }));
   el.replaceChildren(section('Controls',
+    h('p', { class: 'muted small' }, "Pausing, loosening and removal ask you to confirm it's you (Face ID, fingerprint or your password). Every command is signed on this phone."),
     h('p', { class: 'label' }, 'Pause protection'),
     h('div', { class: 'row wrap-gap' },
       MINUTES.map((m) => h('button', { class: 'btn small', onclick: sendCmd(d, 'pause', { minutes: m }, `Pause ${minLabel(m)}`, refresh) }, minLabel(m))),
@@ -686,11 +693,11 @@ async function accountPage() {
         } }, 'Remove'))))) : null,
     api.passkeysSupported()
       ? h('div', { class: 'row wrap-gap' }, keyName,
-        h('button', { class: 'btn small primary', onclick: (e) => busy(e.currentTarget, async () => {
+        h('button', { class: 'btn small primary', onclick: (e) => busy(e.currentTarget, () => guarded(async () => {
           await api.addPasskey(keyName.value.trim() || guessDeviceName());
           toast('Passkey added. Next time, tap "Sign in with a passkey".');
           route();
-        }) }, 'Add a passkey'))
+        })) }, 'Add a passkey'))
       : h('p', { class: 'muted small' }, "This browser can't make passkeys."),
     h('p', { class: 'muted small' }, `Passkeys belong to this address (${SITE.host}). If the site moves, add them again.`));
 
@@ -718,8 +725,255 @@ async function accountPage() {
         pw.value = '';
         toast('Password changed.');
       }) }, 'Change password')),
+    lockSection(),
+    pushSection(),
+    keysSection(),
     section('This app', install,
-      h('button', { class: 'btn small', onclick: async () => { await api.signOut(); } }, 'Sign out')));
+      h('button', { class: 'btn small', onclick: async () => { await api.signOut(); } }, 'Sign out')),
+    deleteSection());
+}
+
+// ------------------------------------------------- S14b: confirm it's you
+
+// Runs fn; if the server wants a fresh check first, asks for one and runs
+// fn again (once).
+async function guarded(fn) {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!api.needsStepup(e)) throw e;
+    if (!(await confirmIt())) throw new Error('Cancelled.');
+    return fn();
+  }
+}
+
+// "Confirm it's you": a passkey (Face ID / fingerprint) if the account has
+// one, else the password. Opens a 5-minute window. Resolves true/false.
+async function confirmIt() {
+  let keys = [];
+  try { keys = await api.listPasskeys(); } catch { /* offline: the password path still shows */ }
+  const usePasskey = keys.length > 0 && api.passkeysSupported();
+  const usePassword = api.hasPasswordLogin(session?.user);
+  return new Promise((resolve) => {
+    const close = (ok) => { box.remove(); resolve(ok); };
+    const pw = h('input', { type: 'password', autocomplete: 'current-password' });
+    const passkeyBtn = usePasskey ? h('button', { class: 'btn primary', onclick: (e) => busy(e.currentTarget, async () => {
+      await api.stepupWithPasskey();
+      close(true);
+    }) }, 'Use Face ID / fingerprint') : null;
+    const pwBtn = h('button', { class: `btn ${usePasskey ? '' : 'primary'}`, onclick: (e) => busy(e.currentTarget, async () => {
+      if (!pw.value) throw new Error('Type your password.');
+      const until = await api.stepupWithPassword(session.user.email, pw.value);
+      if (!until) throw new Error("That didn't work. Try again.");
+      close(true);
+    }) }, 'Confirm with password');
+    const box = h('div', { class: 'scan', role: 'dialog', 'aria-modal': 'true', 'aria-label': "Confirm it's you" },
+      h('div', { class: 'scan-box' },
+        h('h3', {}, "Confirm it's you"),
+        h('p', { class: 'muted small' }, 'This loosens protection, so we check first. It stays confirmed for 5 minutes.'),
+        passkeyBtn,
+        usePassword ? h('div', { class: 'stack' }, field('Password', pw), pwBtn) : null,
+        !usePasskey && !usePassword ? h('p', { class: 'note' },
+          'Sign out, sign in again with Google, then try again within 5 minutes. Adding a passkey in Account makes this one tap.') : null,
+        h('button', { class: 'btn', onclick: () => close(false) }, 'Cancel')));
+    document.body.append(box);
+    (passkeyBtn ?? pw).focus?.();
+  });
+}
+
+// ------------------------------------------------------ S14b: app lock
+
+const lockOn = () => !!session && lockPrefs(localStorage, session.user.id).on;
+
+async function lockPage() {
+  let keys = [];
+  let pin = false;
+  try {
+    [keys, pin] = await Promise.all([api.listPasskeys(), api.hasAppPin()]);
+  } catch { /* offline */ }
+  const usePasskey = api.passkeysSupported() && (keys.length > 0 || !navigator.onLine);
+  const unlock = () => {
+    locked = false;
+    route();
+  };
+  const pinInput = h('input', { type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 6, autocomplete: 'off',
+    class: 'mono big', 'aria-label': 'PIN' });
+  const pinBtn = h('button', { class: 'btn primary', type: 'submit' }, 'Unlock');
+  const pinForm = pin ? h('form', { class: 'stack', onsubmit: (e) => {
+    e.preventDefault();
+    busy(pinBtn, async () => {
+      if (!isPin(pinInput.value)) throw new Error('The PIN is 6 digits.');
+      try {
+        await api.verifyAppPin(pinInput.value);
+      } catch (err) {
+        pinInput.value = '';
+        if (/sign in again/i.test(err.message)) {
+          toast(err.message, 'alert');
+          await api.signOut();
+          return;
+        }
+        throw err;
+      }
+      unlock();
+    });
+  } }, field('PIN', pinInput), pinBtn) : null;
+  const passkeyBtn = usePasskey ? h('button', { class: `btn ${pin ? '' : 'primary'}`, onclick: (e) => busy(e.currentTarget, async () => {
+    // Online: checked by the server (also confirms it's you for 5 min).
+    if (navigator.onLine) await api.stepupWithPasskey();
+    else await api.localPasskeyCheck();
+    unlock();
+  }) }, 'Unlock with Face ID / fingerprint') : null;
+  root.replaceChildren(h('header', { class: 'top' }, h('span', { class: 'wordmark' }, brand())),
+    h('main', { class: 'wrap' },
+      h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Locked'), h('h1', {}, 'Unlock')),
+      h('div', { class: 'panel' },
+        passkeyBtn, pinForm,
+        !passkeyBtn && !pinForm ? h('p', { class: 'note' }, navigator.onLine
+          ? 'No way to unlock is set up on this phone. Sign out and sign in again.'
+          : "You're offline. Unlocking with a PIN needs a connection.") : null,
+        h('p', { class: 'links' }, h('button', { class: 'link', onclick: () => api.signOut() }, 'Sign out')))));
+  pinInput.focus();
+}
+
+function lockNow() {
+  if (!lockOn() || locked) return;
+  locked = true;
+  document.querySelector('.scan')?.remove();
+  route();
+}
+
+// First sign-in on this phone: offer the app lock and notifications.
+async function lockSetupPage() {
+  page(h('p', { class: 'muted' }, 'Loading…'));
+  let keys = [];
+  let pin = false;
+  try { [keys, pin] = await Promise.all([api.listPasskeys(), api.hasAppPin()]); } catch { /* offline */ }
+  const done = (on) => {
+    setLockPrefs(localStorage, session.user.id, { on });
+    go(nextHash());
+  };
+  page(
+    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'One more step'), h('h1', {}, 'Lock this app')),
+    h('div', { class: 'panel' },
+      h('p', {}, 'Ask for Face ID, your fingerprint or a PIN when the app opens or comes back after 5 minutes. Recommended: this app can pause protection.'),
+      api.passkeysSupported() && !keys.length ? h('button', { class: 'btn primary', onclick: (e) => busy(e.currentTarget, () => guarded(async () => {
+        await api.addPasskey(guessDeviceName());
+        toast('Passkey added.');
+        done(true);
+      })) }, 'Use Face ID / fingerprint') : null,
+      keys.length && api.passkeysSupported() ? h('button', { class: 'btn primary', onclick: () => done(true) }, 'Lock with my passkey') : null,
+      pin ? h('button', { class: 'btn', onclick: () => done(true) }, 'Lock with my PIN') : pinSetup(() => done(true)),
+      h('button', { class: 'btn', onclick: () => done(false) }, 'Not now')),
+    pushSection());
+}
+
+function pinSetup(onDone) {
+  const a = h('input', { type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 6, autocomplete: 'off', class: 'mono' });
+  const b = h('input', { type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 6, autocomplete: 'off', class: 'mono' });
+  const btn = h('button', { class: 'btn small', type: 'submit' }, 'Set PIN');
+  return h('form', { class: 'stack', onsubmit: (e) => {
+    e.preventDefault();
+    busy(btn, () => guarded(async () => {
+      if (!isPin(a.value)) throw new Error('The PIN is 6 digits.');
+      if (weakPin(a.value)) throw new Error('Pick a PIN that is harder to guess.');
+      if (a.value !== b.value) throw new Error("The two PINs don't match.");
+      await api.setAppPin(a.value);
+      a.value = b.value = '';
+      toast('PIN set.');
+      onDone();
+    }));
+  } }, field('New 6-digit PIN', a, 'Checked by our server; 5 wrong tries sign you out.'), field('PIN again', b), btn);
+}
+
+function lockSection() {
+  const uid = session.user.id;
+  const prefs = lockPrefs(localStorage, uid);
+  const el = section('App lock', h('p', { class: 'muted small' }, 'Loading…'));
+  (async () => {
+    let keys = [];
+    let pin = false;
+    try { [keys, pin] = await Promise.all([api.listPasskeys(), api.hasAppPin()]); } catch { /* offline */ }
+    const canLock = (keys.length && api.passkeysSupported()) || pin;
+    el.replaceChildren(h('h3', {}, 'App lock'),
+      h('p', { class: 'muted small' }, 'Asks for Face ID, your fingerprint or your PIN when the app opens or comes back after 5 minutes. On this phone only.'),
+      canLock ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: prefs.on, onchange: (e) => {
+        setLockPrefs(localStorage, uid, { on: e.currentTarget.checked });
+        toast(e.currentTarget.checked ? 'App lock on.' : 'App lock off.');
+      } }), ' Lock this app') : h('p', { class: 'note' }, 'Add a passkey above or set a PIN first.'),
+      pin ? h('div', { class: 'row wrap-gap' },
+        h('span', { class: 'tag ok' }, 'PIN set'),
+        h('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
+          await api.clearAppPin();
+          toast('PIN removed.');
+          route();
+        }) }, 'Remove PIN')) : null,
+      pinSetup(() => route()));
+  })();
+  return el;
+}
+
+function pushSection() {
+  const el = section('Notifications', h('p', { class: 'muted small' }, 'Loading…'));
+  (async () => {
+    let state = 'unsupported';
+    try { state = await api.pushState(); } catch { /* offline */ }
+    const ios = /iphone|ipad/i.test(navigator.userAgent) && !navigator.standalone;
+    el.replaceChildren(h('h3', {}, 'Notifications'),
+      h('p', { class: 'muted small' }, 'Get a notification on this phone when a PC asks to unblock something or something looks like tampering. It says which PC and what happened, never what was on screen.'),
+      state === 'unsupported' ? h('p', { class: 'note' }, ios
+        ? 'On iPhone, install the app first: tap Share, then "Add to Home Screen", and open it from there.'
+        : SITE.vapidPublicKey ? "This browser can't show notifications." : 'Notifications are not switched on yet.')
+        : state === 'denied' ? h('p', { class: 'note' }, 'Notifications are blocked for this site. Allow them in the browser settings.')
+          : state === 'on'
+            ? h('div', { class: 'row wrap-gap' }, h('span', { class: 'tag ok' }, 'On for this phone'),
+              h('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
+                await api.disablePush();
+                toast('Notifications off.');
+                el.replaceWith(pushSection());
+              }) }, 'Turn off'))
+            : h('button', { class: 'btn small primary', onclick: (e) => busy(e.currentTarget, async () => {
+              await api.enablePush();
+              toast('Notifications on.');
+              el.replaceWith(pushSection());
+            }) }, 'Turn on notifications'));
+  })();
+  return el;
+}
+
+function keysSection() {
+  const el = section('Phones that can send commands', h('p', { class: 'muted small' }, 'Loading…'));
+  (async () => {
+    let keys = [];
+    let mine = null;
+    try { [keys, mine] = await Promise.all([api.listSigningKeys(), api.thisPhoneKey()]); } catch { /* offline */ }
+    el.replaceChildren(h('h3', {}, 'Phones that can send commands'),
+      h('p', { class: 'muted small' }, 'Each phone signs your commands with its own key, and the PC checks it. Remove a phone you lost.'),
+      keys.length ? h('ul', { class: 'list' }, keys.map((k) => h('li', {},
+        h('span', {}, k.name, mine?.publicB64 === k.public_key ? h('span', { class: 'muted small' }, ' (this phone)') : null,
+          h('span', { class: 'muted small' }, ` · added ${fmtDate(k.created_at)}`)),
+        h('button', { class: 'link', onclick: (e) => busy(e.currentTarget, async () => {
+          if (!confirm(`Remove "${k.name}"? Commands it signed before still count; it can't send new ones.`)) return;
+          await api.removeSigningKey(k.id);
+          if (mine?.publicB64 === k.public_key) await api.dropThisPhoneKey();
+          route();
+        }) }, 'Remove')))) : h('p', { class: 'muted small' }, 'None yet. This phone gets one the first time you send a command.'));
+  })();
+  return el;
+}
+
+function deleteSection() {
+  const email = h('input', { type: 'email', autocomplete: 'off', inputmode: 'email', placeholder: session.user.email });
+  return section('Delete my account',
+    h('p', { class: 'muted small' }, 'Deletes your account and everything in it: your pairings, quotes, verse picks, passkeys and notifications. It can\'t be undone. The PCs you were paired with keep protecting with their own settings and password; their other partners see that you left.'),
+    field('Type your email to confirm', email),
+    h('button', { class: 'btn small danger', onclick: (e) => busy(e.currentTarget, () => guarded(async () => {
+      if (email.value.trim().toLowerCase() !== String(session.user.email).toLowerCase()) {
+        throw new Error("That isn't the email of this account.");
+      }
+      if (!confirm('Delete your block it. account for good?')) return;
+      await api.deleteAccount(email.value.trim());
+      toast('Your account is deleted.');
+    })) }, 'Delete my account'));
 }
 
 function guessDeviceName() {
@@ -747,6 +1001,7 @@ async function afterSignIn() {
   try {
     if (!(await api.hasRecoveryCode())) return go('#/recovery-code');
   } catch { /* offline: carry on */ }
+  if (!lockPrefs(localStorage, session.user.id).asked) return go('#/lock-setup');
   if (peekPending()) return go('#/pair');
   if (/^#\/(signin|signup|forgot|recover)?$/.test(location.hash) || !location.hash) go('#/');
   else route();
@@ -761,9 +1016,12 @@ async function boot() {
       return setTimeout(route, 0);
     }
     if (event === 'SIGNED_OUT') {
+      locked = false;
       channel?.unsubscribe();
       return setTimeout(() => go('#/signin'), 0);
     }
+    // A fresh sign-in counts as "confirmed it's you" for 5 minutes.
+    if (event === 'SIGNED_IN') api.stepupFromSignin().catch(() => {});
     if (event === 'SIGNED_IN' && !was && booted) setTimeout(afterSignIn, 0);
   });
   const { data } = await api.sb.auth.getSession();
@@ -778,6 +1036,12 @@ async function boot() {
   window.addEventListener('offline', route);
   api.queue.onChange(() => document.querySelector('header.top')?.replaceWith(nav()));
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; });
+  // App lock: on open, and after 5 minutes in the background.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') lockTimer.hidden();
+    else if (lockTimer.visible()) lockNow();
+  });
+  if (session && lockOn()) locked = true;
   booted = true;
   if (session) {
     flush();

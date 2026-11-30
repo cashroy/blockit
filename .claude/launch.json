@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "partner-web",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["apps/partner-web/serve.mjs"],
+      "port": 8788
+    }
+  ]
+}

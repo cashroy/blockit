@@ -7,6 +7,7 @@ import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import { SITE } from './site.gen.js';
 import { argon2idPhc, makeRecoveryCode, makeTempPassword, makeUninstallToken, recoveryHash } from './secrets.js';
 import { createQueue, isNetworkError } from './queue.js';
+import { commandMessage, ed25519Supported, forgetKey, loadKey, markRegistered, newKey, signWith } from './sign.js';
 
 export const sb = createClient(SITE.supabaseUrl, SITE.supabasePublishableKey, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' },
@@ -119,6 +120,173 @@ export async function newRecoveryCode() {
   return code;
 }
 
+// ------------------------------------------------ S14b: fresh checks
+
+// Errors that mean "confirm it's you first" (a database hint or the
+// function's 403 text).
+export const needsStepup = (e) => e?.hint === 'stepup' || /confirm it.s you/i.test(String(e?.message ?? ''));
+
+export async function stepupUntil() {
+  return check(await sb.rpc('stepup_until'));
+}
+// A sign-in in the last 5 minutes counts (called after every sign-in).
+export async function stepupFromSignin() {
+  return check(await sb.rpc('stepup_from_signin'));
+}
+// Face ID / fingerprint with one of this account's passkeys, verified by
+// the server: opens a 5-minute window for sensitive actions.
+export async function stepupWithPasskey() {
+  const { challengeId, options } = await authExtra('stepup-options', {}, true);
+  const response = await startAuthentication({ optionsJSON: options });
+  return (await authExtra('stepup-verify', { challengeId, response }, true)).until;
+}
+// Same check done on the phone only (no network): good enough to open the
+// app lock offline, but it opens no server window.
+export async function localPasskeyCheck() {
+  await navigator.credentials.get({
+    publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      rpId: location.hostname,
+      userVerification: 'required',
+      timeout: 60000,
+    },
+  });
+}
+// Password accounts: re-enter the password (a fresh sign-in).
+export async function stepupWithPassword(email, password) {
+  await signIn(email, password);
+  return stepupFromSignin();
+}
+export const hasPasswordLogin = (user) =>
+  (user?.identities ?? []).some((i) => i.provider === 'email') || user?.app_metadata?.provider === 'email';
+
+// ------------------------------------------------- S14b: app lock PIN
+export async function hasAppPin() {
+  return check(await sb.rpc('has_app_pin'));
+}
+export async function setAppPin(pin) {
+  return authExtra('pin-set', { pin }, true);
+}
+export async function verifyAppPin(pin) {
+  return authExtra('pin-verify', { pin }, true);
+}
+export async function clearAppPin() {
+  return check(await sb.rpc('clear_app_pin'));
+}
+
+// ------------------------------------------- S14b: this phone's signing key
+
+async function myId() {
+  const { data } = await sb.auth.getSession();
+  if (!data.session) throw new Error('Sign in first.');
+  return data.session.user.id;
+}
+
+// The key this phone signs commands with, registered on the account (needs
+// a fresh check the first time). Made once per phone + account.
+export async function ensureSigningKey() {
+  const uid = await myId();
+  let rec = await loadKey(uid);
+  if (rec?.registered) return rec;
+  if (!rec) {
+    if (!(await ed25519Supported())) {
+      throw new Error('This browser is too old to send commands safely. Update it (iOS 17+, Chrome 137+, Firefox 130+).');
+    }
+    rec = await newKey(uid);
+  }
+  check(await sb.rpc('add_signing_key', { p_public_key: rec.publicB64, p_name: deviceName() }));
+  return markRegistered(uid, rec);
+}
+
+export async function listSigningKeys() {
+  return check(await sb.from('partner_keys').select('id, public_key, name, created_at').order('created_at'));
+}
+export async function removeSigningKey(id) {
+  return check(await sb.from('partner_keys').delete().eq('id', id));
+}
+export async function thisPhoneKey() {
+  try {
+    return await loadKey(await myId());
+  } catch {
+    return null;
+  }
+}
+// The key was removed (here or on another phone): make a new one next time.
+export async function dropThisPhoneKey() {
+  await forgetKey(await myId());
+}
+
+export function deviceName() {
+  const ua = typeof navigator === 'undefined' ? '' : navigator.userAgent;
+  if (/iphone/i.test(ua)) return 'iPhone';
+  if (/ipad/i.test(ua)) return 'iPad';
+  if (/android/i.test(ua)) return 'Android phone';
+  if (/windows/i.test(ua)) return 'Windows PC';
+  if (/mac/i.test(ua)) return 'Mac';
+  return 'Phone';
+}
+
+async function signed(deviceId, kind, payload, ttlSecs) {
+  const rec = await ensureSigningKey();
+  const nonce = crypto.randomUUID();
+  const expiresMs = Date.now() + ttlSecs * 1000;
+  const signature = await signWith(rec.privateKey, commandMessage(deviceId, nonce, kind, payload, expiresMs));
+  return { nonce, expiresMs, signature };
+}
+
+// ------------------------------------------------------ S14b: Web Push
+
+export const pushSupported = () =>
+  typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && !!SITE.vapidPublicKey;
+
+const keyBytes = (b64u) => Uint8Array.from(atob(b64u.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+
+export async function pushState() {
+  if (!pushSupported()) return 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  if (!sub) return 'off';
+  const rows = check(await sb.from('push_subscriptions').select('id').eq('endpoint', sub.endpoint));
+  return rows.length ? 'on' : 'off';
+}
+
+export async function enablePush() {
+  if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications are blocked for this site. Allow them in the browser settings.');
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(SITE.vapidPublicKey) });
+  const j = sub.toJSON();
+  await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+  const { error } = await sb.from('push_subscriptions').insert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth });
+  if (error) {
+    if (/duplicate|unique/i.test(error.message)) throw new Error('Another account on this phone gets these notifications. Turn them off there first.');
+    throw error;
+  }
+}
+
+export async function disablePush() {
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  if (!sub) return;
+  await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+  await sub.unsubscribe();
+}
+
+// --------------------------------------------- S14b: delete my account
+
+// The server checks the typed email and a fresh check, then deletes the
+// account (data cascades). Local leftovers on this phone go too.
+export async function deleteAccount(typedEmail) {
+  await authExtra('delete-account', { email: typedEmail }, true);
+  try { await disablePush(); } catch { /* not subscribed */ }
+  try { await dropThisPhoneKey(); } catch { /* none */ }
+  try {
+    for (const k of Object.keys(localStorage)) if (k.startsWith('blockit.')) localStorage.removeItem(k);
+  } catch { /* private mode */ }
+  await sb.auth.signOut({ scope: 'local' });
+}
+
 // ---------------------------------------------------------- dashboard
 
 export async function claimCode(code, displayName) {
@@ -181,17 +349,34 @@ export async function renameMe(deviceId, userId, displayName) {
 
 // ------------------------------------------- writes that may be queued
 
-// How long the device has to pick a command up (server rule: 30 s .. 7 days).
+// How long the device has to pick a command up (server rule: 10 s .. 7 days).
 const TTL = { pause: 1800, resume: 1800, set_strictness: 86400, add_allow: 86400, uninstall_token: 86400, reset_password: 86400 };
+
+// What loosens protection needs a fresh check (same list as the database's
+// private.command_is_sensitive) and is never queued offline.
+export const SENSITIVE = new Set(['pause', 'set_strictness', 'add_allow', 'uninstall_token', 'reset_password', 'approve_unblock']);
+export const opIsSensitive = (op) => (op.t === 'cmd' && SENSITIVE.has(op.kind)) || (op.t === 'decide' && op.approve);
 
 export async function runOp(op) {
   switch (op.t) {
-    case 'cmd':
+    case 'cmd': {
+      const ttl = TTL[op.kind] ?? 600;
+      const s = await signed(op.device, op.kind, op.payload, ttl);
       return check(await sb.rpc('issue_command', {
-        p_device: op.device, p_kind: op.kind, p_payload: op.payload, p_ttl_secs: TTL[op.kind] ?? 600,
+        p_device: op.device, p_kind: op.kind, p_payload: op.payload,
+        p_expires_ms: s.expiresMs, p_nonce: s.nonce, p_signature: s.signature,
       }));
-    case 'decide':
-      return check(await sb.rpc('decide_unblock_request', { p_id: op.id, p_approve: op.approve, p_minutes: op.minutes }));
+    }
+    case 'decide': {
+      // The device needs the request's device id to check the signature.
+      const req = check(await sb.from('unblock_requests').select('device_id').eq('id', op.id).single());
+      const kind = op.approve ? 'approve_unblock' : 'deny_unblock';
+      const s = await signed(req.device_id, kind, { minutes: op.minutes, request_id: op.id }, 1800);
+      return check(await sb.rpc('decide_unblock_request', {
+        p_id: op.id, p_approve: op.approve, p_minutes: op.minutes,
+        p_expires_ms: s.expiresMs, p_nonce: s.nonce, p_signature: s.signature,
+      }));
+    }
     case 'quote_add':
       return check(await sb.from('quotes').insert({ device_id: op.device, partner_id: op.partner, text: op.text, author: op.author }));
     case 'quote_edit':
@@ -213,8 +398,11 @@ export async function runOp(op) {
 export const queue = createQueue({ storage: globalThis.localStorage, send: runOp });
 
 // Send now, or queue it if the phone is offline. Returns 'sent' | 'queued'.
+// Sensitive ones need a fresh check now, so they are never queued.
 export async function act(op, label) {
+  const offlineError = () => new Error(`You're offline. "${label}" needs a connection: try again when you have signal.`);
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (opIsSensitive(op)) throw offlineError();
     queue.add(op, label);
     return 'queued';
   }
@@ -223,6 +411,7 @@ export async function act(op, label) {
     return 'sent';
   } catch (e) {
     if (isNetworkError(e)) {
+      if (opIsSensitive(op)) throw offlineError();
       queue.add(op, label);
       return 'queued';
     }
