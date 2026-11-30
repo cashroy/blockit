@@ -15,7 +15,7 @@ export const SITE = Object.freeze({
   ],
   "emailConfirmations": false,
   "googleSignIn": false,
-  "authEmailSender": "no-reply@mail.blockit.dpdns.org",
+  "authEmailSender": "blockit@cashroy.uk",
   "pagesProject": "blockit-app",
   "supabaseUrl": "https://xpjfgvqxryvtzpinhrbs.supabase.co",
   "supabasePublishableKey": "sb_publishable_B11lqvZ44G75gcZyuLrOQQ_A03glsYZ",

@@ -48,14 +48,14 @@ You type every password and key yourself. Nothing secret goes in the repo or in 
 4. The project → Custom domains → add `blockit.dpdns.org`.
 
 **C. Resend (auth email, 100/day free)**
-> **Blocked (2026-11-30):** Resend refuses `dpdns.org` names ("We don't allow free public domains"), both `mail.blockit.dpdns.org` and `blockit.dpdns.org`. Email needs either a paid domain or another sender; until then the site stays on recovery codes (fallback below).
+> **Done (2026-12-01):** Resend refuses `dpdns.org` names ("We don't allow free public domains"), so mail is sent from the owner's own domain **`cashroy.uk`** (bought at Cloudflare): Resend domain `cashroy.uk`, region eu-west-1, **Verified**; Cloudflare DNS (DNS only): TXT `resend._domainkey`, CNAME `send` -> `send.forge.rmta.net`, CNAME `rsend` -> `rsend-euw1.forge.rmta.net`, TXT `_dmarc` = `v=DMARC1; p=none;`. Supabase custom SMTP on (sender `blockit@cashroy.uk`, name `block it.`, `smtp.resend.com:465`, user `resend`, key pasted by the owner), email rate limit 10/h. The steps below are the original plan, kept for reference.
 
 1. Sign up at `https://resend.com`. Domains → Add `mail.blockit.dpdns.org`, region closest to London (eu-west-1).
 2. Resend lists DNS records (MX, SPF TXT, DKIM TXT). Add each in Cloudflare DNS as **DNS only** (grey cloud). Also add TXT `_dmarc.mail.blockit.dpdns.org` = `v=DMARC1; p=none;`. Click Verify in Resend.
 3. API Keys → create one with **Sending access** for that domain. Copy it straight into Supabase (next step); don't save it anywhere else.
 
 **D. Supabase (dashboard → project `blockit` → Authentication)**
-1. **Emails → SMTP Settings**: enable custom SMTP. Host `smtp.resend.com`, port `465`, username `resend`, password = the Resend key, sender `no-reply@mail.blockit.dpdns.org`, sender name `block it.`
+1. **Emails → SMTP Settings**: enable custom SMTP. Host `smtp.resend.com`, port `465`, username `resend`, password = the Resend key, sender `blockit@cashroy.uk`, sender name `block it.`
 2. **Rate Limits**: "emails sent per hour" = `10` (stays under Resend's 100/day).
 3. **URL Configuration**: Site URL `https://blockit.dpdns.org`; Redirect URLs `https://blockit.dpdns.org/**` and `http://localhost:8788/**`.
 4. **Sign In / Providers → Email**: "Confirm email" **on**; minimum password length `10`.
