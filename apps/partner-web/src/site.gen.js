@@ -13,7 +13,7 @@ export const SITE = Object.freeze({
     "https://blockit.dpdns.org",
     "http://localhost:8788"
   ],
-  "emailConfirmations": false,
+  "emailConfirmations": true,
   "googleSignIn": false,
   "authEmailSender": "blockit@cashroy.uk",
   "pagesProject": "blockit-app",
