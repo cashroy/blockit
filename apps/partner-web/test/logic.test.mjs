@@ -13,6 +13,8 @@ import { signinGuard } from '../src/guard.js';
 import { VERSES, BOOKS, TOPICS, formatRef, searchVerses } from '../src/verses.js';
 import { wording, KINDS, kindMode } from '../src/wording.js';
 import { SITE } from '../src/site.gen.js';
+import { pairLink, codeFromText, qrMatrix } from '../src/qr.js';
+import jsQR from 'jsqr';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.join(here, '..', '..', '..');
@@ -164,4 +166,28 @@ test('site address comes from config/site.json (one place)', () => {
     const text = readFileSync(path.join(here, '..', f), 'utf8');
     assert.ok(!/pages\.dev|dpdns|cashroy\.uk/.test(text), f);
   }
+});
+
+test('QR pairing: deep link round-trips through a real QR encode + decode', () => {
+  const link = pairLink('abcd efgh');
+  assert.equal(link, `${SITE.siteUrl}/app/#/pair/ABCD-EFGH`);
+  assert.equal(codeFromText(link), 'ABCD-EFGH');
+  assert.equal(codeFromText('abcd-efgh'), 'ABCD-EFGH');
+  assert.equal(codeFromText('ABCD EFGH'), 'ABCD-EFGH');
+  assert.equal(codeFromText('https://evil.example/app/#/pair/ABCD-EFGH'), null, "someone else's site");
+  assert.equal(codeFromText('ABCD-EFG0'), null, 'not in the alphabet');
+  assert.equal(codeFromText('hello'), null);
+  // Render the matrix to pixels and read it back with jsQR (what the phone does).
+  const m = qrMatrix(link);
+  const scale = 4;
+  const n = (m.length + 8) * scale;
+  const px = new Uint8ClampedArray(n * n * 4).fill(255);
+  m.forEach((row, r) => row.forEach((on, c) => {
+    if (!on) return;
+    for (let y = 0; y < scale; y++) for (let x = 0; x < scale; x++) {
+      const i = (((r + 4) * scale + y) * n + (c + 4) * scale + x) * 4;
+      px[i] = px[i + 1] = px[i + 2] = 0;
+    }
+  }));
+  assert.equal(jsQR(px, n, n)?.data, link);
 });

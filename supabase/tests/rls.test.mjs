@@ -828,3 +828,102 @@ scenario('S14 deleting the auth user removes passkeys, codes and challenges', as
     assert.equal((await s.rows(`select * from ${t} where user_id = $1`, [p.id])).length, 0, t);
   }
 });
+
+// ----------------------------------------------- S14 co-parent invites
+
+scenario('S14 invites: a parent invites another parent to Parent-mode devices; single use', async (s) => {
+  const kid1 = await s.device('Kid 1', 'parent');
+  const kid2 = await s.device('Kid 2', 'parent');
+  const mum = await s.partner();
+  const dad = await s.partner();
+  const gran = await s.partner();
+  await s.pair(kid1, mum, 'Mum');
+  await s.pair(kid2, mum, 'Mum');
+  await s.as(mum);
+  const { code, expires_at } = await s.one('select * from public.create_partner_invite($1)', [[kid1.deviceId, kid2.deviceId]]);
+  assert.match(code, /^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/);
+  assert.ok(new Date(expires_at) - Date.now() > 23 * 3600 * 1000);
+  await s.fails('select public.claim_pairing_code($1, $2)', [code, 'Mum'], /your own invite/);
+  await s.as(dad);
+  const got = (await s.one('select public.claim_pairing_code($1, $2) as d', [code.toLowerCase(), 'Dad'])).d;
+  assert.equal(got, kid1.deviceId);
+  const mine = await s.rows('select device_id, role, display_name from public.partnerships order by device_id');
+  assert.deepEqual(mine.map((r) => [r.role, r.display_name]), [['parent', 'Dad'], ['parent', 'Dad']]);
+  assert.deepEqual(new Set(mine.map((r) => r.device_id)), new Set([kid1.deviceId, kid2.deviceId]));
+  await s.as(gran);
+  assert.equal((await s.one('select public.claim_pairing_code($1, $2) as d', [code, 'Gran'])).d, null, 'single use');
+  // Invites are not readable by anyone through the API.
+  await s.fails('select * from private.partner_invites', [], /permission denied/);
+});
+
+scenario('S14 invites: not for Self mode, not by non-parents, not to devices you do not manage', async (s) => {
+  const own = await s.device('My PC', 'self');
+  const kid = await s.device('Kid', 'parent');
+  const other = await s.device('Other kid', 'parent');
+  const friend = await s.partner();
+  const mum = await s.partner();
+  await s.pair(own, friend, 'Sam');
+  await s.pair(kid, mum, 'Mum');
+  await s.as(friend);
+  await s.fails('select * from public.create_partner_invite($1)', [[own.deviceId]], /Parent-mode/);
+  await s.as(mum);
+  await s.fails('select * from public.create_partner_invite($1)', [[kid.deviceId, other.deviceId]], /Parent-mode/);
+  await s.fails('select * from public.create_partner_invite($1)', [[]], /1 to 20/);
+  await s.as(kid);
+  await s.fails('select * from public.create_partner_invite($1)', [[kid.deviceId]], /Parent-mode|sign in/);
+  await s.as(null);
+  await s.fails('select * from public.create_partner_invite($1)', [[kid.deviceId]], /permission denied/);
+  // At most 10 open invites per parent.
+  await s.as(mum);
+  for (let i = 0; i < 10; i++) await s.rows('select * from public.create_partner_invite($1)', [[kid.deviceId]]);
+  await s.fails('select * from public.create_partner_invite($1)', [[kid.deviceId]], /too many open invites/);
+});
+
+scenario('S14 invites: expire after 24 h, respect the 5-partner cap, lapse if the inviter left', async (s) => {
+  const kid = await s.device('Kid', 'parent');
+  const mum = await s.partner();
+  await s.pair(kid, mum, 'Mum');
+  await s.as(mum);
+  const { code: late } = await s.one('select * from public.create_partner_invite($1)', [[kid.deviceId]]);
+  const { code: gone } = await s.one('select * from public.create_partner_invite($1)', [[kid.deviceId]]);
+  await s.as('postgres');
+  await s.rows("update private.partner_invites set expires_at = now() - interval '1 second' where code_hash = private.hash_code($1)", [late]);
+  const dad = await s.partner();
+  await s.as(dad);
+  assert.equal((await s.one('select public.claim_pairing_code($1, $2) as d', [late, 'Dad'])).d, null, 'expired');
+  // Mum leaves: her invite can't add anyone any more.
+  await s.as(mum);
+  await s.rows('delete from public.partnerships where partner_id = $1', [mum.id]);
+  await s.as(dad);
+  await s.fails('select public.claim_pairing_code($1, $2)', [gone, 'Dad'], /no devices left/);
+  // Cap: a full device is skipped.
+  const kid2 = await s.device('Kid 2', 'parent');
+  const p = [];
+  for (let i = 0; i < 5; i++) { p.push(await s.partner()); await s.pair(kid2, p[i], `P${i}`); }
+  await s.as(p[0]);
+  const { code } = await s.one('select * from public.create_partner_invite($1)', [[kid2.deviceId]]);
+  await s.as(dad);
+  await s.fails('select public.claim_pairing_code($1, $2)', [code, 'Dad'], /no devices left/);
+});
+
+scenario('S14 device_partners: co-parents see each other; Self-mode partners see only themselves', async (s) => {
+  const kid = await s.device('Kid', 'parent');
+  const pc = await s.device('PC', 'self');
+  const mum = await s.partner();
+  const dad = await s.partner();
+  const a = await s.partner();
+  const b = await s.partner();
+  await s.pair(kid, mum, 'Mum');
+  await s.pair(kid, dad, 'Dad');
+  await s.pair(pc, a, 'Ann');
+  await s.pair(pc, b, 'Bob');
+  await s.as(dad);
+  const list = await s.rows('select display_name, role, is_me from public.device_partners($1)', [kid.deviceId]);
+  assert.deepEqual(list, [{ display_name: 'Mum', role: 'parent', is_me: false }, { display_name: 'Dad', role: 'parent', is_me: true }]);
+  assert.equal((await s.rows('select * from public.device_partners($1)', [pc.deviceId])).length, 0, 'not my device');
+  await s.as(a);
+  const self = await s.rows('select display_name, is_me from public.device_partners($1)', [pc.deviceId]);
+  assert.deepEqual(self, [{ display_name: 'Ann', is_me: true }]);
+  await s.as(null);
+  await s.fails('select * from public.device_partners($1)', [kid.deviceId], /permission denied/);
+});

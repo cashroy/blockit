@@ -142,6 +142,13 @@ export async function notices() {
 export async function dismissNotice(id) {
   return check(await sb.from('partner_notices').delete().eq('id', id));
 }
+export async function devicePartners(deviceId) {
+  return check(await sb.rpc('device_partners', { p_device: deviceId }));
+}
+export async function createInvite(deviceIds) {
+  const rows = check(await sb.rpc('create_partner_invite', { p_devices: deviceIds }));
+  return Array.isArray(rows) ? rows[0] : rows;
+}
 export async function leaveDevice(deviceId, userId) {
   return check(await sb.from('partnerships').delete().eq('device_id', deviceId).eq('partner_id', userId));
 }

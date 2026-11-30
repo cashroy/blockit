@@ -621,9 +621,12 @@ function partnerPanels(v) {
       codeBox.replaceChildren();
       return;
     }
+    const site = window.BLOCKIT_SITE;
+    const link = site ? `${site.siteUrl}/app/#/pair/${pairing.code}` : null;
     codeBox.replaceChildren(
+      link ? pairQr(link) : null,
       h("p", { class: "pair-code", "aria-label": "Pairing code" }, pairing.code),
-      h("p", { class: "hint" }, `Your partner types this at ${window.BLOCKIT_SITE?.host ?? "the block it. website"}. It works once, until ${fmtTime(pairing.expires_at_ms)}.`));
+      h("p", { class: "hint" }, `Your partner or parent scans the QR code with their phone camera, or types the code at ${site?.host ?? "the block it. website"}. It works once, until ${fmtTime(pairing.expires_at_ms)}.`));
   };
   showCode();
   out.push(panel("Add a partner",
@@ -752,3 +755,32 @@ function go(id) {
 }
 
 start();
+
+// QR code for the pairing link, drawn here (vendor/qrcode.js, MIT): no QR
+// web service, nothing leaves the PC. The phone's camera opens the link.
+function pairQr(text) {
+  if (typeof qrcode !== "function") return null;
+  const qr = qrcode(0, "M");
+  qr.addData(text, "Byte");
+  qr.make();
+  const n = qr.getModuleCount();
+  const size = n + 8;
+  let d = "";
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c + 4} ${r + 4}h1v1h-1z`;
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
+  svg.setAttribute("class", "pair-qr");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "Pairing QR code");
+  svg.setAttribute("shape-rendering", "crispEdges");
+  const bg = document.createElementNS(ns, "rect");
+  bg.setAttribute("width", size);
+  bg.setAttribute("height", size);
+  bg.setAttribute("fill", "#fff");
+  const p = document.createElementNS(ns, "path");
+  p.setAttribute("d", d);
+  p.setAttribute("fill", "#0b0b0b");
+  svg.append(bg, p);
+  return svg;
+}

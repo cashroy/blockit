@@ -8,6 +8,8 @@ import { describe, deviceStatus, pauseState, timeAgo } from './events.js';
 import { VERSES, TOPICS, formatRef, refKey, searchVerses } from './verses.js';
 import { signinGuard } from './guard.js';
 import { redirectIfOldAddress } from './redirect.js';
+import { codeFromText, pairLink, qrSvg } from './qr.js';
+import { canScan, scanQr } from './scan.js';
 
 redirectIfOldAddress();
 
@@ -43,6 +45,12 @@ function route() {
   if (/^(access_token|error)=/.test(raw)) return;
   const [path, ...rest] = raw.replace(/^\//, '').split('/');
   if (recovering) return newPasswordPage();
+  // A QR / invite link: #/pair/XXXX-XXXX. Keep the code through sign-in.
+  if (path === 'pair' && rest[0]) {
+    const c = codeFromText(rest[0]);
+    if (session) return pairPage(c);
+    if (c) savePending(c);
+  }
   if (!session) {
     if (path === 'signup') return signUpPage();
     if (path === 'forgot') return forgotPage();
@@ -50,11 +58,31 @@ function route() {
     return signInPage();
   }
   if (path === 'recovery-code') return recoveryCodePage(rest[0] === 'new');
-  if (path === 'pair') return pairPage();
+  if (path === 'pair') return pairPage(takePending());
   if (path === 'account') return accountPage();
+  if (path === 'invite') return invitePage();
   if (path === 'd' && rest[0]) return devicePage(rest[0]);
   return homePage();
 }
+
+// A code from a scanned QR / invite link, kept (10 min) while the person
+// signs in or makes an account.
+const PENDING = 'blockit.pendingPair';
+function savePending(code) {
+  try { localStorage.setItem(PENDING, JSON.stringify({ code, at: Date.now() })); } catch { /* private mode */ }
+}
+function peekPending() {
+  try {
+    const v = JSON.parse(localStorage.getItem(PENDING) ?? 'null');
+    return v && Date.now() - v.at < 10 * 60 * 1000 ? v.code : null;
+  } catch { return null; }
+}
+function takePending() {
+  const c = peekPending();
+  try { localStorage.removeItem(PENDING); } catch { /* ignore */ }
+  return c;
+}
+const nextHash = () => (peekPending() ? '#/pair' : '#/');
 
 const go = (hash) => {
   if (location.hash === hash) route();
@@ -93,6 +121,7 @@ function signInPage() {
       h('p', { class: 'eyebrow' }, 'Dashboard'),
       h('h1', {}, 'Sign in'),
       h('p', { class: 'muted' }, 'For parents and accountability partners.')),
+    peekPending() ? h('p', { class: 'note' }, 'Sign in, or create an account, to add the device you scanned.') : null,
     h('div', { class: 'panel' }, form, passkey,
       h('p', { class: 'links' },
         h('a', { href: '#/signup' }, 'Create an account'), ' · ',
@@ -198,7 +227,7 @@ async function recoveryCodePage(isNew) {
     return page(h('p', { class: 'note alert' }, friendly(e)), h('a', { class: 'btn', href: '#/' }, 'Continue'));
   }
   const saved = h('input', { type: 'checkbox' });
-  const cont = h('button', { class: 'btn primary', disabled: true, onclick: () => go('#/') }, 'Continue');
+  const cont = h('button', { class: 'btn primary', disabled: true, onclick: () => go(nextHash()) }, 'Continue');
   saved.addEventListener('change', () => { cont.disabled = !saved.checked; });
   page(
     h('section', { class: 'hero small' },
@@ -247,18 +276,32 @@ async function homePage() {
       h('button', { class: 'link', onclick: async () => { await api.dismissNotice(n.id); route(); } }, 'OK'))),
     cards.length ? h('div', { class: 'grid' }, cards)
       : h('div', { class: 'panel' }, h('p', {}, `No devices yet. ${myWords().pairHint}`)),
-    h('a', { class: 'btn primary', href: '#/pair' }, 'Add a device'));
+    h('div', { class: 'row wrap-gap' },
+      h('a', { class: 'btn primary', href: '#/pair' }, myKind() === 'parent' ? "Add a child's PC" : 'Add a device'),
+      myKind() === 'parent' && pairs.some((p) => p.device.mode === 'parent')
+        ? h('a', { class: 'btn', href: '#/invite' }, 'Add a parent') : null));
 }
 
-function pairPage() {
+function pairPage(prefill = null) {
   const code = h('input', { type: 'text', class: 'mono big', placeholder: 'XXXX-XXXX', maxlength: 12, autocomplete: 'off',
-    autocapitalize: 'characters', spellcheck: 'false', required: true });
+    autocapitalize: 'characters', spellcheck: 'false', required: true, value: prefill ?? '' });
   const name = h('input', { type: 'text', maxlength: 40, required: true, placeholder: 'e.g. Mum, Sam' });
   const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Pair');
+  const scan = canScan() ? h('button', { class: 'btn', type: 'button', onclick: async () => {
+    const text = await scanQr();
+    if (text === null) return;
+    const c = codeFromText(text);
+    if (!c) return toast("That isn't a block it. pairing code.", 'alert');
+    code.value = c;
+    name.focus();
+  } }, 'Scan the QR code') : null;
   page(
-    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Pair a device'), h('h1', {}, 'Enter the code')),
+    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, myKind() === 'parent' ? "Add a child's PC" : 'Add a device'),
+      h('h1', {}, prefill ? 'Almost there' : 'Scan or type the code')),
     h('div', { class: 'panel' },
-      h('p', { class: 'muted' }, `${myWords().pairHint} Online features must be on. The code works once, for 10 minutes.`),
+      prefill ? h('p', {}, 'Code from the QR: ', h('strong', { class: 'mono' }, prefill), '. Add your name and tap Pair.')
+        : h('p', { class: 'muted' }, `${myWords().pairHint} Online features must be on. Scan the QR code it shows, or type the code. It works once, for 10 minutes.`),
+      prefill ? null : scan,
       h('form', { class: 'stack', onsubmit: (e) => {
         e.preventDefault();
         busy(submit, async () => {
@@ -268,6 +311,46 @@ function pairPage() {
           go(`#/d/${id}`);
         });
       } }, field('Pairing code', code), field('Your name on their screen', name, myWords().displayHint), submit)));
+}
+
+// Parent: invite another parent to co-manage Parent-mode devices.
+async function invitePage() {
+  page(h('p', { class: 'muted' }, 'Loading…'));
+  let pairs = [];
+  try {
+    pairs = (await api.myDevices(session.user.id)).filter((p) => p.device.mode === 'parent' && p.role === 'parent');
+  } catch (e) {
+    return page(h('p', { class: 'note alert' }, friendly(e)));
+  }
+  if (!pairs.length) {
+    return page(h('p', { class: 'note' }, 'Invites are for Parent-mode PCs you manage. Partners in Self mode are added from the PC itself.'),
+      h('a', { class: 'btn', href: '#/' }, 'Back'));
+  }
+  const boxes = pairs.map((p) => h('label', { class: 'check' },
+    h('input', { type: 'checkbox', value: p.device_id, checked: true }), ` ${p.device.name}`));
+  const out = h('div', { class: 'stack' });
+  const make = h('button', { class: 'btn primary', onclick: () => busy(make, async () => {
+    const ids = boxes.map((b) => b.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
+    if (!ids.length) throw new Error('Pick at least one PC.');
+    const { code, expires_at } = await api.createInvite(ids);
+    const link = pairLink(code);
+    out.replaceChildren(
+      h('p', {}, 'The other parent scans this with their phone camera, or opens the link, then signs in or makes an account.'),
+      h('div', { class: 'qr-wrap' }, qrSvg(link, 'Invite QR code')),
+      h('p', { class: 'secret' }, code),
+      h('div', { class: 'row wrap-gap' },
+        navigator.share ? h('button', { class: 'btn small', onclick: () => navigator.share({ title: 'block it. invite', url: link }).catch(() => {}) }, 'Share link') : null,
+        h('button', { class: 'btn small', onclick: async () => {
+          try { await navigator.clipboard.writeText(link); toast('Link copied.'); } catch { toast(link); }
+        } }, 'Copy link')),
+      h('p', { class: 'muted small' }, `Works once, until ${fmtDate(expires_at)}.`));
+  }) }, 'Make an invite');
+  page(
+    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Parent mode'), h('h1', {}, 'Add a parent')),
+    h('div', { class: 'panel' },
+      h('p', { class: 'muted' }, 'Another parent or carer gets the same controls and alerts for the PCs you pick.'),
+      h('fieldset', { class: 'choices' }, h('legend', { class: 'label' }, 'PCs to share'), boxes),
+      make, out));
 }
 
 // Wording before a device is known: the account's own choice at sign-up.
@@ -529,9 +612,17 @@ function renderVerses(el, picks, d, refresh) {
     h('div', { class: 'row wrap-gap' }, q, topic), results));
 }
 
-function renderMe(el, pair, w) {
+async function renderMe(el, pair, w) {
   const name = h('input', { type: 'text', maxlength: 40, value: pair.display_name });
-  el.replaceChildren(section('You on this device',
+  let others = [];
+  try { others = await api.devicePartners(pair.device_id); } catch { /* offline */ }
+  const parent = pair.device.mode === 'parent';
+  el.replaceChildren(section(parent ? 'Parents on this PC' : 'You on this device',
+    parent ? h('ul', { class: 'list' }, others.map((o) => h('li', {},
+      h('span', {}, o.display_name, o.is_me ? h('span', { class: 'muted small' }, ' (you)') : null),
+      h('span', { class: 'muted small' }, `since ${fmtDate(o.paired_at)}`)))) : null,
+    parent ? h('p', { class: 'muted small' }, 'To remove someone, use block it. on the PC (Partner page), or they can leave here.') : null,
+    parent && pair.role === 'parent' ? h('a', { class: 'btn small', href: '#/invite' }, 'Add a parent') : null,
     field('Your name on their screen', name, w.displayHint),
     h('div', { class: 'row wrap-gap' },
       h('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
@@ -625,6 +716,7 @@ async function afterSignIn() {
   try {
     if (!(await api.hasRecoveryCode())) return go('#/recovery-code');
   } catch { /* offline: carry on */ }
+  if (peekPending()) return go('#/pair');
   if (/^#\/(signin|signup|forgot|recover)?$/.test(location.hash) || !location.hash) go('#/');
   else route();
 }

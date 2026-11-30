@@ -34,6 +34,8 @@ await build({
   outdir: dist,
   bundle: true,
   format: 'esm',
+  splitting: true, // jsQR loads only when the scanner opens
+  chunkNames: 'chunks/[name]-[hash]',
   minify: true,
   target: ['es2022', 'safari16'],
   legalComments: 'none',
@@ -99,7 +101,7 @@ writeFileSync(path.join(dist, '_headers'), `/*
   Content-Security-Policy: ${csp}
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
-  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
+  Permissions-Policy: camera=(self), microphone=(), geolocation=(), interest-cohort=()
   Cross-Origin-Opener-Policy: same-origin
   X-Frame-Options: DENY
   Strict-Transport-Security: max-age=31536000
@@ -112,7 +114,9 @@ writeFileSync(path.join(dist, '_headers'), `/*
 `);
 
 const shell = ['/', '/app/', '/app.js', '/landing.js', '/app.css', '/theme.css', '/manifest.webmanifest',
-  '/icons/icon.svg', '/icons/icon-180.png', '/icons/icon-192.png', '/icons/icon-512.png'];
+  '/icons/icon.svg', '/icons/icon-180.png', '/icons/icon-192.png', '/icons/icon-512.png',
+  // Shared chunks the pages import (and jsQR, so scanning works offline too).
+  ...readdirSync(path.join(dist, 'chunks')).map((f) => `/chunks/${f}`)];
 const hash = createHash('sha256');
 for (const p of shell) {
   const f = path.join(dist, p.endsWith('/') ? `${p}index.html` : p);

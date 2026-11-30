@@ -213,6 +213,7 @@ Extras: push notifications for unblock requests and tamper alerts (Web Push; iOS
 - **Site address** in `config/site.json` only; `tools/site-config.mjs` generates the copies (web, function, desktop pairing hint). Old addresses redirect client-side.
 - **Secrets for the PC** (uninstall token, temporary password: 12 chars) are made on the phone and sent as Argon2id PHC (m=19456, t=2, p=1, same as `blockit-core::crypto`; a fixture test proves the device accepts them).
 - **PWA**: manifest, service worker (shell only; Supabase never cached), offline queue in localStorage, Realtime refresh on `device_events`, `commands`, `unblock_requests`. CSP in `_headers` (`'wasm-unsafe-eval'` for the Argon2 WASM).
+- **QR pairing + co-parents**: the PC's pairing QR / invites carry `<site>/app/#/pair/XXXX-XXXX` (QR drawn locally on PC and phone; scanned by the phone camera app or the in-app scanner, BarcodeDetector or jsQR, nothing uploaded). A parent can invite another parent to their Parent-mode devices (`create_partner_invite`, 24 h, single use, claimed through `claim_pairing_code`); co-parents see each other (`device_partners`), Self-mode partners don't and are only added from the PC.
 - S14b still to do: app lock, fresh passkey check for sensitive actions, Web Push, partner signing keys.
 
 ## Data that leaves the device

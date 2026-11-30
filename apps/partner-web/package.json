@@ -11,7 +11,9 @@
   "dependencies": {
     "@simplewebauthn/browser": "14.0.0",
     "@supabase/supabase-js": "2.119.0",
-    "hash-wasm": "4.13.0"
+    "hash-wasm": "4.13.0",
+    "jsqr": "1.4.0",
+    "qrcode-generator": "2.0.4"
   },
   "devDependencies": {
     "esbuild": "0.28.2"
