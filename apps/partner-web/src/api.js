@@ -32,6 +32,29 @@ export async function signIn(email, password) {
   return check(await sb.auth.signInWithPassword({ email, password }));
 }
 export const signOut = () => sb.auth.signOut();
+
+// Google (Supabase OAuth, scopes: openid email profile). A Google login with
+// the same verified email as an existing account is linked to it by
+// Supabase, not duplicated. The role chosen before leaving is applied when
+// the person comes back (see afterSignIn).
+export async function signInWithGoogle(kind) {
+  try {
+    if (kind) localStorage.setItem('blockit.pendingKind', kind);
+  } catch { /* private mode */ }
+  return check(await sb.auth.signInWithOAuth({
+    provider: 'google',
+    options: { redirectTo: appUrl(), queryParams: { prompt: 'select_account' } },
+  }));
+}
+export function takePendingKind() {
+  try {
+    const k = localStorage.getItem('blockit.pendingKind');
+    localStorage.removeItem('blockit.pendingKind');
+    return k === 'parent' || k === 'partner' ? k : null;
+  } catch {
+    return null;
+  }
+}
 export async function sendResetEmail(email) {
   return check(await sb.auth.resetPasswordForEmail(email, { redirectTo: appUrl() }));
 }

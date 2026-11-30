@@ -58,6 +58,7 @@ function route() {
     return signInPage();
   }
   if (path === 'recovery-code') return recoveryCodePage(rest[0] === 'new');
+  if (path === 'role') return rolePage();
   if (path === 'pair') return pairPage(takePending());
   if (path === 'account') return accountPage();
   if (path === 'invite') return invitePage();
@@ -122,10 +123,30 @@ function signInPage() {
       h('h1', {}, 'Sign in'),
       h('p', { class: 'muted' }, 'For parents and accountability partners.')),
     peekPending() ? h('p', { class: 'note' }, 'Sign in, or create an account, to add the device you scanned.') : null,
-    h('div', { class: 'panel' }, form, passkey,
+    h('div', { class: 'panel' }, form, passkey, googleButton(),
       h('p', { class: 'links' },
         h('a', { href: '#/signup' }, 'Create an account'), ' · ',
         h('a', { href: '#/forgot' }, 'Forgot password?'))));
+}
+
+// "Continue with Google" (only when config/site.json google_sign_in is on).
+// kindOf: on the sign-up page, the role picked there (asked later if none).
+function googleButton(kindOf = () => null) {
+  if (!SITE.googleSignIn) return null;
+  return h('button', { class: 'btn', type: 'button', onclick: (e) => busy(e.currentTarget, () => api.signInWithGoogle(kindOf())) },
+    'Continue with Google');
+}
+
+// First sign-in with Google: parent or partner? (wording only)
+function rolePage() {
+  page(
+    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Welcome'), h('h1', {}, 'I am a')),
+    h('div', { class: 'panel' },
+      KINDS.map((k) => h('button', { class: 'btn', onclick: (e) => busy(e.currentTarget, async () => {
+        await api.setKind(k.value);
+        afterSignIn();
+      }) }, k.label)),
+      h('p', { class: 'muted small' }, 'This sets the wording. You can change it in Account.')));
 }
 
 function signUpPage() {
@@ -156,7 +177,7 @@ function signUpPage() {
   field('Email', email), field('Password', pw, 'At least 10 characters.'), field('Password again', pw2), submit);
   page(
     h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Free, always'), h('h1', {}, 'Create an account')),
-    h('div', { class: 'panel' }, form, out,
+    h('div', { class: 'panel' }, form, googleButton(() => kinds.map((l) => l.querySelector('input')).find((i) => i.checked)?.value), out,
       h('p', { class: 'muted small' }, 'We only store your email. Parent or partner, you see what the PC reports (blocks, alerts, pauses), never screenshots or screen text.'),
       h('p', { class: 'links' }, h('a', { href: '#/signin' }, 'I already have an account'))));
 }
@@ -713,6 +734,15 @@ function guessDeviceName() {
 // ----------------------------------------------------------------- boot
 
 async function afterSignIn() {
+  // New Google accounts: apply the role picked on the sign-up page, or ask.
+  if (!session.user.user_metadata?.kind) {
+    const k = api.takePendingKind();
+    if (k) {
+      try { await api.setKind(k); } catch { /* asked again next time */ }
+    } else {
+      return go('#/role');
+    }
+  }
   try {
     if (!(await api.hasRecoveryCode())) return go('#/recovery-code');
   } catch { /* offline: carry on */ }

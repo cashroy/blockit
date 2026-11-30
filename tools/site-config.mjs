@@ -40,6 +40,8 @@ export function loadSite() {
     // Origins allowed to call auth-extra; the passkey RP ID is the caller's hostname.
     origins: [origin, ...dev],
     emailConfirmations: !!site.email_confirmations,
+    // Shows "Continue with Google" once the Google provider is on in Supabase.
+    googleSignIn: !!site.google_sign_in,
     authEmailSender: site.auth_email_sender,
     pagesProject: site.pages_project,
     supabaseUrl: project.url,

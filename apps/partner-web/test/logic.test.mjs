@@ -158,6 +158,8 @@ test('site address comes from config/site.json (one place)', () => {
   const cfg = JSON.parse(readFileSync(path.join(repo, 'config', 'site.json'), 'utf8'));
   assert.equal(SITE.siteUrl, new URL(cfg.site_url).origin);
   assert.ok(SITE.origins.includes(SITE.siteUrl));
+  assert.equal(typeof SITE.googleSignIn, 'boolean');
+  assert.equal(SITE.googleSignIn, !!cfg.google_sign_in);
   const project = JSON.parse(readFileSync(path.join(repo, 'supabase', 'project.json'), 'utf8'));
   assert.equal(SITE.supabasePublishableKey, project.publishable_key);
   assert.match(SITE.supabasePublishableKey, /^sb_publishable_/, 'never a secret key');

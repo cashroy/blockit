@@ -12,6 +12,7 @@ export const SITE = Object.freeze({
     "http://localhost:8788"
   ],
   "emailConfirmations": false,
+  "googleSignIn": false,
   "authEmailSender": "no-reply@mail.blockit.dpdns.org",
   "pagesProject": "blockit-app",
   "supabaseUrl": "https://xpjfgvqxryvtzpinhrbs.supabase.co",

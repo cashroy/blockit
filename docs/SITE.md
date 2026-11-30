@@ -11,6 +11,7 @@ The site (`apps/partner-web`) is static files on **Cloudflare Pages**; accounts 
 | `previous_site_urls` | old addresses: the pages there send visitors to `site_url` |
 | `dev_origins` | `http://localhost:8788` (`npm run serve`) |
 | `email_confirmations` | `true` once Resend is set up (shows "email me a reset link"; signup asks to confirm) |
+| `google_sign_in` | `true` once the Google provider is on in Supabase (shows "Continue with Google") |
 | `pages_project` | the Cloudflare Pages project name |
 
 **Today (2026-11-30):** fallback mode: `https://blockit-app.pages.dev`, email confirmations **off**, password reset by **recovery code** only. (`blockit.pages.dev` is taken by someone else.)
@@ -58,6 +59,19 @@ You type every password and key yourself. Nothing secret goes in the repo or in 
 4. **Sign In / Providers → Email**: "Confirm email" **on**; minimum password length `10`.
 
 **E. Tell Claude it's done.** Claude then sets `site_url` and `email_confirmations: true` in `config/site.json`, runs `node tools/site-config.mjs`, rebuilds, and (with your OK) redeploys the function and the site.
+
+**F. "Continue with Google" (free; optional, any time)**
+1. `https://console.cloud.google.com` → create a project `block it`.
+2. **Google Auth Platform → Branding** (the consent screen): app name `block it.`, your support email, app home page = the site address. Audience: **External**. Data access (scopes): only `openid`, `.../auth/userinfo.email`, `.../auth/userinfo.profile` (basic scopes need no Google review). Don't upload a logo (that triggers review). Then **Publish app** (in "Testing" only listed test users can sign in).
+3. **Clients → Create client → Web application**, name `block it. web`.
+   - Authorized JavaScript origins: the site address (now `https://blockit-app.pages.dev`; later `https://blockit.dpdns.org`) and `http://localhost:8788`.
+   - Authorized redirect URIs: `https://xpjfgvqxryvtzpinhrbs.supabase.co/auth/v1/callback`
+4. Copy the **Client ID** and **Client secret** straight into Supabase → Authentication → Sign In / Providers → **Google** → enable, paste both, save. The secret lives only there (never in the repo or chat).
+5. Tell Claude: it sets `google_sign_in: true` in `config/site.json`, regenerates, rebuilds and (with your OK) redeploys the site.
+
+Notes: a Google login with the same email as an existing account is **linked** to it by Supabase (automatic identity linking; both emails must be verified, and with "Confirm email" off email accounts count as verified). New Google accounts are asked "parent or accountability partner" once (or it carries over from the sign-up page). Passkeys and recovery codes work for Google accounts too. When the address changes, add the new origin to the Google client.
+
+**Apple sign-in** is not planned for now: it needs a paid Apple Developer account (about $99 USD a year).
 
 **Fallback (domain not ready):** Pages project `blockit-app` at `blockit-app.pages.dev`; Supabase URL Configuration with that address; "Confirm email" **off** (Supabase's built-in mailer only sends to team members). Recovery codes cover forgotten passwords. To switch email on later: steps C + D, then `email_confirmations: true`.
 

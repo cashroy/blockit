@@ -6,6 +6,7 @@
   "previous_site_urls": [],
   "dev_origins": ["http://localhost:8788"],
   "email_confirmations": false,
+  "google_sign_in": false,
   "auth_email_sender": "no-reply@mail.blockit.dpdns.org",
   "pages_project": "blockit-app"
 }
