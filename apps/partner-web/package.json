@@ -1,0 +1,19 @@
+{
+  "name": "blockit-partner-web",
+  "private": true,
+  "type": "module",
+  "description": "block it. website + partner dashboard (static PWA for Cloudflare Pages).",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/",
+    "serve": "node serve.mjs"
+  },
+  "dependencies": {
+    "@simplewebauthn/browser": "14.0.0",
+    "@supabase/supabase-js": "2.119.0",
+    "hash-wasm": "4.13.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

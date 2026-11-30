@@ -1,0 +1,652 @@
+// block it. partner dashboard (single page, hash routes, no framework).
+
+import * as api from './api.js';
+import { SITE } from './site.gen.js';
+import { h, brand, toast, field, busy, friendly, fmtDate } from './ui.js';
+import { wording, STRICTNESS } from './wording.js';
+import { describe, deviceStatus, pauseState, timeAgo } from './events.js';
+import { VERSES, TOPICS, formatRef, refKey, searchVerses } from './verses.js';
+import { signinGuard } from './guard.js';
+import { redirectIfOldAddress } from './redirect.js';
+
+redirectIfOldAddress();
+
+const root = document.getElementById('app');
+const guard = signinGuard(localStorage);
+let session = null;
+let recovering = false; // arrived from a "reset password" email
+let channel = null;
+let installEvent = null;
+let booted = false;
+
+// ----------------------------------------------------------------- shell
+
+function nav() {
+  const queued = api.queue.items().length;
+  return h('header', { class: 'top' },
+    h('a', { href: '#/', class: 'wordmark', 'aria-label': 'block it. home' }, brand()),
+    session ? h('nav', {},
+      h('a', { href: '#/' }, 'Devices'),
+      h('a', { href: '#/account' }, 'Account')) : null,
+    !navigator.onLine ? h('span', { class: 'tag offline' }, 'Offline') : null,
+    queued ? h('span', { class: 'tag queued', title: 'Sent when you are back online' }, `${queued} waiting`) : null);
+}
+
+function page(...kids) {
+  root.replaceChildren(nav(), h('main', { class: 'wrap' }, ...kids));
+  window.scrollTo(0, 0);
+}
+
+function route() {
+  const raw = location.hash.replace(/^#/, '');
+  // Tokens from an email link are handled by supabase-js; don't route on them.
+  if (/^(access_token|error)=/.test(raw)) return;
+  const [path, ...rest] = raw.replace(/^\//, '').split('/');
+  if (recovering) return newPasswordPage();
+  if (!session) {
+    if (path === 'signup') return signUpPage();
+    if (path === 'forgot') return forgotPage();
+    if (path === 'recover') return recoverPage();
+    return signInPage();
+  }
+  if (path === 'recovery-code') return recoveryCodePage(rest[0] === 'new');
+  if (path === 'pair') return pairPage();
+  if (path === 'account') return accountPage();
+  if (path === 'd' && rest[0]) return devicePage(rest[0]);
+  return homePage();
+}
+
+const go = (hash) => {
+  if (location.hash === hash) route();
+  else location.hash = hash;
+};
+
+// --------------------------------------------------------- sign in / up
+
+function signInPage() {
+  const email = h('input', { type: 'email', autocomplete: 'username webauthn', required: true, inputmode: 'email' });
+  const pw = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Sign in');
+  const form = h('form', { class: 'stack', onsubmit: (e) => {
+    e.preventDefault();
+    busy(submit, async () => {
+      const wait = guard.waitMs(email.value);
+      if (wait) throw new Error(`Too many wrong passwords. Try again in ${Math.ceil(wait / 60000)} min, or use a passkey.`);
+      try {
+        await api.signIn(email.value.trim(), pw.value);
+        guard.succeeded(email.value);
+      } catch (err) {
+        if (/invalid login/i.test(err.message)) guard.failed(email.value);
+        throw err;
+      }
+    });
+  } },
+  field('Email', email), field('Password', pw), submit);
+
+  const passkey = api.passkeysSupported()
+    ? h('button', { class: 'btn', type: 'button', onclick: (e) => busy(e.currentTarget, () => api.signInWithPasskey()) },
+      'Sign in with a passkey')
+    : null;
+
+  page(
+    h('section', { class: 'hero small' },
+      h('p', { class: 'eyebrow' }, 'Partner dashboard'),
+      h('h1', {}, 'Sign in'),
+      h('p', { class: 'muted' }, 'For accountability partners and parents.')),
+    h('div', { class: 'panel' }, form, passkey,
+      h('p', { class: 'links' },
+        h('a', { href: '#/signup' }, 'Create an account'), ' · ',
+        h('a', { href: '#/forgot' }, 'Forgot password?'))));
+}
+
+function signUpPage() {
+  const email = h('input', { type: 'email', autocomplete: 'username', required: true, inputmode: 'email' });
+  const pw = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 10 });
+  const pw2 = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 10 });
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Create account');
+  const out = h('div');
+  const form = h('form', { class: 'stack', onsubmit: (e) => {
+    e.preventDefault();
+    busy(submit, async () => {
+      if (pw.value.length < 10) throw new Error('Use at least 10 characters for your password.');
+      if (pw.value !== pw2.value) throw new Error("The two passwords don't match.");
+      const data = await api.signUp(email.value.trim(), pw.value);
+      if (!data.session) {
+        out.replaceChildren(h('p', { class: 'note' },
+          `Check ${email.value.trim()} for a confirmation link, then come back and sign in.`));
+        form.remove();
+      }
+    });
+  } },
+  field('Email', email), field('Password', pw, 'At least 10 characters.'), field('Password again', pw2), submit);
+  page(
+    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Free, always'), h('h1', {}, 'Create an account')),
+    h('div', { class: 'panel' }, form, out,
+      h('p', { class: 'muted small' }, 'We only store your email. You will see what the PC reports (blocks, alerts, pauses), never screenshots or screen text.'),
+      h('p', { class: 'links' }, h('a', { href: '#/signin' }, 'I already have an account'))));
+}
+
+function forgotPage() {
+  const email = h('input', { type: 'email', autocomplete: 'username', required: true, inputmode: 'email' });
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Email me a reset link');
+  const emailPart = SITE.emailConfirmations
+    ? h('form', { class: 'stack', onsubmit: (e) => {
+      e.preventDefault();
+      busy(submit, async () => {
+        await api.sendResetEmail(email.value.trim());
+        toast('If that email has an account, a reset link is on its way.');
+      });
+    } }, field('Email', email), submit)
+    : h('p', { class: 'note' }, 'Reset emails are not switched on yet. Use your recovery code.');
+  page(
+    h('section', { class: 'hero small' }, h('h1', {}, 'Forgot your password?')),
+    h('div', { class: 'panel' }, emailPart,
+      h('a', { class: 'btn', href: '#/recover' }, 'Use my recovery code'),
+      h('p', { class: 'links' }, h('a', { href: '#/signin' }, 'Back to sign in'))));
+}
+
+function recoverPage() {
+  const email = h('input', { type: 'email', autocomplete: 'username', required: true, inputmode: 'email' });
+  const code = h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true, class: 'mono' });
+  const pw = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 10 });
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Reset password');
+  page(
+    h('section', { class: 'hero small' }, h('h1', {}, 'Recovery code')),
+    h('div', { class: 'panel' },
+      h('form', { class: 'stack', onsubmit: (e) => {
+        e.preventDefault();
+        busy(submit, async () => {
+          await api.recoverWithCode(email.value.trim(), code.value, pw.value);
+          toast('Password changed. Your old recovery code is used up: save the new one.');
+          go('#/recovery-code/new');
+        });
+      } },
+      field('Email', email), field('Recovery code', code, 'The code you saved when you made your account.'),
+      field('New password', pw, 'At least 10 characters.'), submit),
+      h('p', { class: 'links' }, h('a', { href: '#/signin' }, 'Back to sign in'))));
+}
+
+function newPasswordPage() {
+  const pw = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 10 });
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Save new password');
+  page(
+    h('section', { class: 'hero small' }, h('h1', {}, 'New password')),
+    h('div', { class: 'panel' }, h('form', { class: 'stack', onsubmit: (e) => {
+      e.preventDefault();
+      busy(submit, async () => {
+        if (pw.value.length < 10) throw new Error('Use at least 10 characters.');
+        await api.setPassword(pw.value);
+        recovering = false;
+        toast('Password saved.');
+        go('#/');
+      });
+    } }, field('New password', pw, 'At least 10 characters.'), submit)));
+}
+
+async function recoveryCodePage(isNew) {
+  page(h('p', { class: 'muted' }, 'Making your recovery code…'));
+  let code;
+  try {
+    code = await api.newRecoveryCode();
+  } catch (e) {
+    return page(h('p', { class: 'note alert' }, friendly(e)), h('a', { class: 'btn', href: '#/' }, 'Continue'));
+  }
+  const saved = h('input', { type: 'checkbox' });
+  const cont = h('button', { class: 'btn primary', disabled: true, onclick: () => go('#/') }, 'Continue');
+  saved.addEventListener('change', () => { cont.disabled = !saved.checked; });
+  page(
+    h('section', { class: 'hero small' },
+      h('p', { class: 'eyebrow' }, isNew ? 'New code' : 'One more step'),
+      h('h1', {}, 'Save your recovery code')),
+    h('div', { class: 'panel' },
+      h('p', {}, 'If you forget your password and the reset email never arrives, this code gets you back in. It works once. We only keep a scrambled copy, so we can\'t show it again.'),
+      h('p', { class: 'secret' }, code),
+      h('button', { class: 'btn', onclick: async () => {
+        try {
+          await navigator.clipboard.writeText(code);
+          toast('Copied. Paste it into your password manager.');
+        } catch {
+          toast('Copy it by hand, or take a photo of it.');
+        }
+      } }, 'Copy'),
+      h('label', { class: 'check' }, saved, " I've saved it somewhere safe"),
+      cont));
+}
+
+// ------------------------------------------------------------- devices
+
+async function homePage() {
+  page(h('p', { class: 'muted' }, 'Loading…'));
+  let pairs, notes, latest;
+  try {
+    [pairs, notes] = await Promise.all([api.myDevices(session.user.id), api.notices()]);
+    latest = await api.latestEvents(pairs.map((p) => p.device_id));
+  } catch (e) {
+    return page(h('p', { class: 'note alert' }, friendly(e)), h('button', { class: 'btn', onclick: route }, 'Try again'));
+  }
+  const cards = pairs.map((p) => {
+    const d = p.device;
+    const w = wording(d.mode);
+    const st = deviceStatus(d);
+    const alert = latest.find((e) => e.device_id === d.id && describe(e).tone === 'alert');
+    return h('a', { class: 'panel device', href: `#/d/${d.id}` },
+      h('div', { class: 'row' }, h('h3', {}, d.name), h('span', { class: `tag ${st.online ? 'ok' : ''}` }, st.text)),
+      h('p', { class: 'muted small' }, `${w.tag} · you're "${p.display_name}"`),
+      alert ? h('p', { class: 'alert-line' }, `${describe(alert).text} · ${timeAgo(Date.now() - new Date(alert.occurred_at))}`) : null);
+  });
+  page(
+    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Dashboard'), h('h1', {}, 'Devices')),
+    notes.map((n) => h('div', { class: 'note alert' },
+      `"${n.device_name}" removed you as a partner (${fmtDate(n.created_at)}).`,
+      h('button', { class: 'link', onclick: async () => { await api.dismissNotice(n.id); route(); } }, 'OK'))),
+    cards.length ? h('div', { class: 'grid' }, cards)
+      : h('div', { class: 'panel' }, h('p', {}, 'No devices yet. Pair one with the code shown on the PC.')),
+    h('a', { class: 'btn primary', href: '#/pair' }, 'Add a device'));
+}
+
+function pairPage() {
+  const code = h('input', { type: 'text', class: 'mono big', placeholder: 'XXXX-XXXX', maxlength: 12, autocomplete: 'off',
+    autocapitalize: 'characters', spellcheck: 'false', required: true });
+  const name = h('input', { type: 'text', maxlength: 40, required: true, placeholder: 'e.g. Mum, Sam' });
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Pair');
+  page(
+    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Pair a device'), h('h1', {}, 'Enter the code')),
+    h('div', { class: 'panel' },
+      h('p', { class: 'muted' }, 'On the PC: open block it., go to Partner, turn on online features and tap "Show a pairing code". The code works once, for 10 minutes.'),
+      h('form', { class: 'stack', onsubmit: (e) => {
+        e.preventDefault();
+        busy(submit, async () => {
+          const id = await api.claimCode(code.value, name.value.trim());
+          if (!id) throw new Error("That code didn't work. Check it, or show a new one on the PC.");
+          toast('Paired.');
+          go(`#/d/${id}`);
+        });
+      } }, field('Pairing code', code), field('Your name on their screen', name, 'Shown with your quotes and verses, e.g. "— Mum".'), submit)));
+}
+
+const MINUTES = [15, 30, 60, 120, 240];
+const minLabel = (m) => (m < 60 ? `${m} min` : `${m / 60} h`);
+
+async function devicePage(id) {
+  page(h('p', { class: 'muted' }, 'Loading…'));
+  let pair;
+  try {
+    pair = (await api.myDevices(session.user.id)).find((p) => p.device_id === id);
+  } catch (e) {
+    return page(h('p', { class: 'note alert' }, friendly(e)));
+  }
+  if (!pair) return page(h('p', { class: 'note' }, "This device isn't paired with you."), h('a', { class: 'btn', href: '#/' }, 'Back'));
+  const d = pair.device;
+  const w = wording(d.mode);
+
+  const sections = {
+    status: h('div'), requests: h('div'), controls: h('div'), commands: h('div'),
+    events: h('div'), quotes: h('div'), verses: h('div'), me: h('div'),
+  };
+  page(
+    h('section', { class: 'hero small' },
+      h('p', { class: 'eyebrow' }, w.tag),
+      h('h1', {}, d.name),
+      h('p', { class: 'muted' }, `${w.Their} ${d.platform === 'macos' ? 'Mac' : 'PC'}`)),
+    Object.values(sections));
+
+  const refresh = async () => {
+    try {
+      const [ev, req, cmds, qs, vs] = await Promise.all([
+        api.events(id), api.unblockRequests(id), api.myCommands(id), api.quotes(id),
+        d.verses_enabled ? api.versePicks(id) : Promise.resolve([]),
+      ]);
+      const fresh = (await api.myDevices(session.user.id)).find((p) => p.device_id === id)?.device ?? d;
+      renderStatus(sections.status, fresh, ev, w);
+      renderRequests(sections.requests, req, w, refresh);
+      renderCommands(sections.commands, cmds);
+      renderEvents(sections.events, ev);
+      renderQuotes(sections.quotes, qs, d, refresh);
+      renderVerses(sections.verses, vs, fresh, refresh);
+    } catch (e) {
+      toast(friendly(e), 'alert');
+    }
+  };
+  renderControls(sections.controls, d, w, refresh);
+  renderMe(sections.me, pair, w);
+  await refresh();
+
+  // Live updates while this page is open (RLS applies to Realtime).
+  channel?.unsubscribe();
+  let timer;
+  const soon = () => { clearTimeout(timer); timer = setTimeout(refresh, 400); };
+  channel = api.sb.channel(`device-${id}`);
+  for (const table of ['device_events', 'commands', 'unblock_requests']) {
+    channel.on('postgres_changes', { event: '*', schema: 'public', table, filter: `device_id=eq.${id}` }, soon);
+  }
+  channel.subscribe();
+}
+
+function section(title, ...kids) {
+  return h('section', { class: 'panel' }, h('h3', {}, title), ...kids);
+}
+
+function renderStatus(el, d, ev, w) {
+  const st = deviceStatus(d);
+  const paused = pauseState(ev);
+  el.replaceChildren(section('Status',
+    h('div', { class: 'row wrap-gap' },
+      h('span', { class: `tag ${st.online ? 'ok' : ''}` }, st.text),
+      paused ? h('span', { class: 'tag warn' }, 'Paused') : h('span', { class: 'tag' }, 'Protecting'),
+      d.app_version ? h('span', { class: 'tag' }, `v${d.app_version}`) : null),
+    !st.online && d.last_seen_at ? h('p', { class: 'muted small' },
+      `Commands wait until ${w.them}'s PC is back online.`) : null));
+}
+
+function renderRequests(el, reqs, w, refresh) {
+  const pending = reqs.filter((r) => r.status === 'pending');
+  if (!pending.length) return el.replaceChildren();
+  el.replaceChildren(section(w.requests, pending.map((r) => {
+    const mins = h('select', {}, MINUTES.map((m) => h('option', { value: m }, `for ${minLabel(m)}`)));
+    const decide = (approve) => (e) => busy(e.currentTarget, async () => {
+      const s = await api.act({ t: 'decide', id: r.id, approve, minutes: Number(mins.value) },
+        approve ? 'Approve request' : 'Deny request');
+      toast(s === 'queued' ? 'Saved. It will be sent when you are online.' : approve ? 'Approved.' : 'Denied.');
+      refresh();
+    });
+    return h('div', { class: 'request' },
+      h('p', {}, h('strong', {}, r.domain ?? r.app_name), ` · ${fmtDate(r.created_at)}`),
+      h('div', { class: 'row wrap-gap' }, mins,
+        h('button', { class: 'btn primary small', onclick: decide(true) }, 'Approve'),
+        h('button', { class: 'btn small', onclick: decide(false) }, 'Deny')));
+  })));
+}
+
+function sendCmd(d, kind, payload, label, refresh) {
+  return async (e) => busy(e.currentTarget, async () => {
+    const s = await api.act({ t: 'cmd', device: d.id, kind, payload }, label);
+    toast(s === 'queued' ? 'Saved. It will be sent when you are online.' : `${label}: sent. The PC applies it within a minute.`);
+    refresh();
+  });
+}
+
+function renderControls(el, d, w, refresh) {
+  const allow = h('input', { type: 'text', placeholder: 'app.exe or example.com', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
+  const strict = h('select', {}, STRICTNESS.map((s) => h('option', { value: s.value }, `${s.label}: ${s.hint}`)));
+  strict.value = 'standard';
+  const secretOut = h('div');
+  const secret = (kind, label, hint) => (e) => busy(e.currentTarget, async () => {
+    if (!confirm(kind === 'uninstall_token'
+      ? `Make a one-time uninstall token for ${d.name}? Anyone with it can remove block it.`
+      : `Reset the block it. password on ${d.name}?`)) return;
+    const { secret: s, status, expires_at_ms } = await api.makeSecretCommand(d.id, kind);
+    secretOut.replaceChildren(h('div', { class: 'note' },
+      h('p', {}, h('strong', {}, label)),
+      h('p', { class: 'secret' }, s),
+      h('p', { class: 'small muted' }, `${hint} Type it exactly as shown, dashes included. Valid until ${fmtDate(expires_at_ms)}.`),
+      status === 'queued' ? h('p', { class: 'small' }, 'Saved: it will be sent when you are online.') : null,
+      h('p', { class: 'small muted' }, 'It is shown only now. We never store it, only a scrambled copy goes to the PC.')));
+    refresh();
+  });
+  el.replaceChildren(section('Controls',
+    h('p', { class: 'label' }, 'Pause protection'),
+    h('div', { class: 'row wrap-gap' },
+      MINUTES.map((m) => h('button', { class: 'btn small', onclick: sendCmd(d, 'pause', { minutes: m }, `Pause ${minLabel(m)}`, refresh) }, minLabel(m))),
+      h('button', { class: 'btn small primary', onclick: sendCmd(d, 'resume', {}, 'Resume', refresh) }, 'Resume now')),
+    h('p', { class: 'label' }, 'Strictness'),
+    h('div', { class: 'row wrap-gap' }, strict,
+      h('button', { class: 'btn small', onclick: (e) => sendCmd(d, 'set_strictness', { strictness: strict.value }, 'Strictness', refresh)(e) }, 'Set')),
+    h('p', { class: 'label' }, 'Always allow an app or site'),
+    h('div', { class: 'row wrap-gap' }, allow,
+      h('button', { class: 'btn small', onclick: (e) => {
+        const v = allow.value.trim().toLowerCase().replace(/\.$/, '');
+        if (!/^[a-z0-9._-]{1,253}$/.test(v)) return toast('Type an app like "krita.exe" or a site like "example.com".', 'alert');
+        const payload = v.endsWith('.exe') ? { app: v } : { domain: v };
+        return sendCmd(d, 'add_allow', payload, `Allow ${v}`, refresh)(e);
+      } }, 'Allow')),
+    h('p', { class: 'label' }, 'Removal and passwords'),
+    h('div', { class: 'row wrap-gap' },
+      h('button', { class: 'btn small', onclick: secret('uninstall_token', 'Uninstall token', w.tokenHint) }, 'Make uninstall token'),
+      h('button', { class: 'btn small', onclick: secret('reset_password', 'New block it. password', w.resetHint) }, 'Reset their password')),
+    secretOut));
+}
+
+const CMD_LABEL = {
+  pause: (p) => `Pause ${minLabel(p.minutes)}`, resume: () => 'Resume', set_strictness: (p) => `Strictness: ${p.strictness}`,
+  add_allow: (p) => `Allow ${p.app ?? p.domain}`, uninstall_token: () => 'Uninstall token', reset_password: () => 'Password reset',
+  approve_unblock: (p) => `Approve request (${minLabel(p.minutes)})`, deny_unblock: () => 'Deny request',
+};
+
+function renderCommands(el, cmds) {
+  const queued = api.queue.items();
+  if (!cmds.length && !queued.length) return el.replaceChildren();
+  const now = Date.now();
+  el.replaceChildren(section('Your recent commands', h('ul', { class: 'list' },
+    queued.map((q) => h('li', {}, h('span', {}, q.label ?? q.op.t), h('span', { class: 'tag warn' }, 'Waiting for signal'))),
+    cmds.map((c) => {
+      const status = c.status === 'applied' ? h('span', { class: 'tag ok' }, 'Done')
+        : c.status === 'rejected' ? h('span', { class: 'tag alert', title: c.result ?? '' }, `Refused${c.result ? `: ${c.result}` : ''}`)
+          : new Date(c.expires_at) < now ? h('span', { class: 'tag' }, 'Expired')
+            : h('span', { class: 'tag' }, 'Waiting for the PC');
+      return h('li', {}, h('span', {}, (CMD_LABEL[c.kind] ?? (() => c.kind))(c.payload ?? {}), h('span', { class: 'muted small' }, ` · ${fmtDate(c.created_at)}`)), status);
+    }))));
+}
+
+function renderEvents(el, ev) {
+  const only = h('input', { type: 'checkbox' });
+  const list = h('ul', { class: 'list events' });
+  const draw = () => list.replaceChildren(...ev
+    .filter((e) => !only.checked || describe(e).tone === 'alert')
+    .map((e) => {
+      const x = describe(e);
+      return h('li', { class: x.tone }, h('span', {}, x.text), h('span', { class: 'muted small' }, fmtDate(e.occurred_at)));
+    }));
+  only.addEventListener('change', draw);
+  draw();
+  el.replaceChildren(section('Activity',
+    h('label', { class: 'check small' }, only, ' Alerts only'),
+    ev.length ? list : h('p', { class: 'muted' }, 'Nothing yet.'),
+    h('p', { class: 'muted small' }, 'Counts and app names only. Never screenshots or screen text.')));
+}
+
+function renderQuotes(el, qs, d, refresh) {
+  const text = h('textarea', { maxlength: 200, rows: 3, placeholder: 'Something short and kind they will see when something is blocked.' });
+  const author = h('input', { type: 'text', maxlength: 60, placeholder: 'Author (e.g. your name)' });
+  let editing = null;
+  const left = h('span', { class: 'hint' }, '200 left');
+  text.addEventListener('input', () => { left.textContent = `${200 - text.value.length} left`; });
+  const save = h('button', { class: 'btn small primary', type: 'submit' }, 'Add quote');
+  const form = h('form', { class: 'stack', onsubmit: (e) => {
+    e.preventDefault();
+    busy(save, async () => {
+      const t = text.value.trim();
+      const a = author.value.trim();
+      if (!t || !a) throw new Error('Add the quote and who said it.');
+      const op = editing
+        ? { t: 'quote_edit', id: editing, text: t, author: a }
+        : { t: 'quote_add', device: d.id, partner: session.user.id, text: t, author: a };
+      const s = await api.act(op, editing ? 'Edit quote' : 'Add quote');
+      toast(s === 'queued' ? 'Saved. It will be sent when you are online.' : 'Saved. It syncs to the PC.');
+      refresh();
+    });
+  } }, field('Quote', text), left, field('Author', author), save);
+  el.replaceChildren(section('Quotes on the block card',
+    h('p', { class: 'muted small' }, 'When you add quotes, half of their block cards show one of yours.'),
+    h('ul', { class: 'list' }, qs.map((q) => h('li', {},
+      h('span', {}, `"${q.text}" — ${q.author}`),
+      h('span', { class: 'row' },
+        h('button', { class: 'link', onclick: () => {
+          editing = q.id;
+          text.value = q.text;
+          author.value = q.author;
+          save.textContent = 'Save changes';
+          text.focus();
+        } }, 'Edit'),
+        h('button', { class: 'link', onclick: async (e) => {
+          if (!confirm('Delete this quote?')) return;
+          await busy(e.currentTarget, async () => { await api.act({ t: 'quote_del', id: q.id }, 'Delete quote'); refresh(); });
+        } }, 'Delete'))))),
+    form));
+}
+
+function renderVerses(el, picks, d, refresh) {
+  if (!d.verses_enabled) {
+    return el.replaceChildren(section('Bible verses',
+      h('p', { class: 'muted small' }, 'Verses are off on this PC. They can be turned on in block it. settings on the PC.')));
+  }
+  const have = new Set(picks.map(refKey));
+  const q = h('input', { type: 'search', placeholder: 'Search a book or topic', autocomplete: 'off' });
+  const topic = h('select', {}, h('option', { value: '' }, 'Any topic'), TOPICS.map((t) => h('option', { value: t }, t)));
+  const results = h('ul', { class: 'list' });
+  const draw = () => {
+    let list = searchVerses(q.value);
+    if (topic.value) list = list.filter((v) => v.topics.includes(topic.value));
+    results.replaceChildren(...list.slice(0, 40).map((v) => h('li', {},
+      h('span', {}, formatRef(v), h('span', { class: 'muted small' }, ` · ${v.topics.join(', ')}`)),
+      have.has(refKey(v)) ? h('span', { class: 'tag ok' }, 'Picked')
+        : h('button', { class: 'link', onclick: (e) => busy(e.currentTarget, async () => {
+          const s = await api.act({ t: 'verse_add', device: d.id, partner: session.user.id, ...v }, `Verse ${formatRef(v)}`);
+          toast(s === 'queued' ? 'Saved. It will be sent when you are online.' : 'Added.');
+          refresh();
+        }) }, 'Pick'))));
+  };
+  q.addEventListener('input', draw);
+  topic.addEventListener('change', draw);
+  draw();
+  el.replaceChildren(section('Bible verses',
+    h('p', { class: 'muted small' }, `From the World English Bible set built into block it. Shown as "verse" — reference — your name. ${VERSES.length} to choose from.`),
+    picks.length ? h('ul', { class: 'list' }, picks.map((p) => h('li', {},
+      h('strong', {}, formatRef(p)),
+      h('button', { class: 'link', onclick: (e) => busy(e.currentTarget, async () => {
+        await api.act({ t: 'verse_del', id: p.id }, 'Remove verse');
+        refresh();
+      }) }, 'Remove')))) : h('p', { class: 'muted' }, 'No verses picked yet.'),
+    h('div', { class: 'row wrap-gap' }, q, topic), results));
+}
+
+function renderMe(el, pair, w) {
+  const name = h('input', { type: 'text', maxlength: 40, value: pair.display_name });
+  el.replaceChildren(section('You on this device',
+    field('Your name on their screen', name, w.displayHint),
+    h('div', { class: 'row wrap-gap' },
+      h('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
+        await api.renameMe(pair.device_id, session.user.id, name.value.trim());
+        toast('Saved.');
+      }) }, 'Save name'),
+      h('button', { class: 'btn small danger', onclick: (e) => busy(e.currentTarget, async () => {
+        if (!confirm(`Stop being a ${w.you} for ${pair.device.name}? Your quotes and verses for it are removed too.`)) return;
+        await api.leaveDevice(pair.device_id, session.user.id);
+        toast('Done.');
+        go('#/');
+      }) }, 'Leave this device'))));
+}
+
+// -------------------------------------------------------------- account
+
+async function accountPage() {
+  page(h('p', { class: 'muted' }, 'Loading…'));
+  let keys = [];
+  try {
+    keys = await api.listPasskeys();
+  } catch (e) {
+    toast(friendly(e), 'alert');
+  }
+  const keyName = h('input', { type: 'text', maxlength: 40, placeholder: 'e.g. My iPhone' });
+  const pw = h('input', { type: 'password', autocomplete: 'new-password', minlength: 10 });
+  const passkeys = section('Passkeys',
+    h('p', { class: 'muted small' }, 'Sign in with Face ID, Touch ID, your fingerprint or Windows Hello. Your password always still works.'),
+    keys.length ? h('ul', { class: 'list' }, keys.map((k) => h('li', {},
+      h('span', {}, k.name, h('span', { class: 'muted small' }, ` · ${k.last_used_at ? `used ${fmtDate(k.last_used_at)}` : `added ${fmtDate(k.created_at)}`}`)),
+      h('span', { class: 'row' },
+        h('button', { class: 'link', onclick: async () => {
+          const n = prompt('New name', k.name);
+          if (n && n.trim()) { await api.renamePasskey(k.id, n.trim().slice(0, 40)); route(); }
+        } }, 'Rename'),
+        h('button', { class: 'link', onclick: async (e) => {
+          if (!confirm(`Remove "${k.name}"? You can still sign in with your password.`)) return;
+          await busy(e.currentTarget, async () => { await api.removePasskey(k.id); route(); });
+        } }, 'Remove'))))) : null,
+    api.passkeysSupported()
+      ? h('div', { class: 'row wrap-gap' }, keyName,
+        h('button', { class: 'btn small primary', onclick: (e) => busy(e.currentTarget, async () => {
+          await api.addPasskey(keyName.value.trim() || guessDeviceName());
+          toast('Passkey added. Next time, tap "Sign in with a passkey".');
+          route();
+        }) }, 'Add a passkey'))
+      : h('p', { class: 'muted small' }, "This browser can't make passkeys."),
+    h('p', { class: 'muted small' }, `Passkeys belong to this address (${SITE.host}). If the site moves, add them again.`));
+
+  const install = installEvent
+    ? h('button', { class: 'btn small', onclick: async () => { installEvent.prompt(); installEvent = null; } }, 'Install the app')
+    : /iphone|ipad/i.test(navigator.userAgent) && !navigator.standalone
+      ? h('p', { class: 'muted small' }, 'To install: tap Share, then "Add to Home Screen".') : null;
+
+  page(
+    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Account'), h('h1', {}, session.user.email)),
+    passkeys,
+    section('Recovery code',
+      h('p', { class: 'muted small' }, 'A one-time code that resets your password if email fails. Making a new one cancels the old one.'),
+      h('a', { class: 'btn small', href: '#/recovery-code/new' }, 'Make a new recovery code')),
+    section('Password', field('New password', pw, 'At least 10 characters.'),
+      h('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
+        if (pw.value.length < 10) throw new Error('Use at least 10 characters.');
+        await api.setPassword(pw.value);
+        pw.value = '';
+        toast('Password changed.');
+      }) }, 'Change password')),
+    section('This app', install,
+      h('button', { class: 'btn small', onclick: async () => { await api.signOut(); } }, 'Sign out')));
+}
+
+function guessDeviceName() {
+  const ua = navigator.userAgent;
+  if (/iphone/i.test(ua)) return 'iPhone';
+  if (/ipad/i.test(ua)) return 'iPad';
+  if (/android/i.test(ua)) return 'Android phone';
+  if (/windows/i.test(ua)) return 'Windows Hello';
+  if (/mac/i.test(ua)) return 'Mac';
+  return 'Passkey';
+}
+
+// ----------------------------------------------------------------- boot
+
+async function afterSignIn() {
+  try {
+    if (!(await api.hasRecoveryCode())) return go('#/recovery-code');
+  } catch { /* offline: carry on */ }
+  if (/^#\/(signin|signup|forgot|recover)?$/.test(location.hash) || !location.hash) go('#/');
+  else route();
+}
+
+async function boot() {
+  api.sb.auth.onAuthStateChange((event, s) => {
+    const was = session;
+    session = s;
+    if (event === 'PASSWORD_RECOVERY') {
+      recovering = true;
+      return setTimeout(route, 0);
+    }
+    if (event === 'SIGNED_OUT') {
+      channel?.unsubscribe();
+      return setTimeout(() => go('#/signin'), 0);
+    }
+    if (event === 'SIGNED_IN' && !was && booted) setTimeout(afterSignIn, 0);
+  });
+  const { data } = await api.sb.auth.getSession();
+  session = data.session;
+  window.addEventListener('hashchange', () => {
+    if (!location.hash.startsWith('#/d/')) { channel?.unsubscribe(); channel = null; }
+    route();
+  });
+  const flush = () => api.queue.flush((item, e) => toast(`"${item.label}" was refused: ${friendly(e)}`, 'alert'))
+    .then((n) => { if (n) { toast(`Sent ${n} saved action${n === 1 ? '' : 's'}.`); route(); } });
+  window.addEventListener('online', () => { flush(); route(); });
+  window.addEventListener('offline', route);
+  api.queue.onChange(() => document.querySelector('header.top')?.replaceWith(nav()));
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; });
+  booted = true;
+  if (session) {
+    flush();
+    await afterSignIn();
+  } else {
+    route();
+  }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+
+boot();

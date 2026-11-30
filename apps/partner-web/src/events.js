@@ -1,0 +1,91 @@
+// Turns device_events rows (kind + detail words + counts, never screen
+// content) into short lines for the dashboard. tone: alert | block | info.
+
+const CATEGORY = {
+  explicit_image: 'explicit image',
+  explicit_text: 'explicit text',
+  adult_domain: 'adult site',
+  suggestive: 'suggestive content',
+};
+
+function words(detail) {
+  return String(detail ?? '').split(',').filter(Boolean);
+}
+
+export function describe(e) {
+  const d = words(e.detail);
+  const n = Number(e.count ?? 1);
+  const app = e.app_name ? ` in ${e.app_name}` : '';
+  switch (e.kind) {
+    case 'block': {
+      const what = CATEGORY[e.category] ?? 'content';
+      const where = e.domain ? ` on ${e.domain}` : app;
+      return { tone: 'block', text: `${n === 1 ? 'Blocked' : `Blocked ${n}×`}: ${what}${where}` };
+    }
+    case 'unblock_request':
+      return { tone: 'info', text: `Asked to unblock something${app}` };
+    case 'service_start':
+      if (d.includes('unclean')) return { tone: 'alert', text: 'Protection restarted after a crash or power cut' };
+      if (d.includes('wake')) return { tone: 'info', text: 'PC woke up' };
+      return { tone: 'info', text: 'PC started, protection on' };
+    case 'service_stop':
+      if (d.includes('shutdown')) return { tone: 'info', text: 'PC shut down' };
+      if (d.includes('sleep')) return { tone: 'info', text: 'PC went to sleep' };
+      return { tone: 'alert', text: 'Someone stopped protection' };
+    case 'uninstall_started':
+      return { tone: 'alert', text: 'block it. was uninstalled (with the password or a token)' };
+    case 'uninstall_refused':
+      return { tone: 'alert', text: 'Someone tried to uninstall block it.' };
+    case 'paused':
+      return { tone: 'info', text: 'Protection paused' };
+    case 'resumed':
+      return { tone: 'info', text: 'Protection resumed' };
+    case 'protection_off': {
+      const parts = d.map((w) => ({ hosts: 'SafeSearch', browser_policies: 'browser locks', dns: 'family DNS' })[w] ?? w);
+      return { tone: 'alert', text: `Turned off: ${parts.join(', ') || 'a protection'}` };
+    }
+    case 'password_reset':
+      return { tone: 'info', text: 'Password was reset from here' };
+    case 'password_changed':
+      return { tone: 'info', text: 'block it. password was changed on the PC' };
+    case 'struggling':
+      return { tone: 'info', text: 'Pressed "I\'m struggling"' };
+    case 'tamper':
+      if (d.includes('silent')) return { tone: 'alert', text: 'Went silent without shutting down or sleeping' };
+      if (d.includes('service_gap')) return { tone: 'alert', text: 'Protection was off for a while' };
+      return { tone: 'alert', text: 'Possible tampering' };
+    case 'settings_changed':
+      return { tone: 'info', text: `Settings changed${d.length ? `: ${d.join(', ')}` : ''}` };
+    case 'remote_off':
+      return { tone: 'alert', text: 'Online features were turned off on the PC' };
+    case 'partner_removed':
+      return { tone: 'alert', text: 'A partner was removed from this PC' };
+    default:
+      return { tone: 'info', text: e.kind };
+  }
+}
+
+// Online if it checked in within the last 12 minutes (check-in is every 5).
+export function deviceStatus(device, now = Date.now()) {
+  if (!device.last_seen_at) return { online: false, text: 'Never online yet' };
+  const ago = now - new Date(device.last_seen_at).getTime();
+  if (ago < 12 * 60 * 1000) return { online: true, text: 'Online' };
+  return { online: false, text: `Last seen ${timeAgo(ago)}` };
+}
+
+export function timeAgo(ms) {
+  const m = Math.round(ms / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h ago`;
+  const days = Math.round(h / 24);
+  return `${days} day${days === 1 ? '' : 's'} ago`;
+}
+
+// Is the device paused right now? From its latest paused/resumed events and
+// the pause commands it applied.
+export function pauseState(events) {
+  const last = events.find((e) => e.kind === 'paused' || e.kind === 'resumed');
+  return last?.kind === 'paused';
+}

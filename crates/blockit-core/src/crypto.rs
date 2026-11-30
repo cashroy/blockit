@@ -69,6 +69,16 @@ fn parse_argon2id(phc: &str) -> Result<PasswordHash, CryptoError> {
 mod tests {
     use super::*;
 
+    /// A hash made by the partner website (apps/partner-web/src/secrets.js,
+    /// hash-wasm) for an uninstall token: the device must accept it as is.
+    #[test]
+    fn verifies_hashes_made_by_the_website() {
+        let web = "$argon2id$v=19$m=19456,t=2,p=1$pkv7/oGoAnprmb7V4+EJaA$9fXSqGWme4099NcYIncxKCitHnKRdPsDEkrYP0nFKAc";
+        assert_eq!(verify_password("ABCD-EFGH-JKMN", web), Ok(true));
+        assert_eq!(verify_password("ABCD-EFGH-JKMM", web), Ok(false));
+        assert_eq!(needs_rehash(web), Ok(false));
+    }
+
     #[test]
     fn hash_then_verify() {
         let h = hash_password("correct horse").unwrap();

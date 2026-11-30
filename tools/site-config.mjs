@@ -79,7 +79,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     for (const [rel, text] of Object.entries(outputs())) {
       const p = path.join(root, rel);
       const cur = existsSync(p) ? readFileSync(p, 'utf8') : null;
-      if (cur === text) continue;
+      // Git may check these out with CRLF on Windows.
+      if (cur !== null && cur.replace(/\r\n/g, '\n') === text) continue;
       if (arg === '--check') {
         console.error(`stale: ${rel} (run node tools/site-config.mjs)`);
         stale++;

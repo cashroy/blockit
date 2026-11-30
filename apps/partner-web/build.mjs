@@ -1,0 +1,132 @@
+// Builds the static site into dist/ for Cloudflare Pages (upload dist/ only:
+// the repo is private and the source must not be deployed).
+//
+//   npm run build
+
+import { build } from 'esbuild';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { deflateSync, crc32 } from 'node:zlib';
+import { execFileSync } from 'node:child_process';
+import { SITE } from './src/site.gen.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.join(here, '..', '..');
+const dist = path.join(here, 'dist');
+
+// The site address must be current (config/site.json).
+execFileSync(process.execPath, [path.join(repo, 'tools', 'site-config.mjs'), '--check'], { stdio: 'inherit' });
+
+rmSync(dist, { recursive: true, force: true });
+mkdirSync(dist, { recursive: true });
+cpSync(path.join(here, 'public'), dist, { recursive: true });
+cpSync(path.join(repo, 'design', 'theme.css'), path.join(dist, 'theme.css'));
+cpSync(path.join(here, 'src', 'app.css'), path.join(dist, 'app.css'));
+const fonts = path.join(repo, 'design', 'fonts');
+if (existsSync(fonts) && readdirSync(fonts).some((f) => /\.(ttf|woff2)$/.test(f))) {
+  cpSync(fonts, path.join(dist, 'fonts'), { recursive: true, filter: (p) => statSync(p).isDirectory() || /\.(ttf|woff2)$/.test(p) });
+}
+
+await build({
+  entryPoints: { app: path.join(here, 'src', 'app.js'), landing: path.join(here, 'src', 'landing.js') },
+  outdir: dist,
+  bundle: true,
+  format: 'esm',
+  minify: true,
+  target: ['es2022', 'safari16'],
+  legalComments: 'none',
+  logLevel: 'warning',
+});
+
+// ------------------------------------------------------------- icons
+// Placeholder until the owner supplies the icon: the red dot.
+function png(size, { pad = 0.18 } = {}) {
+  const raw = Buffer.alloc((size * 4 + 1) * size);
+  const r = size * (0.5 - pad);
+  const c = size / 2;
+  for (let y = 0; y < size; y++) {
+    raw[y * (size * 4 + 1)] = 0;
+    for (let x = 0; x < size; x++) {
+      const d = Math.hypot(x + 0.5 - c, y + 0.5 - c);
+      const a = Math.max(0, Math.min(1, r - d + 0.5)); // anti-aliased edge
+      const o = y * (size * 4 + 1) + 1 + x * 4;
+      raw[o] = Math.round(255 + (0xe1 - 255) * a);
+      raw[o + 1] = Math.round(255 + (0x06 - 255) * a);
+      raw[o + 2] = Math.round(255 + (0x00 - 255) * a);
+      raw[o + 3] = 255;
+    }
+  }
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(td) >>> 0);
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8; ihdr[9] = 6; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
+}
+mkdirSync(path.join(dist, 'icons'), { recursive: true });
+for (const s of [180, 192, 512]) writeFileSync(path.join(dist, 'icons', `icon-${s}.png`), png(s));
+writeFileSync(path.join(dist, 'icons', 'icon-512-maskable.png'), png(512, { pad: 0.28 }));
+writeFileSync(path.join(dist, 'icons', 'icon.svg'),
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#fff"/><circle cx="32" cy="32" r="20" fill="#e10600"/></svg>\n');
+
+// ------------------------------------------------- headers + worker
+const supa = new URL(SITE.supabaseUrl).host;
+const csp = [
+  "default-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  `connect-src 'self' https://${supa} wss://${supa}`,
+  "img-src 'self' data:",
+  "style-src 'self'",
+  "font-src 'self'",
+  "manifest-src 'self'",
+  "worker-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+writeFileSync(path.join(dist, '_headers'), `/*
+  Content-Security-Policy: ${csp}
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
+  Cross-Origin-Opener-Policy: same-origin
+  X-Frame-Options: DENY
+  Strict-Transport-Security: max-age=31536000
+
+/sw.js
+  Cache-Control: no-cache
+
+/app/*
+  Cache-Control: no-cache
+`);
+
+const shell = ['/', '/app/', '/app.js', '/landing.js', '/app.css', '/theme.css', '/manifest.webmanifest',
+  '/icons/icon.svg', '/icons/icon-180.png', '/icons/icon-192.png', '/icons/icon-512.png'];
+const hash = createHash('sha256');
+for (const p of shell) {
+  const f = path.join(dist, p.endsWith('/') ? `${p}index.html` : p);
+  hash.update(readFileSync(f));
+}
+const version = hash.digest('hex').slice(0, 12);
+await build({
+  entryPoints: [path.join(here, 'src', 'sw.js')],
+  outfile: path.join(dist, 'sw.js'),
+  bundle: false,
+  minify: true,
+  define: { __VERSION__: JSON.stringify(version), __SHELL__: JSON.stringify(shell) },
+  logLevel: 'warning',
+});
+
+const size = (f) => (statSync(path.join(dist, f)).size / 1024).toFixed(0);
+console.log(`built dist/ for ${SITE.siteUrl} (app.js ${size('app.js')} KB, version ${version})`);

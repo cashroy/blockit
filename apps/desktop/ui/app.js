@@ -623,7 +623,7 @@ function partnerPanels(v) {
     }
     codeBox.replaceChildren(
       h("p", { class: "pair-code", "aria-label": "Pairing code" }, pairing.code),
-      h("p", { class: "hint" }, `Your partner types this on the block it. website. It works once, until ${fmtTime(pairing.expires_at_ms)}.`));
+      h("p", { class: "hint" }, `Your partner types this at ${window.BLOCKIT_SITE?.host ?? "the block it. website"}. It works once, until ${fmtTime(pairing.expires_at_ms)}.`));
   };
   showCode();
   out.push(panel("Add a partner",

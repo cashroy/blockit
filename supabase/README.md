@@ -8,7 +8,7 @@ Schema, RLS and RPCs live in `migrations/` (applied in name order). Design: `doc
 cd supabase\tests; npm install; npm test
 ```
 
-Runs every migration on **PGlite** (real Postgres 17 in WASM, in memory) with `tests/shim/supabase_auth_shim.sql` standing in for Supabase's `auth` schema and roles, then 22 RLS/RPC scenarios, each in a rolled-back transaction.
+Runs every migration on **PGlite** (real Postgres 17 in WASM, in memory) with `tests/shim/supabase_auth_shim.sql` standing in for Supabase's `auth` schema and roles, then the RLS/RPC scenarios (`rls.test.mjs`, each in a rolled-back transaction) and the S14 passkey/recovery tests (`passkey.test.mjs`: the real `functions/auth-extra/handler.ts` + `@simplewebauthn/server` against a software authenticator).
 
 Against a real local Supabase instead (needs Docker Desktop; not installed yet):
 
@@ -42,3 +42,11 @@ npm test --prefix supabase	ests
 ```
 
 The anon/publishable key may ship in the app and website (RLS does the guarding). The **service-role key** never leaves Supabase.
+
+## Edge Function `auth-extra` (S14)
+
+Passkey sign-in and recovery codes for partner accounts: `functions/auth-extra` (logic in `handler.ts`). Allowed origins come from `config/site.json` via `functions/_shared/site.gen.ts`. Deploy (owner OK first; the CLI asks for `--yes` in agent runs):
+
+```powershell
+npx.cmd supabase@3.1.0 functions deploy auth-extra --no-verify-jwt --use-api --yes
+```

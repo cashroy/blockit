@@ -207,5 +207,13 @@ The website at `apps/partner-web` is a **Progressive Web App**: it uses a manife
 
 Extras: push notifications for unblock requests and tamper alerts (Web Push; iOS supports it for home-screen web apps on 16.4+).
 
+**Built in S14** (`apps/partner-web`, `supabase/functions/auth-extra`, migration `…05_s14_partner_auth.sql`; hosting/email steps in `docs/SITE.md`):
+- **Accounts**: Supabase email + password (partners stay `auth.users`, so S12/S13 RLS is unchanged). Optional **passkeys** (`public.passkeys`: partners list/rename/remove their own; only the Edge Function inserts). `auth-extra` (Deno, `@simplewebauthn/server`, logic in `handler.ts` so Node tests run it) does register/login with one-use challenges (`private.passkey_challenges`, 5 min), user verification required, counter check, then issues a normal session (admin magic-link token verified on the spot, no email). RP ID = the calling origin's hostname, origins from `config/site.json`.
+- **Recovery code** (24 chars, ≈119 bits) shown once after the first sign-in; only its SHA-256 is stored (`private.recovery_codes`); `recover` resets the password and is single use. **Lockout**: `private.auth_failures`, 5 per key (passkey / account) or 30 per IP hash in 15 min; password sign-in: Supabase's per-IP limit + 5 wrong tries per email on the phone (Supabase's password hook is a paid feature).
+- **Site address** in `config/site.json` only; `tools/site-config.mjs` generates the copies (web, function, desktop pairing hint). Old addresses redirect client-side.
+- **Secrets for the PC** (uninstall token, temporary password: 12 chars) are made on the phone and sent as Argon2id PHC (m=19456, t=2, p=1, same as `blockit-core::crypto`; a fixture test proves the device accepts them).
+- **PWA**: manifest, service worker (shell only; Supabase never cached), offline queue in localStorage, Realtime refresh on `device_events`, `commands`, `unblock_requests`. CSP in `_headers` (`'wasm-unsafe-eval'` for the Argon2 WASM).
+- S14b still to do: app lock, fresh passkey check for sensitive actions, Web Push, partner signing keys.
+
 ## Data that leaves the device
 Counts, category, timestamp, app name, (optionally) domain. **Never** screenshots or screen text.

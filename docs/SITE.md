@@ -1,0 +1,70 @@
+# The website: address, hosting, email
+
+The site (`apps/partner-web`) is static files on **Cloudflare Pages**; accounts and data are the hosted Supabase project `blockit`; auth email goes through **Resend**. All free tiers.
+
+**The address lives in one place: `config/site.json`.** `node tools/site-config.mjs` copies it into the website, the `auth-extra` Edge Function (passkey origins) and the desktop app (the pairing hint). `--check` fails if any copy is stale (the tests and the build run it).
+
+| key | meaning |
+|---|---|
+| `site_url` | where the site is served now (bare `https://host`) |
+| `planned_site_url` | the dpdns address we're moving to (documentation only) |
+| `previous_site_urls` | old addresses: the pages there send visitors to `site_url` |
+| `dev_origins` | `http://localhost:8788` (`npm run serve`) |
+| `email_confirmations` | `true` once Resend is set up (shows "email me a reset link"; signup asks to confirm) |
+| `pages_project` | the Cloudflare Pages project name |
+
+**Today (2026-11-30):** fallback mode: `https://blockit-app.pages.dev`, email confirmations **off**, password reset by **recovery code** only. (`blockit.pages.dev` is taken by someone else.)
+
+## Build and test
+
+```powershell
+cd apps\partner-web; npm install; npm test; npm run build   # -> dist\
+npm run serve                                               # http://localhost:8788
+cd ..\..\supabase\tests; npm install; npm test              # RLS + passkey tests (PGlite)
+```
+
+## Deploying (owner OK each time)
+
+1. **Edge Function** (after any change to `supabase/functions` or to the site address):
+   `npx.cmd supabase@3.1.0 functions deploy auth-extra --no-verify-jwt --use-api --yes`
+   (`--no-verify-jwt`: sign-in happens before there is a session; the function checks the JWT itself where needed.)
+2. **Website**: only `apps/partner-web/dist` goes up, never the repo.
+   `npx.cmd wrangler@<version> pages deploy apps\partner-web\dist --project-name blockit-app --branch main`
+   (first time: `npx.cmd wrangler@<version> login` in a real terminal, owner signs in). The dashboard's "Upload assets" (drag the `dist` folder) works too.
+
+## Step by step: free dpdns domain + email (owner)
+
+You type every password and key yourself. Nothing secret goes in the repo or in chat.
+
+**A. Domain (DigitalPlat FreeDomain)**
+1. Sign up at `https://dash.domain.digitalplat.org`, register `blockit.dpdns.org` (or the closest free name; tell Claude which).
+2. Leave the nameservers for now: Cloudflare gives you two in step B.
+
+**B. Cloudflare (DNS + Pages)**
+1. Sign up at `https://dash.cloudflare.com` (free plan). "Add a domain" → `blockit.dpdns.org` → Free.
+2. Cloudflare shows two nameservers (`xxx.ns.cloudflare.com`). Paste both into the domain at DigitalPlat. Wait until Cloudflare says the domain is **Active** (minutes to a day).
+3. Workers & Pages → Create → Pages → **Upload assets** → project name `blockit-app` → upload `apps\partner-web\dist` (or let Claude run wrangler after you log in).
+4. The project → Custom domains → add `blockit.dpdns.org`.
+
+**C. Resend (auth email, 100/day free)**
+1. Sign up at `https://resend.com`. Domains → Add `mail.blockit.dpdns.org`, region closest to London (eu-west-1).
+2. Resend lists DNS records (MX, SPF TXT, DKIM TXT). Add each in Cloudflare DNS as **DNS only** (grey cloud). Also add TXT `_dmarc.mail.blockit.dpdns.org` = `v=DMARC1; p=none;`. Click Verify in Resend.
+3. API Keys → create one with **Sending access** for that domain. Copy it straight into Supabase (next step); don't save it anywhere else.
+
+**D. Supabase (dashboard → project `blockit` → Authentication)**
+1. **Emails → SMTP Settings**: enable custom SMTP. Host `smtp.resend.com`, port `465`, username `resend`, password = the Resend key, sender `no-reply@mail.blockit.dpdns.org`, sender name `block it.`
+2. **Rate Limits**: "emails sent per hour" = `10` (stays under Resend's 100/day).
+3. **URL Configuration**: Site URL `https://blockit.dpdns.org`; Redirect URLs `https://blockit.dpdns.org/**` and `http://localhost:8788/**`.
+4. **Sign In / Providers → Email**: "Confirm email" **on**; minimum password length `10`.
+
+**E. Tell Claude it's done.** Claude then sets `site_url` and `email_confirmations: true` in `config/site.json`, runs `node tools/site-config.mjs`, rebuilds, and (with your OK) redeploys the function and the site.
+
+**Fallback (domain not ready):** Pages project `blockit-app` at `blockit-app.pages.dev`; Supabase URL Configuration with that address; "Confirm email" **off** (Supabase's built-in mailer only sends to team members). Recovery codes cover forgotten passwords. To switch email on later: steps C + D, then `email_confirmations: true`.
+
+## Moving the site later (e.g. `cashroy.uk`)
+
+1. In `config/site.json`: put the old `site_url` into `previous_site_urls`, set the new `site_url` (and `auth_email_sender` if the mail domain changes). Run `node tools/site-config.mjs`.
+2. Cloudflare: add the new domain to the same Pages project (keep the old one attached so it can redirect). Resend: add the new sending domain. Supabase: new Site URL + redirect URLs + SMTP sender.
+3. Redeploy the function (passkey origins) and the site. Desktop builds pick up the new address on their next release.
+4. **Passkeys and (S14b) push permissions belong to the old address**: partners sign in with their password and add a passkey again. Passwords and recovery codes keep working.
+5. After a few months, remove the old address from `previous_site_urls` and Cloudflare.
