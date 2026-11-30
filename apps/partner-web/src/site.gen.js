@@ -21,5 +21,5 @@ export const SITE = Object.freeze({
   "supabaseUrl": "https://xpjfgvqxryvtzpinhrbs.supabase.co",
   "supabasePublishableKey": "sb_publishable_B11lqvZ44G75gcZyuLrOQQ_A03glsYZ",
   "authExtraUrl": "https://xpjfgvqxryvtzpinhrbs.supabase.co/functions/v1/auth-extra",
-  "vapidPublicKey": ""
+  "vapidPublicKey": "BLmOfwG-RfAFrJTb_3TuczOJ-VAdrtxoHI0Swu4kEfvsOrHrODK00ySLA06BDc8WaWRjDbM59s4GiBc-XAoPQsU"
 });

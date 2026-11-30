@@ -3,11 +3,16 @@
   "name": "block it.",
   "site_url": "https://blockit.cashroy.uk",
   "planned_site_url": "https://blockit.cashroy.uk",
-  "previous_site_urls": ["https://blockit.dpdns.org", "https://blockit-app.pages.dev"],
-  "dev_origins": ["http://localhost:8788"],
+  "previous_site_urls": [
+    "https://blockit.dpdns.org",
+    "https://blockit-app.pages.dev"
+  ],
+  "dev_origins": [
+    "http://localhost:8788"
+  ],
   "email_confirmations": true,
   "google_sign_in": true,
   "auth_email_sender": "blockit@cashroy.uk",
   "pages_project": "blockit-app",
-  "vapid_public_key": ""
+  "vapid_public_key": "BLmOfwG-RfAFrJTb_3TuczOJ-VAdrtxoHI0Swu4kEfvsOrHrODK00ySLA06BDc8WaWRjDbM59s4GiBc-XAoPQsU"
 }

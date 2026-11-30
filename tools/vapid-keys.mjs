@@ -1,6 +1,6 @@
 // block it. S14b: make the Web Push (VAPID) key pair, once.
 //
-//   node tools/vapid-keys.mjs
+//   node tools/vapid-keys.mjs [--yes]   (--yes: the owner OK'd it; agent runs need it)
 //
 // * The private key goes straight into the hosted project's Edge Function
 //   secrets (VAPID_PRIVATE_KEY) through the Supabase CLI, via a temporary
@@ -42,7 +42,7 @@ let ok = false;
 try {
   writeFileSync(envFile, `VAPID_PRIVATE_KEY=${priv.d}\n`, { mode: 0o600 });
   const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-  const r = spawnSync(npx, ['supabase@3.1.0', 'secrets', 'set', '--env-file', envFile, '--project-ref', ref],
+  const r = spawnSync(npx, ['supabase@3.1.0', 'secrets', 'set', '--env-file', envFile, `--remote=${ref}`, ...(process.argv.includes('--yes') ? ['--yes'] : [])],
     { stdio: 'inherit', shell: process.platform === 'win32' });
   ok = r.status === 0;
 } finally {
