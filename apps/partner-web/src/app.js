@@ -1,9 +1,9 @@
-// block it. partner dashboard (single page, hash routes, no framework).
+// block it. dashboard for parents and accountability partners (single page, hash routes, no framework).
 
 import * as api from './api.js';
 import { SITE } from './site.gen.js';
 import { h, brand, toast, field, busy, friendly, fmtDate } from './ui.js';
-import { wording, STRICTNESS } from './wording.js';
+import { wording, STRICTNESS, KINDS, kindMode } from './wording.js';
 import { describe, deviceStatus, pauseState, timeAgo } from './events.js';
 import { VERSES, TOPICS, formatRef, refKey, searchVerses } from './verses.js';
 import { signinGuard } from './guard.js';
@@ -90,9 +90,9 @@ function signInPage() {
 
   page(
     h('section', { class: 'hero small' },
-      h('p', { class: 'eyebrow' }, 'Partner dashboard'),
+      h('p', { class: 'eyebrow' }, 'Dashboard'),
       h('h1', {}, 'Sign in'),
-      h('p', { class: 'muted' }, 'For accountability partners and parents.')),
+      h('p', { class: 'muted' }, 'For parents and accountability partners.')),
     h('div', { class: 'panel' }, form, passkey,
       h('p', { class: 'links' },
         h('a', { href: '#/signup' }, 'Create an account'), ' · ',
@@ -105,12 +105,17 @@ function signUpPage() {
   const pw2 = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 10 });
   const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Create account');
   const out = h('div');
+  const kinds = KINDS.map((k) => h('label', { class: 'choice' },
+    h('input', { type: 'radio', name: 'kind', value: k.value, required: true }),
+    h('span', {}, h('strong', {}, k.label), h('span', { class: 'hint' }, k.hint))));
   const form = h('form', { class: 'stack', onsubmit: (e) => {
     e.preventDefault();
     busy(submit, async () => {
       if (pw.value.length < 10) throw new Error('Use at least 10 characters for your password.');
       if (pw.value !== pw2.value) throw new Error("The two passwords don't match.");
-      const data = await api.signUp(email.value.trim(), pw.value);
+      const kind = kinds.map((l) => l.querySelector('input')).find((i) => i.checked)?.value;
+      if (!kind) throw new Error('Choose parent or accountability partner.');
+      const data = await api.signUp(email.value.trim(), pw.value, kind);
       if (!data.session) {
         out.replaceChildren(h('p', { class: 'note' },
           `Check ${email.value.trim()} for a confirmation link, then come back and sign in.`));
@@ -118,11 +123,12 @@ function signUpPage() {
       }
     });
   } },
+  h('fieldset', { class: 'choices' }, h('legend', { class: 'label' }, 'I am a'), kinds),
   field('Email', email), field('Password', pw, 'At least 10 characters.'), field('Password again', pw2), submit);
   page(
     h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Free, always'), h('h1', {}, 'Create an account')),
     h('div', { class: 'panel' }, form, out,
-      h('p', { class: 'muted small' }, 'We only store your email. You will see what the PC reports (blocks, alerts, pauses), never screenshots or screen text.'),
+      h('p', { class: 'muted small' }, 'We only store your email. Parent or partner, you see what the PC reports (blocks, alerts, pauses), never screenshots or screen text.'),
       h('p', { class: 'links' }, h('a', { href: '#/signin' }, 'I already have an account'))));
 }
 
@@ -237,10 +243,10 @@ async function homePage() {
   page(
     h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Dashboard'), h('h1', {}, 'Devices')),
     notes.map((n) => h('div', { class: 'note alert' },
-      `"${n.device_name}" removed you as a partner (${fmtDate(n.created_at)}).`,
+      `"${n.device_name}" removed you from it (${fmtDate(n.created_at)}).`,
       h('button', { class: 'link', onclick: async () => { await api.dismissNotice(n.id); route(); } }, 'OK'))),
     cards.length ? h('div', { class: 'grid' }, cards)
-      : h('div', { class: 'panel' }, h('p', {}, 'No devices yet. Pair one with the code shown on the PC.')),
+      : h('div', { class: 'panel' }, h('p', {}, `No devices yet. ${myWords().pairHint}`)),
     h('a', { class: 'btn primary', href: '#/pair' }, 'Add a device'));
 }
 
@@ -252,7 +258,7 @@ function pairPage() {
   page(
     h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Pair a device'), h('h1', {}, 'Enter the code')),
     h('div', { class: 'panel' },
-      h('p', { class: 'muted' }, 'On the PC: open block it., go to Partner, turn on online features and tap "Show a pairing code". The code works once, for 10 minutes.'),
+      h('p', { class: 'muted' }, `${myWords().pairHint} Online features must be on. The code works once, for 10 minutes.`),
       h('form', { class: 'stack', onsubmit: (e) => {
         e.preventDefault();
         busy(submit, async () => {
@@ -261,8 +267,12 @@ function pairPage() {
           toast('Paired.');
           go(`#/d/${id}`);
         });
-      } }, field('Pairing code', code), field('Your name on their screen', name, 'Shown with your quotes and verses, e.g. "— Mum".'), submit)));
+      } }, field('Pairing code', code), field('Your name on their screen', name, myWords().displayHint), submit)));
 }
+
+// Wording before a device is known: the account's own choice at sign-up.
+const myKind = () => (session?.user?.user_metadata?.kind === 'parent' ? 'parent' : 'partner');
+const myWords = () => wording(kindMode(myKind()));
 
 const MINUTES = [15, 30, 60, 120, 240];
 const minLabel = (m) => (m < 60 ? `${m} min` : `${m / 60} h`);
@@ -578,6 +588,12 @@ async function accountPage() {
 
   page(
     h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Account'), h('h1', {}, session.user.email)),
+    section('I use block it. as a',
+      h('div', { class: 'row wrap-gap' }, KINDS.map((k) => h('button', {
+        class: `btn small ${myKind() === k.value ? 'primary' : ''}`,
+        onclick: (e) => busy(e.currentTarget, async () => { await api.setKind(k.value); toast('Saved.'); route(); }),
+      }, k.label))),
+      h('p', { class: 'muted small' }, "This only sets the wording before a device is paired. Each device's own mode (Self or Parent) decides its page.")),
     passkeys,
     section('Recovery code',
       h('p', { class: 'muted small' }, 'A one-time code that resets your password if email fails. Making a new one cancels the old one.'),
@@ -646,7 +662,16 @@ async function boot() {
   } else {
     route();
   }
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    // A new version took over (sw.js skips waiting): reload once so the page
+    // isn't left running the old code.
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !reloaded) { reloaded = true; location.reload(); }
+    });
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
 }
 
 boot();

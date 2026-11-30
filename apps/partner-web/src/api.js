@@ -21,8 +21,12 @@ function check({ data, error }) {
 
 // ------------------------------------------------------------ accounts
 
-export async function signUp(email, password) {
-  return check(await sb.auth.signUp({ email, password, options: { emailRedirectTo: appUrl() } }));
+// kind: 'parent' | 'partner' (wording only; kept in user_metadata).
+export async function signUp(email, password, kind) {
+  return check(await sb.auth.signUp({ email, password, options: { emailRedirectTo: appUrl(), data: { kind } } }));
+}
+export async function setKind(kind) {
+  return check(await sb.auth.updateUser({ data: { kind } }));
 }
 export async function signIn(email, password) {
   return check(await sb.auth.signInWithPassword({ email, password }));

@@ -1,5 +1,15 @@
-// Self mode (accountability partner) vs Parent mode wording. The device's
-// mode decides; the pairing role follows it.
+// Self mode (accountability partner) vs Parent mode wording. On a device's
+// pages the device's mode decides (the pairing role follows it). Before a
+// device is known, the account's own choice at sign-up decides
+// (user_metadata.kind: 'parent' | 'partner'; a UI hint only, not a permission).
+
+export const KINDS = [
+  { value: 'parent', label: 'Parent', hint: "I'm looking after my child's PC." },
+  { value: 'partner', label: 'Accountability partner', hint: "I'm helping a friend or someone I support." },
+];
+
+// Account kind -> device mode wording.
+export const kindMode = (kind) => (kind === 'parent' ? 'parent' : 'self');
 
 export function wording(mode) {
   if (mode === 'parent') {

@@ -11,7 +11,7 @@ import { describe, deviceStatus, timeAgo, pauseState } from '../src/events.js';
 import { createQueue, memoryStorage, isNetworkError } from '../src/queue.js';
 import { signinGuard } from '../src/guard.js';
 import { VERSES, BOOKS, TOPICS, formatRef, searchVerses } from '../src/verses.js';
-import { wording } from '../src/wording.js';
+import { wording, KINDS, kindMode } from '../src/wording.js';
 import { SITE } from '../src/site.gen.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -145,6 +145,10 @@ test('Self and Parent wording differ where it matters', () => {
   assert.equal(wording('parent').them, 'your child');
   assert.equal(wording('self').them, 'your friend');
   assert.notEqual(wording('parent').pairHint, wording('self').pairHint);
+  assert.deepEqual(KINDS.map((k) => k.value), ['parent', 'partner']);
+  assert.equal(kindMode('parent'), 'parent');
+  assert.equal(kindMode('partner'), 'self');
+  assert.equal(kindMode(undefined), 'self');
 });
 
 test('site address comes from config/site.json (one place)', () => {
