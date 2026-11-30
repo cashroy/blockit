@@ -14,7 +14,7 @@ The site (`apps/partner-web`) is static files on **Cloudflare Pages**; accounts 
 | `google_sign_in` | `true` once the Google provider is on in Supabase (shows "Continue with Google") |
 | `pages_project` | the Cloudflare Pages project name |
 
-**Today (2026-11-30):** live at **`https://blockit.dpdns.org`** (DigitalPlat free domain, Cloudflare DNS zone on the Free plan, nameservers `brady`/`penny.ns.cloudflare.com`, Pages custom domain on project `blockit-app`); `https://blockit-app.pages.dev` is a previous address that forwards there. Email is **on** since 2026-12-01: sent from `blockit@cashroy.uk` through Resend, sign-ups confirm their address, "Email me a reset link" plus recovery codes. (`blockit.pages.dev` is taken by someone else.)
+**Today (2026-12-01):** live at **`https://blockit.cashroy.uk`** (owner's own domain, bought at Cloudflare; Pages custom domain on `blockit-app`). `https://blockit.dpdns.org` and `https://blockit-app.pages.dev` are previous addresses that forward there. Before that (2026-11-30) it was at `https://blockit.dpdns.org` (DigitalPlat free domain, Cloudflare DNS zone on the Free plan, nameservers `brady`/`penny.ns.cloudflare.com`, Pages custom domain on project `blockit-app`); `https://blockit-app.pages.dev` is a previous address that forwards there. Email is **on** since 2026-12-01: sent from `blockit@cashroy.uk` through Resend, sign-ups confirm their address, "Email me a reset link" plus recovery codes. (`blockit.pages.dev` is taken by someone else.)
 
 ## Build and test
 
@@ -66,7 +66,7 @@ You type every password and key yourself. Nothing secret goes in the repo or in 
 1. `https://console.cloud.google.com` → create a project `block it`.
 2. **Google Auth Platform → Branding** (the consent screen): app name `block it.`, your support email, app home page = the site address. Audience: **External**. Data access (scopes): only `openid`, `.../auth/userinfo.email`, `.../auth/userinfo.profile` (basic scopes need no Google review). Don't upload a logo (that triggers review). Then **Publish app** (in "Testing" only listed test users can sign in).
 3. **Clients → Create client → Web application**, name `block it. web`.
-   - Authorized JavaScript origins: the site address (now `https://blockit-app.pages.dev`; later `https://blockit.dpdns.org`) and `http://localhost:8788`.
+   - Authorized JavaScript origins: `https://blockit.cashroy.uk`, `https://blockit.dpdns.org`, `http://localhost:8788` (done 2026-12-01: project `block-it-516310`, client `block it. web`).
    - Authorized redirect URIs: `https://xpjfgvqxryvtzpinhrbs.supabase.co/auth/v1/callback`
 4. Copy the **Client ID** and **Client secret** straight into Supabase → Authentication → Sign In / Providers → **Google** → enable, paste both, save. The secret lives only there (never in the repo or chat).
 5. Tell Claude: it sets `google_sign_in: true` in `config/site.json`, regenerates, rebuilds and (with your OK) redeploys the site.

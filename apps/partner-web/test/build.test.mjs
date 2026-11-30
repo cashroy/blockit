@@ -42,6 +42,8 @@ test('the worker precaches the shell and never Supabase', () => {
   assert.match(sw, /blockit-[0-9a-f]{12}/);
   assert.ok(sw.includes('"/app/"') && sw.includes('"/app.js"'));
   assert.ok(!sw.includes('supabase'));
+  // The shell must bypass the HTTP cache on install (Cloudflare zones send max-age=14400).
+  assert.match(sw, /cache:\s*['"]reload['"]/);
   for (const f of readdirSync(path.join(dist, 'chunks'))) assert.ok(sw.includes(`/chunks/${f}`), `shell has ${f}`);
   const headers = readFileSync(path.join(dist, '_headers'), 'utf8');
   assert.match(headers, /camera=\(self\)/, 'scanner may use the camera, nothing else may');
