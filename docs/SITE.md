@@ -48,6 +48,8 @@ You type every password and key yourself. Nothing secret goes in the repo or in 
 4. The project → Custom domains → add `blockit.dpdns.org`.
 
 **C. Resend (auth email, 100/day free)**
+> **Blocked (2026-11-30):** Resend refuses `dpdns.org` names ("We don't allow free public domains"), both `mail.blockit.dpdns.org` and `blockit.dpdns.org`. Email needs either a paid domain or another sender; until then the site stays on recovery codes (fallback below).
+
 1. Sign up at `https://resend.com`. Domains → Add `mail.blockit.dpdns.org`, region closest to London (eu-west-1).
 2. Resend lists DNS records (MX, SPF TXT, DKIM TXT). Add each in Cloudflare DNS as **DNS only** (grey cloud). Also add TXT `_dmarc.mail.blockit.dpdns.org` = `v=DMARC1; p=none;`. Click Verify in Resend.
 3. API Keys → create one with **Sending access** for that domain. Copy it straight into Supabase (next step); don't save it anywhere else.
