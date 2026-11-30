@@ -1,0 +1,103 @@
+// block it. S14b Edge Function `push-send`: drains the push outbox.
+//
+// Called by the database (pg_net, right after an alert event or an unblock
+// request is stored; pg_cron catches up every minute). It takes no input
+// and holds no data of its own: a call only sends what is already queued,
+// so it needs no secret from the caller. Messages say which PC and what
+// kind of thing happened, never what was on screen.
+
+import { importVapidKey, sendPush, type Vapid } from '../_shared/webpush.ts';
+
+export type Row = {
+  outbox_id: number;
+  device_id: string;
+  device_name: string;
+  mode: string;
+  kind: 'request' | 'alert';
+  event_kind: string | null;
+  detail: string | null;
+  sub_id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+};
+
+export type Deps = {
+  rpc: (name: string, args: Record<string, unknown>) => Promise<any>;
+  fetch: typeof fetch;
+  vapid: Vapid | null;
+  log?: (msg: string) => void;
+};
+
+const words = (d: string | null) => String(d ?? '').split(',').filter(Boolean);
+
+// Same meaning as the dashboard's red lines (apps/partner-web/src/events.js).
+export function alertText(kind: string | null, detail: string | null): string {
+  const d = words(detail);
+  switch (kind) {
+    case 'tamper':
+      if (d.includes('silent')) return 'went silent without shutting down or sleeping';
+      if (d.includes('service_gap')) return 'protection was off for a while';
+      return 'possible tampering';
+    case 'service_stop':
+      return 'someone stopped protection';
+    case 'uninstall_started':
+      return 'block it. was uninstalled';
+    case 'uninstall_refused':
+      return 'someone tried to uninstall block it.';
+    case 'protection_off':
+      return 'a protection was turned off';
+    case 'remote_off':
+      return 'online features were turned off';
+    case 'partner_removed':
+      return 'a partner was removed';
+    case 'partner_left':
+      return 'a partner left';
+    default:
+      return 'needs a look';
+  }
+}
+
+export function message(r: Row) {
+  const url = `/app/#/d/${r.device_id}`;
+  if (r.kind === 'request') {
+    return { title: 'Unblock request', body: `${r.device_name} is asking to unblock something.`, url, tag: `req-${r.device_id}` };
+  }
+  return { title: 'block it. alert', body: `${r.device_name}: ${alertText(r.event_kind, r.detail)}.`, url, tag: `alert-${r.device_id}` };
+}
+
+export async function handle(req: Request, deps: Deps): Promise<Response> {
+  if (req.method !== 'POST' && req.method !== 'GET') return new Response(null, { status: 405 });
+  if (!deps.vapid) {
+    deps.log?.('push-send: VAPID keys are not set');
+    return Response.json({ error: 'not configured' }, { status: 503 });
+  }
+  const key = await importVapidKey(deps.vapid);
+  let sent = 0;
+  let gone = 0;
+  let failed = 0;
+  // Up to 4 batches of 50 per call; the cron picks up anything left.
+  for (let round = 0; round < 4; round++) {
+    const rows: Row[] = (await deps.rpc('svc_push_take', {})) ?? [];
+    for (const r of rows) {
+      try {
+        const res = await sendPush(deps.fetch, r, message(r), deps.vapid, key);
+        if (res.gone) {
+          gone++;
+          await deps.rpc('svc_push_gone', { p_sub: r.sub_id });
+        } else if (res.status >= 200 && res.status < 300) {
+          sent++;
+        } else {
+          failed++;
+          deps.log?.(`push-send: ${new URL(r.endpoint).host} said ${res.status}`);
+        }
+      } catch (e: any) {
+        failed++;
+        deps.log?.(`push-send: ${e?.message ?? e}`);
+      }
+    }
+    const outboxRows = new Set(rows.map((r) => r.outbox_id));
+    if (outboxRows.size < 50) break;
+  }
+  return Response.json({ sent, gone, failed });
+}

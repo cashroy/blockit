@@ -4,6 +4,12 @@
 //   register-options / register-verify   (signed in: Bearer <user JWT>)
 //   login-options    / login-verify      (not signed in; returns a session)
 //   recover                              (email + recovery code + new password)
+// S14b (all signed in):
+//   stepup-options   / stepup-verify     fresh passkey check -> 5-min grant
+//                                        (also unlocks the app lock)
+//   pin-set / pin-verify                 app-lock PIN (PBKDF2 hash; 5 wrong
+//                                        tries delete it)
+//   delete-account                       retype the email + a fresh check
 //
 // The logic lives here with every outside dependency injected, so the same
 // code runs in Deno (index.ts) and in the Node tests (supabase/tests).
@@ -29,6 +35,7 @@ export type Deps = {
   userFromJwt: (jwt: string) => Promise<User | null>;
   issueSession: (userId: string) => Promise<Session>;
   setPassword: (userId: string, password: string) => Promise<void>;
+  deleteUser: (userId: string) => Promise<void>;
   log?: (msg: string) => void;
 };
 
@@ -125,6 +132,16 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
         return json(200, await loginVerify(ctx), origin);
       case 'recover':
         return json(200, await recover(ctx), origin);
+      case 'stepup-options':
+        return json(200, await stepupOptions(ctx), origin);
+      case 'stepup-verify':
+        return json(200, await stepupVerify(ctx), origin);
+      case 'pin-set':
+        return json(200, await pinSet(ctx), origin);
+      case 'pin-verify':
+        return json(200, await pinVerify(ctx), origin);
+      case 'delete-account':
+        return json(200, await deleteAccount(ctx), origin);
       default:
         return json(400, { error: 'Unknown action.' }, origin);
     }
@@ -163,6 +180,9 @@ async function guardIp(ctx: Ctx) {
 
 async function registerOptions(ctx: Ctx) {
   const user = await signedInPartner(ctx);
+  // S14b: a passkey unlocks the fresh check for sensitive actions, so adding
+  // one needs a fresh check itself (a recent sign-in or another passkey).
+  await needStepup(ctx, user);
   const existing: { credential_id: string; transports: string[] }[] =
     (await ctx.deps.rpc('svc_passkey_ids', { p_user: user.id })) ?? [];
   const options = await ctx.deps.webauthn.generateRegistrationOptions({
@@ -300,4 +320,146 @@ async function recover(ctx: Ctx) {
   }
   await ctx.deps.setPassword(userId, password);
   return { session: await ctx.deps.issueSession(userId) };
+}
+
+// ------------------------------------------------------------- S14b
+
+// A fresh passkey check for the signed-in partner: only their own passkeys
+// may answer. Opens a 5-minute window for sensitive actions.
+async function stepupOptions(ctx: Ctx) {
+  const user = await signedInPartner(ctx);
+  const keys: { credential_id: string; transports: string[] }[] =
+    (await ctx.deps.rpc('svc_passkey_ids', { p_user: user.id })) ?? [];
+  if (!keys.length) throw new HttpError(409, 'No passkey on this account yet.');
+  const options = await ctx.deps.webauthn.generateAuthenticationOptions({
+    rpID: ctx.rpID,
+    userVerification: 'required',
+    allowCredentials: keys.map((k) => ({ id: k.credential_id, transports: k.transports })),
+  });
+  const challengeId = await ctx.deps.rpc('svc_challenge_new', {
+    p_user: null, p_kind: 'login', p_challenge: options.challenge,
+  });
+  return { challengeId, options };
+}
+
+async function stepupVerify(ctx: Ctx) {
+  const user = await signedInPartner(ctx);
+  const userKey = 'stepup:' + user.id;
+  if (await ctx.deps.rpc('svc_auth_locked', { p_key: userKey })) {
+    throw new HttpError(429, 'Too many tries. Wait 15 minutes or sign in again.');
+  }
+  const { challengeId, response } = ctx.body;
+  const credId = typeof response?.id === 'string' ? response.id : '';
+  if (!/^[A-Za-z0-9_-]{16,1366}$/.test(credId)) throw new HttpError(400, 'Bad request.');
+  const fail = async (msg: string) => {
+    await ctx.deps.rpc('svc_auth_failed', { p_key: userKey });
+    return new HttpError(401, msg);
+  };
+  const taken = await takeChallenge(ctx, challengeId, 'login');
+  if (!taken) throw new HttpError(400, 'That took too long. Try again.');
+  const rows = await ctx.deps.rpc('svc_passkey_get', { p_credential_id: credId });
+  const key = Array.isArray(rows) && rows.length ? rows[0] : null;
+  if (!key || key.user_id !== user.id) throw await fail("That passkey isn't on this account.");
+  let v: any;
+  try {
+    v = await ctx.deps.webauthn.verifyAuthenticationResponse({
+      response,
+      expectedChallenge: taken.challenge,
+      expectedOrigin: ctx.origin,
+      expectedRPID: ctx.rpID,
+      requireUserVerification: true,
+      credential: {
+        id: credId,
+        publicKey: fromB64url(key.public_key),
+        counter: Number(key.counter),
+        transports: key.transports,
+      },
+    });
+  } catch {
+    v = { verified: false };
+  }
+  if (!v.verified) throw await fail("That passkey didn't work. Try again.");
+  const fresh = await ctx.deps.rpc('svc_passkey_used', {
+    p_credential_id: credId, p_counter: v.authenticationInfo.newCounter ?? 0,
+  });
+  if (!fresh) throw await fail('This passkey looks copied. Remove and re-add it.');
+  await ctx.deps.rpc('svc_auth_clear', { p_key: userKey });
+  const until = await ctx.deps.rpc('svc_stepup_grant', { p_user: user.id, p_method: 'passkey' });
+  return { until };
+}
+
+export const PIN_ITERATIONS = 300_000;
+
+export async function pinHash(pin: string, salt: Uint8Array, iterations: number): Promise<string> {
+  const base = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, base, 256);
+  return b64url(new Uint8Array(bits));
+}
+
+function sameText(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+const isPin = (p: unknown): p is string => typeof p === 'string' && /^[0-9]{6}$/.test(p);
+
+// Same rule as the website (apps/partner-web/src/lock.js).
+export function weakPin(pin: string): boolean {
+  return /^(\d)\1{5}$/.test(pin) || '01234567890'.includes(pin) || '98765432109'.includes(pin);
+}
+
+async function needStepup(ctx: Ctx, user: User) {
+  if (!(await ctx.deps.rpc('svc_stepup_valid', { p_user: user.id }))) {
+    throw new HttpError(403, "Confirm it's you first.");
+  }
+}
+
+async function pinSet(ctx: Ctx) {
+  const user = await signedInPartner(ctx);
+  await needStepup(ctx, user);
+  const pin = ctx.body.pin;
+  if (!isPin(pin)) throw new HttpError(400, 'The PIN is 6 digits.');
+  if (weakPin(pin)) throw new HttpError(400, 'Pick a PIN that is harder to guess.');
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  await ctx.deps.rpc('svc_pin_set', {
+    p_user: user.id, p_hash: await pinHash(pin, salt, PIN_ITERATIONS), p_salt: b64url(salt),
+    p_iterations: PIN_ITERATIONS,
+  });
+  return { ok: true };
+}
+
+async function pinVerify(ctx: Ctx) {
+  const user = await signedInPartner(ctx);
+  await guardIp(ctx);
+  const rows = await ctx.deps.rpc('svc_pin_get', { p_user: user.id });
+  const row = Array.isArray(rows) && rows.length ? rows[0] : null;
+  if (!row) throw new HttpError(423, 'No PIN is set. Sign in again.');
+  const pin = ctx.body.pin;
+  const ok = isPin(pin) && sameText(await pinHash(pin, fromB64url(row.salt), Number(row.iterations)), row.hash);
+  if (!ok) {
+    const left = Number(await ctx.deps.rpc('svc_pin_failed', { p_user: user.id }));
+    await ctx.deps.rpc('svc_auth_failed', { p_key: ctx.ipKey });
+    if (left <= 0) throw new HttpError(423, 'Too many wrong PINs. Sign in again.');
+    throw new HttpError(401, `Wrong PIN. ${left} ${left === 1 ? 'try' : 'tries'} left.`);
+  }
+  await ctx.deps.rpc('svc_pin_ok', { p_user: user.id });
+  return { ok: true };
+}
+
+// Self-serve account deletion. The partner retypes their email and has
+// confirmed it's them in the last 5 minutes. The auth user is deleted;
+// partnerships, passkeys, signing keys, quotes, push subscriptions etc.
+// cascade (the devices' other partners see a `partner_left` event). The PCs
+// keep protecting: their settings and password don't depend on partners.
+async function deleteAccount(ctx: Ctx) {
+  const user = await signedInPartner(ctx);
+  const typed = String(ctx.body.email ?? '').trim().toLowerCase();
+  if (!user.email || typed !== user.email.toLowerCase()) {
+    throw new HttpError(400, "That isn't the email of this account.");
+  }
+  await needStepup(ctx, user);
+  await ctx.deps.deleteUser(user.id);
+  return { ok: true };
 }

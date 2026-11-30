@@ -20,5 +20,6 @@ export const SITE = Object.freeze({
   "pagesProject": "blockit-app",
   "supabaseUrl": "https://xpjfgvqxryvtzpinhrbs.supabase.co",
   "supabasePublishableKey": "sb_publishable_B11lqvZ44G75gcZyuLrOQQ_A03glsYZ",
-  "authExtraUrl": "https://xpjfgvqxryvtzpinhrbs.supabase.co/functions/v1/auth-extra"
+  "authExtraUrl": "https://xpjfgvqxryvtzpinhrbs.supabase.co/functions/v1/auth-extra",
+  "vapidPublicKey": ""
 });

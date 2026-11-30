@@ -31,7 +31,8 @@ after(() => lite?.close());
 // ------------------------------------------------------------ fake deps
 
 const SCALAR = new Set(['svc_auth_locked', 'svc_auth_failed', 'svc_auth_clear', 'svc_challenge_new',
-  'svc_passkey_add', 'svc_passkey_used', 'svc_recovery_use']);
+  'svc_passkey_add', 'svc_passkey_used', 'svc_recovery_use',
+  'svc_stepup_grant', 'svc_stepup_valid', 'svc_pin_set', 'svc_pin_failed', 'svc_pin_ok']);
 
 async function rpc(name, args) {
   const keys = Object.keys(args);
@@ -70,6 +71,7 @@ const deps = {
   userFromJwt: async (jwt) => users.get(jwt) ?? null,
   issueSession: async (userId) => ({ access_token: `session-for-${userId}` }),
   setPassword: async (userId, pw) => void passwords.set(userId, pw),
+  deleteUser: async (userId) => void (await lite.query('delete from auth.users where id = $1', [userId])),
 };
 
 async function call(body, { jwt, origin = ORIGIN, ip = '203.0.113.7' } = {}) {
@@ -144,6 +146,7 @@ function makeAuthenticator(rpId = RP_ID) {
 }
 
 async function addPasskey(user, auth, name = 'Phone') {
+  await rpc('svc_stepup_grant', { p_user: user.id, p_method: 'signin' }); // S14b: fresh check first
   const o = await call({ action: 'register-options' }, { jwt: `jwt-${user.id}` });
   assert.equal(o.status, 200, JSON.stringify(o.body));
   const r = await call({ action: 'register-verify', challengeId: o.body.challengeId, response: auth.create(o.body.options), name },
@@ -194,6 +197,8 @@ test('registration needs a signed-in partner and a fresh challenge', async () =>
   const phone = makeAuthenticator();
   assert.equal((await call({ action: 'register-options' })).status, 401);
   assert.equal((await call({ action: 'register-options' }, { jwt: 'jwt-unknown' })).status, 401);
+  assert.equal((await call({ action: 'register-options' }, { jwt: `jwt-${p.id}` })).status, 403, 'S14b: fresh check first');
+  await rpc('svc_stepup_grant', { p_user: p.id, p_method: 'signin' });
   const o = await call({ action: 'register-options' }, { jwt: `jwt-${p.id}` });
   const q = await partner();
   // Another account can't use this challenge.
@@ -316,4 +321,92 @@ test('bad input never crashes the function', async () => {
   }
   const r = await handle(new Request('https://fn.local/', { method: 'POST', headers: { origin: ORIGIN }, body: 'not json' }), deps);
   assert.equal(r.status, 400);
+});
+
+// ------------------------------------------------------------------ S14b
+
+const stepupValid = async (u) => (await rpc('svc_stepup_valid', { p_user: u.id }));
+// addPasskey opens a window; these tests start from a closed one.
+const closeStepup = (u) => lite.query('delete from private.stepup_grants where user_id = $1', [u.id]);
+
+async function stepup(user, auth, opts = {}) {
+  const jwt = `jwt-${user.id}`;
+  const o = await call({ action: 'stepup-options' }, { jwt, ...opts });
+  if (o.status !== 200) return o;
+  return call({ action: 'stepup-verify', challengeId: o.body.challengeId, response: auth.get(o.body.options, opts) }, { jwt, ...opts });
+}
+
+test('S14b step-up: only the account\'s own passkey opens the 5-minute window', async () => {
+  const p = await partner();
+  const q = await partner();
+  const phone = makeAuthenticator();
+  const other = makeAuthenticator();
+  assert.equal((await call({ action: 'stepup-options' })).status, 401, 'signed in only');
+  assert.equal((await call({ action: 'stepup-options' }, { jwt: `jwt-${p.id}` })).status, 409, 'no passkey yet');
+  await addPasskey(p, phone);
+  await addPasskey(q, other);
+  await closeStepup(p);
+  await closeStepup(q);
+  const o = await call({ action: 'stepup-options' }, { jwt: `jwt-${p.id}` });
+  assert.deepEqual(o.body.options.allowCredentials.map((c) => c.id), [phone.id]);
+  // q's passkey can't answer p's check
+  const wrong = await call({ action: 'stepup-verify', challengeId: o.body.challengeId, response: other.get(o.body.options) },
+    { jwt: `jwt-${p.id}` });
+  assert.equal(wrong.status, 401);
+  assert.equal(await stepupValid(p), false);
+  const ok = await stepup(p, phone);
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.ok(new Date(ok.body.until) > Date.now());
+  assert.equal(await stepupValid(p), true);
+  assert.equal(await stepupValid(q), false);
+  // no user verification -> refused
+  const o2 = await call({ action: 'stepup-options' }, { jwt: `jwt-${q.id}` });
+  const noUv = await call({ action: 'stepup-verify', challengeId: o2.body.challengeId,
+    response: other.get(o2.body.options, { flags: 0x01 }) }, { jwt: `jwt-${q.id}` });
+  assert.equal(noUv.status, 401);
+});
+
+test('S14b PIN: needs a fresh check to set, verified server-side, 5 wrong tries delete it', async () => {
+  const p = await partner();
+  const phone = makeAuthenticator();
+  await addPasskey(p, phone);
+  await closeStepup(p);
+  const jwt = `jwt-${p.id}`;
+  assert.equal((await call({ action: 'pin-set', pin: '482913' }, { jwt })).status, 403, 'fresh check first');
+  await stepup(p, phone);
+  for (const bad of ['12345', '1234567', 'abcdef', 123456, '111111', '123456', '987654']) {
+    assert.equal((await call({ action: 'pin-set', pin: bad }, { jwt })).status, 400, `rejects ${bad}`);
+  }
+  assert.equal((await call({ action: 'pin-set', pin: '482913' }, { jwt })).status, 200);
+  const stored = (await lite.query('select hash, salt, iterations from private.app_pins where user_id = $1', [p.id])).rows[0];
+  assert.notEqual(stored.hash, '482913');
+  assert.equal(stored.iterations, 300000);
+
+  const ip = '198.51.100.20';
+  assert.equal((await call({ action: 'pin-verify', pin: '482913' }, { jwt, ip })).status, 200);
+  assert.equal((await call({ action: 'pin-verify', pin: '482913' })).status, 401, 'signed in only');
+  for (let left = 4; left >= 1; left--) {
+    const r = await call({ action: 'pin-verify', pin: '000001' }, { jwt, ip });
+    assert.equal(r.status, 401);
+    assert.match(r.body.error, new RegExp(`${left} tr`));
+  }
+  const last = await call({ action: 'pin-verify', pin: '000001' }, { jwt, ip });
+  assert.equal(last.status, 423);
+  assert.equal((await call({ action: 'pin-verify', pin: '482913' }, { jwt, ip })).status, 423, 'deleted: sign in again');
+});
+
+test('S14b delete my account: retype the email + a fresh check; data cascades', async () => {
+  const p = await partner();
+  const phone = makeAuthenticator();
+  await addPasskey(p, phone);
+  await closeStepup(p);
+  const jwt = `jwt-${p.id}`;
+  assert.equal((await call({ action: 'delete-account', email: p.email })).status, 401);
+  assert.equal((await call({ action: 'delete-account', email: 'someone@else.invalid' }, { jwt })).status, 400);
+  assert.equal((await call({ action: 'delete-account', email: p.email }, { jwt })).status, 403, 'fresh check first');
+  await stepup(p, phone);
+  const r = await call({ action: 'delete-account', email: ` ${p.email.toUpperCase()} ` }, { jwt });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal((await lite.query('select count(*)::int as n from auth.users where id = $1', [p.id])).rows[0].n, 0);
+  assert.equal((await lite.query('select count(*)::int as n from public.passkeys where user_id = $1', [p.id])).rows[0].n, 0);
 });

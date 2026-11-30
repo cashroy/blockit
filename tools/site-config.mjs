@@ -2,7 +2,7 @@
 // address lives. This writes it into every place that needs it:
 //
 //   apps/partner-web/src/site.gen.js      the website (Supabase URL + key too)
-//   supabase/functions/_shared/site.gen.ts the auth-extra Edge Function (passkey origins)
+//   supabase/functions/_shared/site.gen.ts the Edge Functions (passkey origins, VAPID public key)
 //   apps/desktop/ui/site.js               links the desktop app shows
 //
 //   node tools/site-config.mjs            write the files
@@ -47,6 +47,9 @@ export function loadSite() {
     supabaseUrl: project.url,
     supabasePublishableKey: project.publishable_key,
     authExtraUrl: `${project.url}/functions/v1/auth-extra`,
+    // S14b Web Push: the public VAPID key (the private half is a function
+    // secret, set by tools/vapid-keys.mjs). Empty: push is off.
+    vapidPublicKey: site.vapid_public_key ?? '',
   };
 }
 

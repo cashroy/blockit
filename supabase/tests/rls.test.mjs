@@ -15,7 +15,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -61,6 +61,9 @@ after(async () => db && db.close());
 // ------------------------------------------------------------------ helpers
 
 const KEY = (c) => c.repeat(43) + '='; // valid-looking base64 Ed25519 key
+const SIG = 'A'.repeat(86) + '=='; // valid-looking base64 Ed25519 signature
+const CMD = 'select * from public.issue_command($1, $2, $3, $4, gen_random_uuid(), $5)';
+const DECIDE = 'select public.decide_unblock_request($1, $2, $3, $4, gen_random_uuid(), $5)';
 
 function scenario(name, fn) {
   test(name, async () => {
@@ -125,6 +128,23 @@ function scenario(name, fn) {
       },
       async partner() {
         return s.user();
+      },
+      // S14b: a fresh check ("step-up") + a signing key, so the partner may
+      // issue signed commands.
+      async ready(p) {
+        await resetRole();
+        await db.query(`insert into private.stepup_grants (user_id, method, expires_at)
+          values ($1, 'passkey', now() + interval '5 minutes')
+          on conflict (user_id) do update set expires_at = excluded.expires_at`, [p.id]);
+        await s.as(p);
+        await db.query('select public.add_signing_key($1, $2)', [randomBytes(32).toString('base64'), 'Test phone']);
+      },
+      // Issue a signed command as the current identity (signature not checked server-side).
+      cmd(device, kind, payload = {}, ttl = 600) {
+        return s.one(CMD, [device, kind, JSON.stringify(payload), Date.now() + ttl * 1000, SIG]);
+      },
+      cmdFails(device, kind, payload = {}, re, ttl = 600) {
+        return s.fails(CMD, [device, kind, JSON.stringify(payload), Date.now() + ttl * 1000, SIG], re);
       },
       async pair(device, partner, display = 'Mum') {
         await s.as(device);
@@ -417,25 +437,28 @@ scenario('commands: partner issues for paired device only; seq rises per device'
   await s.pair(a, p);
   await s.pair(b, q);
 
+  await s.ready(p);
+  await s.ready(q);
   await s.as(p);
-  const c1 = await s.one("select * from public.issue_command($1, 'pause', '{\"minutes\":15}')", [a.deviceId]);
-  const c2 = await s.one("select * from public.issue_command($1, 'resume')", [a.deviceId]);
+  const c1 = await s.cmd(a.deviceId, 'pause', { minutes: 15 });
+  const c2 = await s.cmd(a.deviceId, 'resume');
   assert.equal(Number(c1.seq), 1);
   assert.equal(Number(c2.seq), 2);
-  await s.fails("select public.issue_command($1, 'pause')", [b.deviceId], /not a partner/);
-  await s.fails("select public.issue_command($1, 'format_disk')", [a.deviceId], /check/);
-  await s.fails("select public.issue_command($1, 'pause', '{}', 5)", [a.deviceId], /ttl/);
+  await s.cmdFails(b.deviceId, 'pause', {}, /not a partner/);
+  await s.cmdFails(a.deviceId, 'format_disk', {}, /check/);
+  await s.cmdFails(a.deviceId, 'pause', {}, /expiry/, 5);
+  await s.cmdFails(a.deviceId, 'pause', {}, /expiry/, 8 * 86400);
   await s.fails("insert into public.commands (device_id, seq, kind, expires_at) values ($1, 9, 'pause', now() + interval '1 hour')",
     [a.deviceId], /permission denied/);
 
   await s.as(q);
-  const cb = await s.one("select * from public.issue_command($1, 'pause')", [b.deviceId]);
+  const cb = await s.cmd(b.deviceId, 'pause');
   assert.equal(Number(cb.seq), 1, 'seq is per device');
   assert.equal((await s.rows('select * from public.commands')).length, 1, 'q sees only own commands');
 
   // devices: can't issue, see only their own
   await s.as(a);
-  await s.fails("select public.issue_command($1, 'resume')", [a.deviceId], /not a partner/);
+  await s.cmdFails(a.deviceId, 'resume', {}, /not a partner/);
   assert.deepEqual((await s.rows('select seq from public.commands order by seq')).map((r) => Number(r.seq)), [1, 2]);
   await s.as(b);
   assert.equal((await s.rows('select * from public.commands')).length, 1);
@@ -446,8 +469,8 @@ scenario('commands: only the target device can ack, once', async (s) => {
   const b = await s.device('B');
   const p = await s.partner();
   await s.pair(a, p);
-  await s.as(p);
-  const { id } = await s.one("select * from public.issue_command($1, 'pause')", [a.deviceId]);
+  await s.ready(p);
+  const { id } = await s.cmd(a.deviceId, 'pause');
   await s.fails("select public.ack_command($1, 'applied')", [id], /not a device/);
   await s.as(b);
   await s.fails("select public.ack_command($1, 'applied')", [id], /no such pending command/);
@@ -465,17 +488,13 @@ scenario('uninstall token / reset password carry only an Argon2id hash', async (
   const a = await s.device();
   const p = await s.partner();
   await s.pair(a, p);
-  await s.as(p);
+  await s.ready(p);
   const hash = '$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA';
-  await s.one("select * from public.issue_command($1, 'uninstall_token', $2)",
-    [a.deviceId, JSON.stringify({ hash, expires_at_ms: Date.now() + 3600e3 })]);
-  await s.fails("select public.issue_command($1, 'uninstall_token', $2)",
-    [a.deviceId, JSON.stringify({ token: 'K7Q2-M9XP' })], /never the secret/);
-  await s.fails("select public.issue_command($1, 'uninstall_token', $2)",
-    [a.deviceId, JSON.stringify({ hash, token: 'K7Q2-M9XP' })], /never the secret/);
-  await s.fails("select public.issue_command($1, 'reset_password', $2)",
-    [a.deviceId, JSON.stringify({ hash: 'plaintext' })], /never the secret/);
-  await s.one("select * from public.issue_command($1, 'reset_password', $2)", [a.deviceId, JSON.stringify({ hash })]);
+  await s.cmd(a.deviceId, 'uninstall_token', { hash, expires_at_ms: Date.now() + 3600e3 });
+  await s.cmdFails(a.deviceId, 'uninstall_token', { token: 'K7Q2-M9XP' }, /never the secret/);
+  await s.cmdFails(a.deviceId, 'uninstall_token', { hash, token: 'K7Q2-M9XP' }, /never the secret/);
+  await s.cmdFails(a.deviceId, 'reset_password', { hash: 'plaintext' }, /never the secret/);
+  await s.cmd(a.deviceId, 'reset_password', { hash });
 });
 
 scenario('heartbeat: devices only, updates only their own last_seen_at', async (s) => {
@@ -534,15 +553,16 @@ scenario('unblock requests: device asks, its partners decide, a command is queue
   const { id } = await s.one("insert into public.unblock_requests (device_id, app_name, domain, category) values ($1, 'chrome.exe', 'example.org', 'explicit_image') returning id, status", [a.deviceId]);
   await s.fails("insert into public.unblock_requests (device_id, app_name, status) values ($1, 'chrome.exe', 'approved')", [a.deviceId], /permission denied/);
   await s.fails("insert into public.unblock_requests (device_id, app_name) values ($1, 'chrome.exe')", [b.deviceId], /row-level security/);
-  await s.fails("select public.decide_unblock_request($1, true)", [id], /no such request/);
+  const exp = Date.now() + 600e3;
+  await s.fails(DECIDE, [id, true, 15, exp, SIG], /no such request/);
 
-  await s.as(q);
+  await s.ready(q);
   assert.equal((await s.rows('select * from public.unblock_requests')).length, 0);
-  await s.fails("select public.decide_unblock_request($1, true)", [id], /no such request/);
+  await s.fails(DECIDE, [id, true, 15, exp, SIG], /no such request/);
 
-  await s.as(p);
-  await s.rows('select public.decide_unblock_request($1, true, 30)', [id]);
-  await s.fails('select public.decide_unblock_request($1, false)', [id], /already decided/);
+  await s.ready(p);
+  await s.rows(DECIDE, [id, true, 30, exp, SIG]);
+  await s.fails(DECIDE, [id, false, 15, exp, SIG], /already decided/);
   const cmd = await s.one('select kind, payload, seq from public.commands');
   assert.equal(cmd.kind, 'approve_unblock');
   assert.deepEqual(cmd.payload, { request_id: id, minutes: 30 });
@@ -571,8 +591,8 @@ scenario('S13 check-in: heartbeat + partners + pending count, devices only', asy
   const a = await s.device('A');
   const p = await s.partner();
   await s.pair(a, p, 'Mum');
-  await s.as(p);
-  await s.rows("select public.issue_command($1, 'pause', '{\"minutes\":5}')", [a.deviceId]);
+  await s.ready(p);
+  await s.cmd(a.deviceId, 'pause', { minutes: 5 });
   await s.fails('select public.device_checkin()', [], /not a device/);
   await s.as(a);
   const { device_checkin: c } = await s.one("select public.device_checkin('0.13.0')");
@@ -589,13 +609,14 @@ scenario('S13 pending commands: own device, pending only, seq order, expiry in m
   const b = await s.device('B');
   const p = await s.partner();
   await s.pair(a, p);
-  await s.as(p);
-  await s.rows("select public.issue_command($1, 'pause', '{\"minutes\":5}', 60)", [a.deviceId]);
-  await s.rows("select public.issue_command($1, 'resume')", [a.deviceId]);
+  await s.ready(p);
+  await s.cmd(a.deviceId, 'pause', { minutes: 5 }, 60);
+  await s.cmd(a.deviceId, 'resume');
   await s.as(a);
   let { device_pending_commands: r } = await s.one('select public.device_pending_commands()');
   assert.deepEqual(r.commands.map((c) => [c.seq, c.kind]), [[1, 'pause'], [2, 'resume']]);
-  assert.ok(r.commands[0].expires_at_ms - r.now_ms <= 60000 && r.commands[0].expires_at_ms > r.now_ms);
+  // now() is the transaction start; the phone picks the expiry a moment later.
+  assert.ok(r.commands[0].expires_at_ms - r.now_ms <= 62000 && r.commands[0].expires_at_ms > r.now_ms);
   assert.equal(r.commands[0].issued_by, p.id);
   await s.rows("select public.ack_command($1, 'applied')", [r.commands[0].id]);
   ({ device_pending_commands: r } = await s.one('select public.device_pending_commands()'));
@@ -926,4 +947,216 @@ scenario('S14 device_partners: co-parents see each other; Self-mode partners see
   assert.deepEqual(self, [{ display_name: 'Ann', is_me: true }]);
   await s.as(null);
   await s.fails('select * from public.device_partners($1)', [kid.deviceId], /permission denied/);
+});
+
+// ------------------------------------------------------------------ S14b
+
+scenario('S14b signed commands: key + signature always, fresh check for sensitive kinds', async (s) => {
+  const a = await s.device('A');
+  const p = await s.partner();
+  await s.pair(a, p);
+  await s.as(p);
+  // no signing key yet
+  await s.cmdFails(a.deviceId, 'resume', {}, /confirm it's you/);
+  // a key needs a fresh check
+  await s.fails('select public.add_signing_key($1, $2)', [randomBytes(32).toString('base64'), 'x'], /confirm it's you/);
+  await s.ready(p);
+  // unsigned / malformed signature
+  await s.fails('select * from public.issue_command($1, $2, $3, $4, gen_random_uuid(), $5)',
+    [a.deviceId, 'resume', '{}', Date.now() + 60e3, 'not-a-signature'], /signed/);
+  await s.fails('select * from public.issue_command($1, $2, $3, $4, null, $5)',
+    [a.deviceId, 'resume', '{}', Date.now() + 60e3, SIG], /signed/);
+  // approve/deny only through decide_unblock_request
+  await s.cmdFails(a.deviceId, 'approve_unblock', { minutes: 5, request_id: randomUUID() }, /decide_unblock_request/);
+  // the same nonce can't be queued twice
+  const nonce = randomUUID();
+  const SQL = 'select * from public.issue_command($1, $2, $3, $4, $5, $6)';
+  await s.one(SQL, [a.deviceId, 'resume', '{}', Date.now() + 60e3, nonce, SIG]);
+  await s.fails(SQL, [a.deviceId, 'resume', '{}', Date.now() + 60e3, nonce, SIG], /duplicate|unique/);
+
+  // grant expired: resume (tightens) still works, the loosening kinds don't
+  await s.as('postgres');
+  await s.rows("update private.stepup_grants set expires_at = now() - interval '1 second' where user_id = $1", [p.id]);
+  await s.as(p);
+  assert.equal((await s.one('select public.stepup_until() as u')).u, null);
+  await s.cmd(a.deviceId, 'resume');
+  for (const [kind, payload] of [['pause', { minutes: 5 }], ['set_strictness', { strictness: 'relaxed' }],
+    ['add_allow', { app: 'x.exe' }], ['uninstall_token', { hash: '$argon2id$x', expires_at_ms: 1 }],
+    ['reset_password', { hash: '$argon2id$x', expires_at_ms: 1 }]]) {
+    await s.cmdFails(a.deviceId, kind, payload, /confirm it's you/);
+  }
+  await s.as(a);
+  const { id } = await s.one("insert into public.unblock_requests (device_id, app_name) values ($1, 'chrome.exe') returning id", [a.deviceId]);
+  await s.as(p);
+  await s.fails(DECIDE, [id, true, 15, Date.now() + 60e3, SIG], /confirm it's you/);
+  // deny loosens nothing: allowed without a fresh check
+  await s.rows(DECIDE, [id, false, 15, Date.now() + 60e3, SIG]);
+});
+
+scenario('S14b keys: own only; a device gets its partners\' keys with its commands', async (s) => {
+  const a = await s.device('A');
+  const b = await s.device('B');
+  const p = await s.partner();
+  const q = await s.partner();
+  await s.pair(a, p);
+  await s.pair(b, q);
+  await s.ready(p);
+  await s.ready(q);
+  await s.as(p);
+  const mine = await s.rows('select user_id, public_key from public.partner_keys');
+  assert.equal(mine.length, 1);
+  assert.equal(mine[0].user_id, p.id);
+  await s.fails("insert into public.partner_keys (user_id, public_key, name) values ($1, $2, 'x')",
+    [p.id, randomBytes(32).toString('base64')], /permission denied/);
+  await s.fails("update public.partner_keys set name = 'y'", [], /permission denied/);
+  await s.fails('select public.add_signing_key($1, $2)', ['short', 'x'], /check/);
+  await s.cmd(a.deviceId, 'pause', { minutes: 5 });
+
+  await s.as(a);
+  const { device_pending_commands: r } = await s.one('select public.device_pending_commands()');
+  assert.deepEqual(Object.keys(r.keys), [p.id]);
+  assert.deepEqual(r.keys[p.id], [mine[0].public_key]);
+  assert.match(r.commands[0].nonce, /^[0-9a-f-]{36}$/);
+  assert.equal(r.commands[0].signature, SIG);
+  assert.equal((await s.rows('select * from public.partner_keys')).length, 0, 'devices read keys only through the RPC');
+
+  // a removed key no longer reaches the device
+  await s.as(p);
+  await s.rows('delete from public.partner_keys');
+  await s.as(a);
+  const { device_pending_commands: r2 } = await s.one('select public.device_pending_commands()');
+  assert.deepEqual(r2.keys, {});
+});
+
+scenario('S14b step-up from a recent sign-in (JWT amr), partners only; svc_* are service-only', async (s) => {
+  const p = await s.partner();
+  const a = await s.device('A');
+  const now = Math.floor(Date.now() / 1000);
+  const asWith = async (u, amr) => {
+    await resetRole();
+    await db.query("select set_config('request.jwt.claims', $1, true)",
+      [JSON.stringify({ sub: u.id, role: 'authenticated', is_anonymous: u.anon, amr })]);
+    await db.query('set local role authenticated');
+  };
+  await asWith(p, [{ method: 'password', timestamp: now - 3600 }]);
+  assert.equal((await s.one('select public.stepup_from_signin() as u')).u, null, 'old sign-in');
+  assert.equal((await s.one('select public.stepup_until() as u')).u, null);
+  await asWith(p, [{ method: 'password', timestamp: now - 3600 }, { method: 'oauth', timestamp: now - 30 }]);
+  const { u } = await s.one('select public.stepup_from_signin() as u');
+  assert.ok(u && new Date(u) > Date.now() - 60e3);
+  assert.ok((await s.one('select public.stepup_until() as u')).u);
+  await asWith(a, [{ method: 'anonymous', timestamp: now }]);
+  await s.fails('select public.stepup_from_signin()', [], /only a partner/);
+
+  await s.as(p);
+  for (const sql of ["select public.svc_stepup_grant($1, 'passkey')", 'select public.svc_stepup_valid($1)',
+    'select public.svc_pin_get($1)', 'select public.svc_pin_failed($1)', 'select public.svc_pin_ok($1)',
+    'select public.svc_push_gone($1)']) {
+    await s.fails(sql, [p.id], /permission denied/);
+  }
+  await s.fails('select public.svc_push_take()', [], /permission denied/);
+  await s.as('service');
+  assert.ok((await s.one("select public.svc_stepup_grant($1, 'passkey') as e", [p.id])).e);
+  assert.equal((await s.one('select public.svc_stepup_valid($1) as v', [p.id])).v, true);
+  await s.fails("select public.svc_stepup_grant($1, 'passkey')", [a.id], /only a partner/);
+});
+
+scenario('S14b app PIN: hash only, 5 wrong tries delete it, partner can clear it', async (s) => {
+  const p = await s.partner();
+  const salt = 'A'.repeat(22);
+  const hash = 'B'.repeat(43);
+  await s.as('service');
+  await s.rows('select public.svc_pin_set($1, $2, $3, 300000)', [p.id, hash, salt]);
+  await s.fails('select public.svc_pin_set($1, $2, $3, 10)', [p.id, hash, salt], /check/);
+  await s.fails('select public.svc_pin_set($1, $2, $3, 300000)', [p.id, '123456', salt], /check/);
+  await s.as(p);
+  assert.equal((await s.one('select public.has_app_pin() as h')).h, true);
+  await s.fails('select * from private.app_pins', [], /permission denied/);
+  await s.as('service');
+  for (const left of [4, 3]) assert.equal((await s.one('select public.svc_pin_failed($1) as n', [p.id])).n, left);
+  await s.rows('select public.svc_pin_ok($1)', [p.id]);
+  assert.equal((await s.one('select failures from public.svc_pin_get($1)', [p.id])).failures, 0);
+  for (const left of [4, 3, 2, 1, 0]) assert.equal((await s.one('select public.svc_pin_failed($1) as n', [p.id])).n, left);
+  assert.equal((await s.rows('select * from public.svc_pin_get($1)', [p.id])).length, 0, 'deleted after 5');
+  await s.rows('select public.svc_pin_set($1, $2, $3, 300000)', [p.id, hash, salt]);
+  await s.as(p);
+  await s.rows('select public.clear_app_pin()');
+  assert.equal((await s.one('select public.has_app_pin() as h')).h, false);
+});
+
+scenario('S14b push: own subscriptions; alerts + requests go to the outbox, blocks do not', async (s) => {
+  const a = await s.device('A');
+  const b = await s.device('B');
+  const p = await s.partner();
+  const q = await s.partner();
+  await s.pair(a, p);
+  await s.pair(b, q);
+  const sub = (n) => [`https://push.example.com/send/${n}`, 'B'.repeat(87), 'C'.repeat(22)];
+  const INS = 'insert into public.push_subscriptions (endpoint, p256dh, auth) values ($1, $2, $3) returning id';
+  await s.as(p);
+  const { id: subP } = await s.one(INS, sub('p'));
+  await s.fails(INS, ['http://insecure.example.com/x', 'B'.repeat(87), 'C'.repeat(22)], /check/);
+  await s.fails('insert into public.push_subscriptions (user_id, endpoint, p256dh, auth) values ($1, $2, $3, $4)',
+    [q.id, ...sub('x')], /permission denied/);
+  await s.fails('select p256dh from public.push_subscriptions', [], /permission denied/);
+  await s.as(q);
+  await s.one(INS, sub('q'));
+  assert.equal((await s.rows('select id from public.push_subscriptions')).length, 1, 'own only');
+  await s.as(a);
+  await s.fails(INS, sub('dev'), /row-level security/);
+
+  const ev = 'insert into public.device_events (device_id, kind, detail, occurred_at) values ($1, $2, $3, now())';
+  await s.rows(ev, [a.deviceId, 'block', null]);
+  await s.rows(ev, [a.deviceId, 'service_stop', 'sleep']);
+  await s.rows(ev, [a.deviceId, 'service_stop', 'stop']);
+  await s.rows(ev, [a.deviceId, 'protection_off', 'dns']);
+  await s.one("insert into public.unblock_requests (device_id, app_name) values ($1, 'chrome.exe') returning id", [a.deviceId]);
+  await s.as(b);
+  await s.rows(ev, [b.deviceId, 'tamper', 'service_gap']);
+
+  await s.as('service');
+  const rows = await s.rows('select * from public.svc_push_take()');
+  const forP = rows.filter((r) => r.sub_id === subP);
+  assert.deepEqual(forP.map((r) => [r.kind, r.event_kind, r.detail]),
+    [['alert', 'service_stop', 'stop'], ['alert', 'protection_off', 'dns'], ['request', null, null]]);
+  assert.ok(forP.every((r) => r.device_name === 'A' && r.endpoint.endsWith('/p')));
+  assert.deepEqual(rows.filter((r) => r.sub_id !== subP).map((r) => [r.device_name, r.event_kind]), [['B', 'tamper']]);
+  assert.equal((await s.rows('select * from public.svc_push_take()')).length, 0, 'sent once');
+  await s.rows('select public.svc_push_gone($1)', [subP]);
+  await s.as(p);
+  assert.equal((await s.rows('select id from public.push_subscriptions')).length, 0);
+});
+
+scenario('S14b account deletion cascades; partner_left is visible to the others', async (s) => {
+  const a = await s.device('A', 'parent');
+  const p = await s.partner();
+  const q = await s.partner();
+  await s.pair(a, p, 'Mum');
+  await s.pair(a, q, 'Dad');
+  await s.ready(p);
+  await s.as(p);
+  await s.one('insert into public.push_subscriptions (endpoint, p256dh, auth) values ($1, $2, $3) returning id',
+    ['https://push.example.com/p', 'B'.repeat(87), 'C'.repeat(22)]);
+  await s.cmd(a.deviceId, 'pause', { minutes: 5 });
+  // What auth-extra's delete-account does: the auth user goes, data cascades.
+  await s.as('postgres');
+  await s.rows('delete from auth.users where id = $1', [p.id]);
+  for (const t of ['public.partnerships where partner_id', 'public.partner_keys where user_id',
+    'public.push_subscriptions where user_id', 'public.passkeys where user_id', 'private.stepup_grants where user_id']) {
+    assert.equal((await s.rows(`select 1 from ${t} = $1`, [p.id])).length, 0, t);
+  }
+  assert.equal((await s.one('select issued_by from public.commands')).issued_by, null, 'commands stay, issuer cleared');
+  await s.as(q);
+  assert.equal((await s.rows("select kind from public.device_events where kind = 'partner_left'")).length, 1);
+  // a device removing a partner logs partner_removed, not partner_left
+  const r = await s.partner();
+  await s.pair(a, r, 'Gran');
+  await s.as(a);
+  await s.rows('select public.device_remove_partner($1)', [r.id]);
+  await s.as(q);
+  assert.deepEqual((await s.rows("select kind from public.device_events where kind like 'partner_%' order by id")).map((x) => x.kind),
+    ['partner_left', 'partner_removed']);
+  // deleting the device itself doesn't trip over the trigger
+  await s.as('postgres');
+  await s.rows('delete from auth.users where id = $1', [a.id]);
 });

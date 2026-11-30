@@ -81,6 +81,10 @@ Deno.serve((req) =>
       const { error } = await admin.auth.admin.updateUserById(userId, { password });
       if (error) throw new Error(error.message);
     },
+    deleteUser: async (userId) => {
+      const { error } = await admin.auth.admin.deleteUser(userId);
+      if (error) throw new Error(error.message);
+    },
     log: (m) => console.error(m),
   })
 );
