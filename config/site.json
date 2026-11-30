@@ -6,7 +6,7 @@
   "previous_site_urls": ["https://blockit.dpdns.org", "https://blockit-app.pages.dev"],
   "dev_origins": ["http://localhost:8788"],
   "email_confirmations": true,
-  "google_sign_in": false,
+  "google_sign_in": true,
   "auth_email_sender": "blockit@cashroy.uk",
   "pages_project": "blockit-app"
 }

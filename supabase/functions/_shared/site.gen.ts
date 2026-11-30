@@ -15,7 +15,7 @@ export const SITE = {
     "http://localhost:8788"
   ],
   "emailConfirmations": true,
-  "googleSignIn": false,
+  "googleSignIn": true,
   "authEmailSender": "blockit@cashroy.uk",
   "pagesProject": "blockit-app",
   "supabaseUrl": "https://xpjfgvqxryvtzpinhrbs.supabase.co",
