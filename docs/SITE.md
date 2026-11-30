@@ -14,7 +14,7 @@ The site (`apps/partner-web`) is static files on **Cloudflare Pages**; accounts 
 | `google_sign_in` | `true` once the Google provider is on in Supabase (shows "Continue with Google") |
 | `pages_project` | the Cloudflare Pages project name |
 
-**Today (2026-11-30):** fallback mode: `https://blockit-app.pages.dev`, email confirmations **off**, password reset by **recovery code** only. (`blockit.pages.dev` is taken by someone else.)
+**Today (2026-11-30):** fallback mode, **live** at `https://blockit-app.pages.dev` (Cloudflare Pages project `blockit-app`, free), email confirmations **off**, password reset by **recovery code** only. (`blockit.pages.dev` is taken by someone else.)
 
 ## Build and test
 
@@ -29,9 +29,9 @@ cd ..\..\supabase\tests; npm install; npm test              # RLS + passkey test
 1. **Edge Function** (after any change to `supabase/functions` or to the site address):
    `npx.cmd supabase@3.1.0 functions deploy auth-extra --no-verify-jwt --use-api --yes`
    (`--no-verify-jwt`: sign-in happens before there is a session; the function checks the JWT itself where needed.)
-2. **Website**: only `apps/partner-web/dist` goes up, never the repo.
-   `npx.cmd wrangler@<version> pages deploy apps\partner-web\dist --project-name blockit-app --branch main`
-   (first time: `npx.cmd wrangler@<version> login` in a real terminal, owner signs in). The dashboard's "Upload assets" (drag the `dist` folder) works too.
+2. **Website**: only `apps/partner-web/dist` goes up, never the repo. From `apps\partner-web`, after `npm run build`:
+   `npx.cmd wrangler@4.162.0 pages deploy dist --project-name blockit-app --branch main --commit-dirty=true`
+   Wrangler is logged in on the desktop PC (`wrangler login` in a real terminal; the Surface needs its own). Don't add a `wrangler.jsonc` and don't run `pages project create` again: newer wrangler turns that into a Workers deploy unless `--force` is given (that happened once on 2026-11-30; the stray Worker was deleted).
 
 ## Step by step: free dpdns domain + email (owner)
 

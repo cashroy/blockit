@@ -19,3 +19,5 @@
 /apps/desktop/ui/theme.css
 /apps/desktop/ui/fonts/
 /apps/desktop/gen/
+# Cloudflare wrangler's local cache
+.wrangler/
