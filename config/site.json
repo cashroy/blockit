@@ -1,0 +1,11 @@
+{
+  "_comment": "The website's address lives ONLY here. After editing, run: node tools/site-config.mjs (rewrites the generated files), then follow docs/SITE.md 'Moving the site'. Public values only.",
+  "name": "block it.",
+  "site_url": "https://blockit-app.pages.dev",
+  "planned_site_url": "https://blockit.dpdns.org",
+  "previous_site_urls": [],
+  "dev_origins": ["http://localhost:8788"],
+  "email_confirmations": false,
+  "auth_email_sender": "no-reply@mail.blockit.dpdns.org",
+  "pages_project": "blockit-app"
+}

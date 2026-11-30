@@ -78,6 +78,11 @@ function scenario(name, fn) {
       async as(u) {
         await resetRole();
         if (u === 'postgres') return;
+        if (u === 'service') {
+          await db.query("select set_config('request.jwt.claims', '{\"role\":\"service_role\"}', true)");
+          await db.query('set local role service_role');
+          return;
+        }
         if (u === null) {
           await db.query("select set_config('request.jwt.claims', '{\"role\":\"anon\"}', true)");
           await db.query('set local role anon');
@@ -668,4 +673,158 @@ scenario('S13 tamper sweep: silent > 30 min flagged once, clean goodbyes are not
   void fresh; void never;
   await s.as(a);
   await s.fails('select private.tamper_sweep()', [], /permission denied/);
+});
+
+// ------------------------------------------------- S14 passkeys + recovery
+
+const CRED = (c) => c.repeat(24);
+const SHA = (c) => c.repeat(64);
+
+scenario('S14 passkeys: only the Edge Function adds them; partners list, rename, remove their own', async (s) => {
+  const p = await s.partner();
+  const q = await s.partner();
+  const dev = await s.device();
+  // A partner can't insert a passkey (it must be verified by the function).
+  await s.as(p);
+  await s.fails("insert into public.passkeys (user_id, credential_id, public_key, name) values ($1, $2, $2, 'x')",
+    [p.id, CRED('a')], /permission denied/);
+  await s.fails('select public.svc_passkey_add($1, $2, $2, 0, $3, $4)', [p.id, CRED('a'), [], 'x'], /permission denied/);
+  await s.as('service');
+  const id = (await s.one("select public.svc_passkey_add($1, $2, $3, 0, '{internal,hybrid}', 'iPhone') as id",
+    [p.id, CRED('a'), CRED('k')])).id;
+  await s.one("select public.svc_passkey_add($1, $2, $3, 0, '{}', '  ') as id", [q.id, CRED('b'), CRED('k')]);
+  await s.fails("select public.svc_passkey_add($1, $2, $3, 0, '{}', 'x')", [q.id, CRED('a'), CRED('k')], /duplicate|unique/);
+  await s.fails("select public.svc_passkey_add($1, $2, $3, 0, '{}', 'x')", [dev.id, CRED('c'), CRED('k')], /partner account/);
+  await s.fails("select public.svc_passkey_add($1, 'short', $2, 0, '{}', 'x')", [p.id, CRED('k')], /check/);
+
+  await s.as(p);
+  const mine = await s.rows('select id, name, transports from public.passkeys');
+  assert.deepEqual(mine, [{ id, name: 'iPhone', transports: ['internal', 'hybrid'] }]);
+  await s.rows("update public.passkeys set name = 'My phone' where id = $1", [id]);
+  await s.fails('update public.passkeys set counter = 99 where id = $1', [id], /permission denied/);
+  await s.fails('update public.passkeys set user_id = $2 where id = $1', [id, q.id], /permission denied/);
+  await s.as(q);
+  assert.equal((await s.one('select name from public.passkeys')).name, 'Passkey', 'blank name defaults');
+  await s.rows('delete from public.passkeys where id = $1', [id]); // not theirs: no-op
+  await s.rows("update public.passkeys set name = 'stolen' where id = $1", [id]);
+  await s.as(p);
+  assert.equal((await s.one('select name from public.passkeys where id = $1', [id])).name, 'My phone');
+  await s.rows('delete from public.passkeys where id = $1', [id]);
+  assert.equal((await s.rows('select id from public.passkeys')).length, 0);
+  await s.fails('select * from public.passkeys', [], /permission denied/); // public_key + counter stay hidden
+  await s.as(null);
+  await s.fails('select * from public.passkeys', [], /permission denied/);
+  await s.fails('select public.svc_passkey_get($1)', [CRED('b')], /permission denied/);
+});
+
+scenario('S14 passkeys: at most 10 per account; counter never goes back', async (s) => {
+  const p = await s.partner();
+  await s.as('service');
+  for (let i = 0; i < 10; i++) {
+    await s.rows("select public.svc_passkey_add($1, $2, $3, 0, '{}', 'k')", [p.id, CRED(String.fromCharCode(97 + i)), CRED('k')]);
+  }
+  await s.fails("select public.svc_passkey_add($1, $2, $3, 0, '{}', 'k')", [p.id, CRED('z'), CRED('k')], /10 passkeys/);
+  const got = await s.one('select * from public.svc_passkey_get($1)', [CRED('a')]);
+  assert.equal(got.user_id, p.id);
+  assert.equal((await s.rows('select * from public.svc_passkey_get($1)', [CRED('y')])).length, 0);
+  assert.equal((await s.one('select public.svc_passkey_used($1, 5) as ok', [CRED('a')])).ok, true);
+  assert.equal((await s.one('select public.svc_passkey_used($1, 5) as ok', [CRED('a')])).ok, false, 'replayed counter');
+  assert.equal((await s.one('select public.svc_passkey_used($1, 3) as ok', [CRED('a')])).ok, false, 'went back');
+  assert.equal((await s.one('select public.svc_passkey_used($1, 0) as ok', [CRED('b')])).ok, true, 'synced passkeys stay 0');
+  assert.equal((await s.one('select public.svc_passkey_used($1, 0) as ok', [CRED('b')])).ok, true);
+  const ids = await s.rows('select credential_id from public.svc_passkey_ids($1)', [p.id]);
+  assert.equal(ids.length, 10);
+});
+
+scenario('S14 challenges: single use, kind-bound, expire, register needs a partner', async (s) => {
+  const p = await s.partner();
+  const dev = await s.device();
+  await s.as(p);
+  await s.fails("select public.svc_challenge_new($1, 'register', $2)", [p.id, CRED('c')], /permission denied/);
+  await s.as('service');
+  const reg = (await s.one("select public.svc_challenge_new($1, 'register', $2) as id", [p.id, CRED('c')])).id;
+  const login = (await s.one("select public.svc_challenge_new($1, 'login', $2) as id", [p.id, CRED('d')])).id;
+  await s.fails("select public.svc_challenge_new($1, 'register', $2)", [dev.id, CRED('c')], /partner account/);
+  await s.fails("select public.svc_challenge_new(null, 'register', $1)", [CRED('c')], /partner account/);
+  await s.fails("select public.svc_challenge_new(null, 'login', 'bad challenge!')", [], /check/);
+  assert.equal((await s.rows("select * from public.svc_challenge_take($1, 'login')", [reg])).length, 0, 'wrong kind');
+  const t = await s.one("select * from public.svc_challenge_take($1, 'register')", [reg]);
+  assert.deepEqual(t, { challenge: CRED('c'), user_id: p.id });
+  assert.equal((await s.rows("select * from public.svc_challenge_take($1, 'register')", [reg])).length, 0, 'single use');
+  const l = await s.one("select * from public.svc_challenge_take($1, 'login')", [login]);
+  assert.equal(l.user_id, null, 'login challenges are not tied to a user');
+  const old = (await s.one("select public.svc_challenge_new(null, 'login', $1) as id", [CRED('e')])).id;
+  await s.as('postgres');
+  await s.rows("update private.passkey_challenges set expires_at = now() - interval '1 second' where id = $1", [old]);
+  await s.as('service');
+  assert.equal((await s.rows("select * from public.svc_challenge_take($1, 'login')", [old])).length, 0, 'expired');
+});
+
+scenario('S14 lockout: 5 failures per key (30 per IP) in 15 min, cleared on success', async (s) => {
+  const p = await s.partner();
+  await s.as('service');
+  for (let i = 0; i < 4; i++) await s.rows("select public.svc_auth_failed('passkey:x')");
+  assert.equal((await s.one("select public.svc_auth_locked('passkey:x') as l")).l, false);
+  await s.rows("select public.svc_auth_failed('passkey:x')");
+  assert.equal((await s.one("select public.svc_auth_locked('passkey:x') as l")).l, true);
+  for (let i = 0; i < 29; i++) await s.rows("select public.svc_auth_failed('ip:abc')");
+  assert.equal((await s.one("select public.svc_auth_locked('ip:abc') as l")).l, false);
+  await s.rows("select public.svc_auth_failed('ip:abc')");
+  assert.equal((await s.one("select public.svc_auth_locked('ip:abc') as l")).l, true);
+  await s.as('postgres');
+  await s.rows("update private.auth_failures set at = now() - interval '16 minutes' where key = 'passkey:x'");
+  await s.as('service');
+  assert.equal((await s.one("select public.svc_auth_locked('passkey:x') as l")).l, false, 'window passed');
+  await s.rows("select public.svc_auth_clear('ip:abc')");
+  assert.equal((await s.one("select public.svc_auth_locked('ip:abc') as l")).l, false);
+  await s.as(p);
+  await s.fails("select public.svc_auth_clear('ip:abc')", [], /permission denied/);
+});
+
+scenario('S14 recovery code: hash only, single use, locked after 5 wrong tries', async (s) => {
+  const p = await s.partner();
+  const dev = await s.device();
+  const email = `${p.id}@test.invalid`;
+  await s.as(p);
+  assert.equal((await s.one('select public.has_recovery_code() as h')).h, false);
+  await s.fails("select public.set_recovery_code('ABCD-EFGH-JKLM')", [], /SHA-256/);
+  await s.rows('select public.set_recovery_code($1)', [SHA('a')]);
+  await s.rows('select public.set_recovery_code($1)', [SHA('b')]); // replaced
+  assert.equal((await s.one('select public.has_recovery_code() as h')).h, true);
+  await s.fails('select * from private.recovery_codes', [], /permission denied/);
+  await s.fails('select public.svc_recovery_use($1, $2)', [email, SHA('b')], /permission denied/);
+  await s.as(dev);
+  await s.fails('select public.set_recovery_code($1)', [SHA('a')], /partner account/);
+  await s.as(null);
+  await s.fails('select public.set_recovery_code($1)', [SHA('a')], /permission denied/);
+
+  await s.as('service');
+  assert.equal((await s.one('select public.svc_recovery_use($1, $2) as u', [email, SHA('a')])).u, null, 'old code');
+  assert.equal((await s.one('select public.svc_recovery_use($1, $2) as u', [email.toUpperCase(), SHA('b')])).u, p.id);
+  assert.equal((await s.one('select public.svc_recovery_use($1, $2) as u', [email, SHA('b')])).u, null, 'single use');
+
+  await s.as(p);
+  await s.rows('select public.set_recovery_code($1)', [SHA('c')]);
+  await s.as('service');
+  // The good code cleared the count; the 'single use' miss above is 1, so 4 more lock it.
+  for (let i = 0; i < 4; i++) {
+    assert.equal((await s.one('select public.svc_recovery_use($1, $2) as u', [email, SHA('d')])).u, null);
+  }
+  await s.fails('select public.svc_recovery_use($1, $2)', [email, SHA('c')], /too many tries/);
+  // Unknown emails answer the same way (no account probing).
+  assert.equal((await s.one('select public.svc_recovery_use($1, $2) as u', ['nobody@test.invalid', SHA('c')])).u, null);
+});
+
+scenario('S14 deleting the auth user removes passkeys, codes and challenges', async (s) => {
+  const p = await s.partner();
+  await s.as(p);
+  await s.rows('select public.set_recovery_code($1)', [SHA('a')]);
+  await s.as('service');
+  await s.rows("select public.svc_passkey_add($1, $2, $3, 0, '{}', 'k')", [p.id, CRED('a'), CRED('k')]);
+  await s.rows("select public.svc_challenge_new($1, 'register', $2)", [p.id, CRED('c')]);
+  await s.as('postgres');
+  await s.rows('delete from auth.users where id = $1', [p.id]);
+  for (const t of ['public.passkeys', 'private.recovery_codes', 'private.passkey_challenges']) {
+    assert.equal((await s.rows(`select * from ${t} where user_id = $1`, [p.id])).length, 0, t);
+  }
 });
