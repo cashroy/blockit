@@ -252,10 +252,7 @@ impl Ctx {
                 let until_ms = now + *minutes as i64 * 60_000;
                 st.paused_until_ms = Some(until_ms);
                 to_agents.push(ServiceToAgent::Pause { until_ms });
-                records.push(Record::Paused {
-                    at_ms: now,
-                    until_ms,
-                });
+                records.push(Record::Paused { at_ms: now, until_ms });
             }
             Action::Resume => {
                 st.paused_until_ms = None;

@@ -94,9 +94,8 @@ pub fn to_event(r: &Record, config: &Config, device: Uuid) -> Option<EventRow> {
                     .filter(|_| config.reporting.include_domains)
                     .filter(|d| {
                         d.len() <= 253
-                            && d.bytes().all(|b| {
-                                b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.".contains(&b)
-                            })
+                            && d.bytes()
+                                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.".contains(&b))
                     }),
                 ..row("block", None)
             }
@@ -139,17 +138,10 @@ pub fn to_event(r: &Record, config: &Config, device: Uuid) -> Option<EventRow> {
             let words: Vec<&str> = sections
                 .iter()
                 .map(String::as_str)
-                .filter(|s| {
-                    !s.is_empty()
-                        && s.len() <= 32
-                        && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
-                })
+                .filter(|s| !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
                 .take(8)
                 .collect();
-            row(
-                "settings_changed",
-                (!words.is_empty()).then(|| words.join(",")).as_deref(),
-            )
+            row("settings_changed", (!words.is_empty()).then(|| words.join(",")).as_deref())
         }
         Record::PasswordChanged { .. } => row("password_changed", None),
         Record::PasswordReset { .. } => row("password_reset", None),
@@ -251,12 +243,7 @@ mod tests {
         c.reporting.include_domains = true;
         let e = to_event(&block(5, Some("example.org")), &c, d).unwrap();
         assert_eq!(e.domain.as_deref(), Some("example.org"));
-        assert_eq!(
-            to_event(&block(5, Some("https://x.org/a?q")), &c, d)
-                .unwrap()
-                .domain,
-            None
-        );
+        assert_eq!(to_event(&block(5, Some("https://x.org/a?q")), &c, d).unwrap().domain, None);
         c.reporting.send_block_counts = false;
         assert!(to_event(&block(5, None), &c, d).is_none());
     }
@@ -269,40 +256,14 @@ mod tests {
             at_ms: 1,
             reason: r.map(str::to_string),
         };
-        assert_eq!(
-            to_event(&stop(Some("shutdown")), &c, d)
-                .unwrap()
-                .detail
-                .as_deref(),
-            Some("shutdown")
-        );
-        assert_eq!(
-            to_event(&stop(None), &c, d).unwrap().detail.as_deref(),
-            Some("stop")
-        );
+        assert_eq!(to_event(&stop(Some("shutdown")), &c, d).unwrap().detail.as_deref(), Some("shutdown"));
+        assert_eq!(to_event(&stop(None), &c, d).unwrap().detail.as_deref(), Some("stop"));
         assert!(to_event(&stop(Some("uninstall")), &c, d).is_none());
-        assert_eq!(
-            to_event(&Record::Suspend { at_ms: 1 }, &c, d)
-                .unwrap()
-                .detail
-                .as_deref(),
-            Some("sleep")
-        );
-        let gap = Record::ServiceGap {
-            at_ms: 1,
-            session: 1,
-            from_ms: 0,
-            to_ms: 1,
-        };
+        assert_eq!(to_event(&Record::Suspend { at_ms: 1 }, &c, d).unwrap().detail.as_deref(), Some("sleep"));
+        let gap = Record::ServiceGap { at_ms: 1, session: 1, from_ms: 0, to_ms: 1 };
         assert_eq!(to_event(&gap, &c, d).unwrap().kind, "tamper");
-        let s = Record::SettingsChanged {
-            at_ms: 1,
-            sections: vec!["protection".into(), "Bad Name".into()],
-        };
-        assert_eq!(
-            to_event(&s, &c, d).unwrap().detail.as_deref(),
-            Some("protection")
-        );
+        let s = Record::SettingsChanged { at_ms: 1, sections: vec!["protection".into(), "Bad Name".into()] };
+        assert_eq!(to_event(&s, &c, d).unwrap().detail.as_deref(), Some("protection"));
         assert!(to_event(&Record::UnlockFailed { at_ms: 1, fails: 2 }, &c, d).is_none());
     }
 
@@ -313,21 +274,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("events.jsonl");
         let line = |r: &Record| serde_json::to_string(r).unwrap() + "\n";
-        std::fs::write(
-            log.with_extension("1.jsonl"),
-            line(&Record::Resumed { at_ms: 10 }) + &line(&Record::Resumed { at_ms: 20 }),
-        )
-        .unwrap();
-        std::fs::write(
-            &log,
-            line(&Record::Resumed { at_ms: 30 })
-                + "garbage\n"
-                + &line(&Record::ServiceStop {
-                    at_ms: 40,
-                    reason: None,
-                }),
-        )
-        .unwrap();
+        std::fs::write(log.with_extension("1.jsonl"), line(&Record::Resumed { at_ms: 10 }) + &line(&Record::Resumed { at_ms: 20 })).unwrap();
+        std::fs::write(&log, line(&Record::Resumed { at_ms: 30 }) + "garbage\n" + &line(&Record::ServiceStop { at_ms: 40, reason: None })).unwrap();
         let got: Vec<i64> = records_after(&log, 15).iter().map(Record::at_ms).collect();
         assert_eq!(got, vec![20, 30, 40]);
         assert_eq!(last_stop_was_clean(&log), Some(true));
@@ -355,20 +303,11 @@ mod tests {
     fn commands_change_config() {
         let mut c = Config::default();
         assert_eq!(
-            apply_to_config(
-                &Action::AddAllow {
-                    app: Some("blender.exe".into()),
-                    domain: None
-                },
-                &mut c
-            ),
+            apply_to_config(&Action::AddAllow { app: Some("blender.exe".into()), domain: None }, &mut c),
             vec!["allowlist"]
         );
         assert_eq!(c.allowlist.apps, vec!["blender.exe"]);
-        let t = blockit_core::config::UninstallToken {
-            hash: "$argon2id$x".into(),
-            expires_at_ms: 9,
-        };
+        let t = blockit_core::config::UninstallToken { hash: "$argon2id$x".into(), expires_at_ms: 9 };
         apply_to_config(&Action::ResetPassword(t.clone()), &mut c);
         assert_eq!(c.security.password_hash.as_deref(), Some("$argon2id$x"));
         apply_to_config(&Action::UninstallToken(t.clone()), &mut c);

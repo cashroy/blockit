@@ -16,9 +16,9 @@
 //! - Payloads are parsed strictly; anything odd is rejected, never guessed.
 
 use blockit_core::config::{Strictness, UninstallToken, UsedNonce};
+use std::collections::HashMap;
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashMap;
 use uuid::Uuid;
 
 /// Longest pause a partner can send (the dashboard offers up to 4 h).
@@ -44,25 +44,15 @@ pub struct PendingCommand {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    Pause {
-        minutes: u32,
-    },
+    Pause { minutes: u32 },
     Resume,
     SetStrictness(Strictness),
-    AddAllow {
-        app: Option<String>,
-        domain: Option<String>,
-    },
+    AddAllow { app: Option<String>, domain: Option<String> },
     UninstallToken(UninstallToken),
     /// New local password hash chosen on the partner's phone.
     ResetPassword(UninstallToken),
-    ApproveUnblock {
-        request_id: Uuid,
-        minutes: u32,
-    },
-    DenyUnblock {
-        request_id: Uuid,
-    },
+    ApproveUnblock { request_id: Uuid, minutes: u32 },
+    DenyUnblock { request_id: Uuid },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -138,8 +128,7 @@ fn hashed(p: &Value, now_ms: i64) -> Result<UninstallToken, String> {
         hash: String,
         expires_at_ms: i64,
     }
-    let h: H =
-        serde_json::from_value(p.clone()).map_err(|_| "payload must be {hash, expires_at_ms}")?;
+    let h: H = serde_json::from_value(p.clone()).map_err(|_| "payload must be {hash, expires_at_ms}")?;
     if !h.hash.starts_with("$argon2id$") || h.hash.len() > 256 {
         return Err("hash must be Argon2id".into());
     }
@@ -267,10 +256,7 @@ mod tests {
     fn replay_and_expiry() {
         assert_eq!(d(&cmd(5, "resume", json!({})), 5), Decision::AckAgain);
         assert_eq!(d(&cmd(4, "resume", json!({})), 5), Decision::AckAgain);
-        assert_eq!(
-            d(&cmd(6, "resume", json!({})), 5),
-            Decision::Apply(Action::Resume)
-        );
+        assert_eq!(d(&cmd(6, "resume", json!({})), 5), Decision::Apply(Action::Resume));
         let mut old = cmd(6, "resume", json!({}));
         old.expires_at_ms = NOW;
         sign(&mut old);
@@ -283,19 +269,11 @@ mod tests {
             d(&cmd(1, "pause", json!({"minutes": 30})), 0),
             Decision::Apply(Action::Pause { minutes: 30 })
         );
-        for bad in [
-            json!({}),
-            json!({"minutes": 0}),
-            json!({"minutes": 241}),
-            json!({"minutes": "5"}),
-        ] {
+        for bad in [json!({}), json!({"minutes": 0}), json!({"minutes": 241}), json!({"minutes": "5"})] {
             assert!(matches!(d(&cmd(1, "pause", bad), 0), Decision::Reject(_)));
         }
         assert_eq!(
-            d(
-                &cmd(1, "set_strictness", json!({"strictness": "strict"})),
-                0
-            ),
+            d(&cmd(1, "set_strictness", json!({"strictness": "strict"})), 0),
             Decision::Apply(Action::SetStrictness(Strictness::Strict))
         );
         assert!(matches!(
@@ -304,36 +282,18 @@ mod tests {
         ));
         assert_eq!(
             d(&cmd(1, "add_allow", json!({"app": " Blender.EXE "})), 0),
-            Decision::Apply(Action::AddAllow {
-                app: Some("blender.exe".into()),
-                domain: None
-            })
+            Decision::Apply(Action::AddAllow { app: Some("blender.exe".into()), domain: None })
         );
-        for bad in [
-            json!({}),
-            json!({"app": "C:\\x.exe"}),
-            json!({"app": "x"}),
-            json!({"domain": "a b"}),
-        ] {
-            assert!(matches!(
-                d(&cmd(1, "add_allow", bad), 0),
-                Decision::Reject(_)
-            ));
+        for bad in [json!({}), json!({"app": "C:\\x.exe"}), json!({"app": "x"}), json!({"domain": "a b"})] {
+            assert!(matches!(d(&cmd(1, "add_allow", bad), 0), Decision::Reject(_)));
         }
-        assert!(matches!(
-            d(&cmd(1, "explode", json!({})), 0),
-            Decision::Reject(_)
-        ));
-        assert!(matches!(
-            d(&cmd(1, "resume", json!([1])), 0),
-            Decision::Reject(_)
-        ));
+        assert!(matches!(d(&cmd(1, "explode", json!({})), 0), Decision::Reject(_)));
+        assert!(matches!(d(&cmd(1, "resume", json!([1])), 0), Decision::Reject(_)));
     }
 
     #[test]
     fn tokens_only_as_unexpired_argon2_hashes() {
-        let ok =
-            json!({"hash": "$argon2id$v=19$m=19456,t=2,p=1$abc$def", "expires_at_ms": NOW + 1000});
+        let ok = json!({"hash": "$argon2id$v=19$m=19456,t=2,p=1$abc$def", "expires_at_ms": NOW + 1000});
         assert!(matches!(
             d(&cmd(1, "uninstall_token", ok.clone()), 0),
             Decision::Apply(Action::UninstallToken(_))
@@ -347,10 +307,7 @@ mod tests {
             json!({"hash": "$argon2id$x", "expires_at_ms": NOW - 1}),
             json!({"hash": "$argon2id$x", "expires_at_ms": NOW + 1000, "token": "s"}),
         ] {
-            assert!(matches!(
-                d(&cmd(1, "uninstall_token", bad), 0),
-                Decision::Reject(_)
-            ));
+            assert!(matches!(d(&cmd(1, "uninstall_token", bad), 0), Decision::Reject(_)));
         }
     }
 
@@ -372,17 +329,11 @@ mod tests {
         // Issued by a partner the device has no key for, or signed by another key.
         let mut other = good.clone();
         other.issued_by = Some(Uuid::from_u128(10));
-        assert_eq!(
-            d(&other, 0),
-            Decision::Reject("no signing key for this partner".into())
-        );
+        assert_eq!(d(&other, 0), Decision::Reject("no signing key for this partner".into()));
         let mut ks = keys();
         let stranger = crate::keys::DeviceKey::from_seed(&zeroize::Zeroizing::new([4u8; 32]));
         ks.insert(Uuid::from_u128(10), vec![stranger.public_b64()]);
-        assert_eq!(
-            decide(&other, DEV, 0, NOW, &ks, &[]),
-            Decision::Reject("bad signature".into())
-        );
+        assert_eq!(decide(&other, DEV, 0, NOW, &ks, &[]), Decision::Reject("bad signature".into()));
 
         // Any field changed after signing breaks it.
         let edits: [fn(&mut PendingCommand); 4] = [
@@ -403,31 +354,21 @@ mod tests {
         );
         // A second key of the same partner (another phone) works too.
         let mut two = keys();
-        two.get_mut(&PARTNER)
-            .unwrap()
-            .insert(0, "A".repeat(43) + "=");
+        two.get_mut(&PARTNER).unwrap().insert(0, "A".repeat(43) + "=");
         assert_eq!(
             decide(&good, DEV, 0, NOW, &two, &[]),
             Decision::Apply(Action::Pause { minutes: 10 })
         );
         // Payload key order doesn't matter (canonical JSON).
-        let mut reordered = cmd(
-            3,
-            "add_allow",
-            json!({"domain": "example.com", "app": "x.exe"}),
-        );
-        reordered.payload =
-            serde_json::from_str(r#"{"app":"x.exe","domain":"example.com"}"#).unwrap();
+        let mut reordered = cmd(3, "add_allow", json!({"domain": "example.com", "app": "x.exe"}));
+        reordered.payload = serde_json::from_str(r#"{"app":"x.exe","domain":"example.com"}"#).unwrap();
         assert!(matches!(d(&reordered, 0), Decision::Apply(_)));
     }
 
     #[test]
     fn a_replayed_signed_command_is_refused() {
         let c = cmd(7, "pause", json!({"minutes": 10}));
-        let used = [UsedNonce {
-            nonce: c.nonce.unwrap(),
-            expires_at_ms: c.expires_at_ms,
-        }];
+        let used = [UsedNonce { nonce: c.nonce.unwrap(), expires_at_ms: c.expires_at_ms }];
         assert_eq!(
             decide(&c, DEV, 6, NOW, &keys(), &used),
             Decision::Reject("replayed".into())

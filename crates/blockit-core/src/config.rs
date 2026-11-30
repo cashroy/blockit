@@ -426,12 +426,8 @@ pub const MAX_USED_NONCES: usize = 256;
 impl RemotePairing {
     /// Remember a handled command's nonce; forget the expired ones.
     pub fn remember_nonce(&mut self, nonce: Uuid, expires_at_ms: i64, now_ms: i64) {
-        self.used_nonces
-            .retain(|u| u.expires_at_ms > now_ms && u.nonce != nonce);
-        self.used_nonces.push(UsedNonce {
-            nonce,
-            expires_at_ms,
-        });
+        self.used_nonces.retain(|u| u.expires_at_ms > now_ms && u.nonce != nonce);
+        self.used_nonces.push(UsedNonce { nonce, expires_at_ms });
         let extra = self.used_nonces.len().saturating_sub(MAX_USED_NONCES);
         self.used_nonces.drain(..extra);
     }
