@@ -103,3 +103,7 @@ button.link { background: none; border: 0; padding: 4px 2px; font: inherit; font
 .toast.alert { background: var(--red); }
 
 @media (prefers-reduced-motion: reduce) { *, *::before { transition: none !important; animation: none !important; } }
+
+/* Stacked cards on text pages (privacy). */
+main.wrap > .card + .card { margin-top: 16px; }
+main.wrap > .card ul { padding-left: 20px; }

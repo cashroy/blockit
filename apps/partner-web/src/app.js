@@ -178,7 +178,8 @@ function signUpPage() {
   page(
     h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Free, always'), h('h1', {}, 'Create an account')),
     h('div', { class: 'panel' }, form, googleButton(() => kinds.map((l) => l.querySelector('input')).find((i) => i.checked)?.value), out,
-      h('p', { class: 'muted small' }, 'We only store your email. Parent or partner, you see what the PC reports (blocks, alerts, pauses), never screenshots or screen text.'),
+      h('p', { class: 'muted small' }, 'We only keep what you need to sign in. Parent or partner, you see what the PC reports (blocks, alerts, pauses), never screenshots or screen text. ',
+        h('a', { href: '/privacy' }, 'Privacy')),
       h('p', { class: 'links' }, h('a', { href: '#/signin' }, 'I already have an account'))));
 }
 

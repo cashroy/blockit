@@ -19,7 +19,7 @@ function walk(dir) {
 }
 
 test('dist has the pages, the PWA bits and the headers', () => {
-  for (const f of ['index.html', 'app/index.html', 'app.js', 'landing.js', 'app.css', 'theme.css', 'sw.js',
+  for (const f of ['index.html', 'app/index.html', 'privacy.html', 'app.js', 'landing.js', 'app.css', 'theme.css', 'sw.js',
     'manifest.webmanifest', '_headers', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-512-maskable.png',
     'icons/icon-180.png', 'icons/icon.svg']) {
     assert.ok(existsSync(path.join(dist, f)), f);
