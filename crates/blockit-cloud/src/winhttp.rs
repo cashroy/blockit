@@ -202,13 +202,8 @@ impl Http for WinHttp {
             let mut read = 0u32;
             // SAFETY: the buffer has `avail` bytes free at `start`.
             unsafe {
-                WinHttpReadData(
-                    req.0,
-                    body[start..].as_mut_ptr().cast(),
-                    avail,
-                    &mut read,
-                )
-                .map_err(|e| NetError::Offline(format!("read: {e}")))?;
+                WinHttpReadData(req.0, body[start..].as_mut_ptr().cast(), avail, &mut read)
+                    .map_err(|e| NetError::Offline(format!("read: {e}")))?;
             }
             body.truncate(start + read as usize);
             if read == 0 {

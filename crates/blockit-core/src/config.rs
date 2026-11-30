@@ -409,6 +409,32 @@ pub struct RemotePairing {
     /// One-time uninstall token a partner issued (S13 delivers it; S11
     /// checks it). Only the hash is kept, and it's used up on success.
     pub uninstall_token: Option<UninstallToken>,
+    /// S14b: nonces of signed commands already handled, kept until they
+    /// expire, so a replayed row (new seq, old signature) is refused.
+    pub used_nonces: Vec<UsedNonce>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsedNonce {
+    pub nonce: Uuid,
+    pub expires_at_ms: i64,
+}
+
+/// At most this many remembered nonces (commands expire within 7 days).
+pub const MAX_USED_NONCES: usize = 256;
+
+impl RemotePairing {
+    /// Remember a handled command's nonce; forget the expired ones.
+    pub fn remember_nonce(&mut self, nonce: Uuid, expires_at_ms: i64, now_ms: i64) {
+        self.used_nonces
+            .retain(|u| u.expires_at_ms > now_ms && u.nonce != nonce);
+        self.used_nonces.push(UsedNonce {
+            nonce,
+            expires_at_ms,
+        });
+        let extra = self.used_nonces.len().saturating_sub(MAX_USED_NONCES);
+        self.used_nonces.drain(..extra);
+    }
 }
 
 impl Default for RemotePairing {
@@ -423,6 +449,7 @@ impl Default for RemotePairing {
             heartbeat_secs: DEFAULT_HEARTBEAT_SECS,
             pending_pairing: None,
             uninstall_token: None,
+            used_nonces: Vec::new(),
         }
     }
 }

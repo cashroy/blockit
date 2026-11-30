@@ -26,7 +26,11 @@ fn main() {
     println!("< {}", next(&mut reader));
     for arg in std::env::args().skip(1) {
         let req: UiToService = serde_json::from_str(&arg).expect("bad request JSON");
-        let shown = if arg.contains("password") { "(request with a password)".into() } else { arg.clone() };
+        let shown = if arg.contains("password") {
+            "(request with a password)".into()
+        } else {
+            arg.clone()
+        };
         println!("> {shown}");
         pipe.send(&req, 3000).expect("send");
         println!("< {}", next(&mut reader));

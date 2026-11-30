@@ -200,10 +200,15 @@ impl Ctx {
     }
 
     /// A remote command that was rejected still uses up its seq.
-    pub fn remote_rejected(&self, seq: u64, kind: &str) {
+    /// `nonce`: a correctly signed command's (nonce, expiry), remembered so
+    /// a replay of it is refused too.
+    pub fn remote_rejected(&self, seq: u64, kind: &str, nonce: Option<(uuid::Uuid, i64)>) {
         let mut st = self.lock();
         let mut c = st.config.clone();
         c.remote.last_command_seq = c.remote.last_command_seq.max(seq);
+        if let Some((n, exp)) = nonce {
+            c.remote.remember_nonce(n, exp, unix_ms());
+        }
         if let Err(e) = st.commit(c) {
             slog!("couldn't store the command seq: {e}");
         }
@@ -221,13 +226,14 @@ impl Ctx {
         &self,
         seq: u64,
         kind: &str,
+        nonce: Option<(uuid::Uuid, i64)>,
         a: blockit_cloud::command::Action,
     ) -> Result<(), String> {
         use blockit_cloud::command::Action;
         if matches!(a, Action::ApproveUnblock { .. }) {
             // The device doesn't send unblock requests yet (the card's
             // button is off), so there's nothing to approve.
-            self.remote_rejected(seq, kind);
+            self.remote_rejected(seq, kind, nonce);
             return Err("unblock requests aren't on for this device yet".into());
         }
         let now = unix_ms();
@@ -235,6 +241,9 @@ impl Ctx {
         let st = &mut *guard;
         let mut c = st.config.clone();
         c.remote.last_command_seq = c.remote.last_command_seq.max(seq);
+        if let Some((n, exp)) = nonce {
+            c.remote.remember_nonce(n, exp, now);
+        }
         let sections = crate::cloud::apply_to_config(&a, &mut c);
         let mut to_agents = Vec::new();
         let mut records = Vec::new();
@@ -243,7 +252,10 @@ impl Ctx {
                 let until_ms = now + *minutes as i64 * 60_000;
                 st.paused_until_ms = Some(until_ms);
                 to_agents.push(ServiceToAgent::Pause { until_ms });
-                records.push(Record::Paused { at_ms: now, until_ms });
+                records.push(Record::Paused {
+                    at_ms: now,
+                    until_ms,
+                });
             }
             Action::Resume => {
                 st.paused_until_ms = None;

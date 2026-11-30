@@ -136,7 +136,9 @@ fn net_err(e: &NetError) -> ServiceToUi {
 
 /// 32 bytes from the OS CSPRNG.
 fn random_seed() -> Option<Zeroizing<[u8; 32]>> {
-    use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
+    use windows::Win32::Security::Cryptography::{
+        BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+    };
     let mut seed = Zeroizing::new([0u8; 32]);
     // SAFETY: writes exactly the slice we pass.
     let st = unsafe { BCryptGenRandom(None, &mut seed[..], BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
@@ -243,7 +245,9 @@ pub fn run(ctx: Arc<Ctx>) {
             let _ = job.reply.send(r);
         }
         w.tick();
-        ctx.cloud.live.store(w.online() && w.rt.live(), Ordering::Relaxed);
+        ctx.cloud
+            .live
+            .store(w.online() && w.rt.live(), Ordering::Relaxed);
     }
     w.final_flush();
     w.rt.close();
@@ -277,13 +281,18 @@ impl Worker {
             return 10 * 60 * 1000;
         }
         let now = Instant::now();
-        let mut due = self.next_checkin.min(self.next_poll).min(now + UPLOAD_EVERY);
+        let mut due = self
+            .next_checkin
+            .min(self.next_poll)
+            .min(now + UPLOAD_EVERY);
         if self.rt.alive.load(Ordering::Relaxed) {
             due = due.min(self.rt_next_hb);
         } else {
             due = due.min(self.rt_retry_at);
         }
-        due.saturating_duration_since(now).as_millis().clamp(50, 600_000) as u32
+        due.saturating_duration_since(now)
+            .as_millis()
+            .clamp(50, 600_000) as u32
     }
 
     /// A valid access token, refreshing (and storing the rotated refresh
@@ -301,18 +310,22 @@ impl Worker {
             Ok(t) => {
                 self.creds.refresh_token = t.refresh_token.clone();
                 self.save();
-                let at = Instant::now() + Duration::from_secs(t.expires_in.saturating_sub(300).max(60));
+                let at =
+                    Instant::now() + Duration::from_secs(t.expires_in.saturating_sub(300).max(60));
                 let tok = Zeroizing::new(t.access_token.clone());
                 self.session = Some((tok.clone(), at));
                 if self.rt.joined.load(Ordering::Relaxed)
                     && let Some(d) = self.creds.device_id
                 {
-                    self.rt.send(&realtime::access_token(d, &tok, self.rt.next_ref()));
+                    self.rt
+                        .send(&realtime::access_token(d, &tok, self.rt.next_ref()));
                 }
                 Ok(tok)
             }
             Err(NetError::Status(s, m)) if (400..500).contains(&s) && s != 429 => {
-                slog!("online sign-in refused ({s}: {m}); this device must turn online features on again");
+                slog!(
+                    "online sign-in refused ({s}: {m}); this device must turn online features on again"
+                );
                 self.creds.lost = true;
                 self.save();
                 self.session = None;
@@ -419,9 +432,7 @@ impl Worker {
     fn upload_if_due(&mut self, force: bool) {
         let len = std::fs::metadata(self.log_path()).map_or(0, |m| m.len());
         let flush = self.ctx.cloud.flush_now.swap(false, Ordering::Relaxed);
-        let due = self
-            .last_upload
-            .is_none_or(|t| t.elapsed() >= UPLOAD_EVERY);
+        let due = self.last_upload.is_none_or(|t| t.elapsed() >= UPLOAD_EVERY);
         if len == self.log_len && !force && !flush {
             return;
         }
@@ -456,7 +467,9 @@ impl Worker {
                     Ok(()) => {}
                     // A row the server refuses would block every later
                     // upload: log it and move on.
-                    Err(NetError::Status(s, m)) if (400..500).contains(&s) && s != 401 && s != 429 => {
+                    Err(NetError::Status(s, m))
+                        if (400..500).contains(&s) && s != 401 && s != 429 =>
+                    {
                         slog!("events refused ({s}: {m}); skipped");
                     }
                     Err(e) => return Err(e),
@@ -490,17 +503,20 @@ impl Worker {
             return;
         };
         for c in &p.commands {
-            let last = self.ctx.config().remote.last_command_seq;
+            let cfg = self.ctx.config();
+            let last = cfg.remote.last_command_seq;
+            // Remembered only for a correctly signed command (S14b).
+            let nonce = c.nonce.map(|n| (n, c.expires_at_ms));
             let (status, result): (&'static str, String) = match self.decided.get(&c.id) {
                 Some(d) => d.clone(),
-                None => match decide(c, device, last, p.now_ms, &()) {
+                None => match decide(c, device, last, p.now_ms, &p.keys, &cfg.remote.used_nonces) {
                     Decision::AckAgain => ("applied", "already applied".into()),
                     Decision::Reject(why) => {
                         slog!("remote command {} ({}) rejected: {why}", c.seq, c.kind);
-                        self.ctx.remote_rejected(c.seq, &c.kind);
+                        self.ctx.remote_rejected(c.seq, &c.kind, None);
                         ("rejected", why)
                     }
-                    Decision::Apply(a) => match self.ctx.apply_remote(c.seq, &c.kind, a) {
+                    Decision::Apply(a) => match self.ctx.apply_remote(c.seq, &c.kind, nonce, a) {
                         Ok(()) => ("applied", "ok".into()),
                         Err(why) => ("rejected", why),
                     },
@@ -657,7 +673,11 @@ impl Worker {
             return ServiceToUi::Remote(view(&self.ctx));
         }
         let name: String = name.trim().chars().take(64).collect();
-        let name = if name.is_empty() { "Windows PC".to_string() } else { name };
+        let name = if name.is_empty() {
+            "Windows PC".to_string()
+        } else {
+            name
+        };
         let Some(seed) = random_seed() else {
             return offline_err("Couldn't make a device key.");
         };

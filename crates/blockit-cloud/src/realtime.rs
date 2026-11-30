@@ -58,11 +58,18 @@ pub fn access_token(device: Uuid, access_token: &str, r: u64) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Incoming {
     /// Answer to one of our messages (`ref`): join, heartbeat, token.
-    Reply { r: Option<u64>, ok: bool, why: String },
+    Reply {
+        r: Option<u64>,
+        ok: bool,
+        why: String,
+    },
     /// A row was inserted into our commands: poll now.
     Change,
     /// The server says the subscription works (`ok`) or failed.
-    System { ok: bool, why: String },
+    System {
+        ok: bool,
+        why: String,
+    },
     /// The channel was closed or errored: reconnect.
     Closed(String),
     Other,
@@ -121,18 +128,31 @@ mod tests {
     #[test]
     fn parses_server_messages() {
         assert_eq!(
-            parse(r#"{"event":"phx_reply","payload":{"status":"ok","response":{}},"ref":"3","topic":"phoenix"}"#),
-            Incoming::Reply { r: Some(3), ok: true, why: String::new() }
+            parse(
+                r#"{"event":"phx_reply","payload":{"status":"ok","response":{}},"ref":"3","topic":"phoenix"}"#
+            ),
+            Incoming::Reply {
+                r: Some(3),
+                ok: true,
+                why: String::new()
+            }
         );
         assert_eq!(
-            parse(r#"{"event":"postgres_changes","payload":{"data":{"type":"INSERT"}},"ref":null,"topic":"realtime:x"}"#),
+            parse(
+                r#"{"event":"postgres_changes","payload":{"data":{"type":"INSERT"}},"ref":null,"topic":"realtime:x"}"#
+            ),
             Incoming::Change
         );
         assert!(matches!(
-            parse(r#"{"event":"system","payload":{"status":"error","message":"no"},"topic":"realtime:x"}"#),
+            parse(
+                r#"{"event":"system","payload":{"status":"error","message":"no"},"topic":"realtime:x"}"#
+            ),
             Incoming::System { ok: false, .. }
         ));
-        assert!(matches!(parse(r#"{"event":"phx_error","payload":{}}"#), Incoming::Closed(_)));
+        assert!(matches!(
+            parse(r#"{"event":"phx_error","payload":{}}"#),
+            Incoming::Closed(_)
+        ));
         assert_eq!(parse("garbage"), Incoming::Other);
     }
 }

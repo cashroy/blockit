@@ -144,7 +144,11 @@ impl Client<'_> {
             &[],
             Some(&args),
         )?;
-        let body = if body.is_empty() { b"null".to_vec() } else { body };
+        let body = if body.is_empty() {
+            b"null".to_vec()
+        } else {
+            body
+        };
         serde_json::from_slice(&body).map_err(|e| NetError::Bad(format!("{name}: {e}")))
     }
 
@@ -186,6 +190,9 @@ pub struct Pending {
     pub now_ms: i64,
     #[serde(default)]
     pub commands: Vec<crate::command::PendingCommand>,
+    /// S14b: the signing keys of this device's partners.
+    #[serde(default)]
+    pub keys: crate::command::PartnerKeys,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -232,17 +239,29 @@ mod tests {
             body: br#"{"code":"42501","message":"not a device"}"#.to_vec(),
         });
         let p = proj();
-        let c = Client { http: &f, project: &p };
-        let got: Checkin = c.rpc("tok", "device_checkin", serde_json::json!({})).unwrap();
+        let c = Client {
+            http: &f,
+            project: &p,
+        };
+        let got: Checkin = c
+            .rpc("tok", "device_checkin", serde_json::json!({}))
+            .unwrap();
         assert_eq!(got.pending, 2);
         let e = c
             .rpc::<Checkin>("tok", "device_checkin", serde_json::json!({}))
             .unwrap_err();
         assert_eq!(e, NetError::Status(403, "not a device".into()));
         let seen = f.seen.lock().unwrap();
-        assert_eq!(seen[0].url, "https://ref.supabase.co/rest/v1/rpc/device_checkin");
+        assert_eq!(
+            seen[0].url,
+            "https://ref.supabase.co/rest/v1/rpc/device_checkin"
+        );
         assert!(seen[0].headers.contains(&("apikey".into(), "pk".into())));
-        assert!(seen[0].headers.contains(&("Authorization".into(), "Bearer tok".into())));
+        assert!(
+            seen[0]
+                .headers
+                .contains(&("Authorization".into(), "Bearer tok".into()))
+        );
         assert!(!format!("{:?}", seen[0]).contains("tok"));
     }
 
