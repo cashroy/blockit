@@ -29,6 +29,7 @@ cd ..\..\supabase\tests; npm install; npm test              # RLS + passkey test
 1. **Edge Function** (after any change to `supabase/functions` or to the site address):
    `npx.cmd supabase@3.1.0 functions deploy auth-extra --no-verify-jwt --use-api --yes`
    (`--no-verify-jwt`: sign-in happens before there is a session; the function checks the JWT itself where needed.)
+   S14b added `push-send` (same flags): `npx.cmd supabase@3.1.0 functions deploy push-send --no-verify-jwt --use-api --yes`. Its secret `VAPID_PRIVATE_KEY` was set once by `node tools/vapid-keys.mjs --yes` (2026-12-01); only rerun it with `--replace` to change keys (every partner then turns notifications on again).
 2. **Website**: only `apps/partner-web/dist` goes up, never the repo. From `apps\partner-web`, after `npm run build`:
    `npx.cmd wrangler@4.162.0 pages deploy dist --project-name blockit-app --branch main --commit-dirty=true`
    Wrangler is logged in on the desktop PC (`wrangler login` in a real terminal; the Surface needs its own). Don't add a `wrangler.jsonc` and don't run `pages project create` again: newer wrangler turns that into a Workers deploy unless `--force` is given (that happened once on 2026-11-30; the stray Worker was deleted).

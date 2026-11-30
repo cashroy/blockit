@@ -62,7 +62,8 @@ after(async () => db && db.close());
 
 const KEY = (c) => c.repeat(43) + '='; // valid-looking base64 Ed25519 key
 const SIG = 'A'.repeat(86) + '=='; // valid-looking base64 Ed25519 signature
-const CMD = 'select * from public.issue_command($1, $2, $3, $4, gen_random_uuid(), $5)';
+// Expiry from the DB clock (now() = transaction start; a hosted run can take a while).
+const CMD = 'select * from public.issue_command($1, $2, $3, (extract(epoch from now()) * 1000)::bigint + $4, gen_random_uuid(), $5)';
 const DECIDE = 'select public.decide_unblock_request($1, $2, $3, $4, gen_random_uuid(), $5)';
 
 function scenario(name, fn) {
@@ -141,10 +142,10 @@ function scenario(name, fn) {
       },
       // Issue a signed command as the current identity (signature not checked server-side).
       cmd(device, kind, payload = {}, ttl = 600) {
-        return s.one(CMD, [device, kind, JSON.stringify(payload), Date.now() + ttl * 1000, SIG]);
+        return s.one(CMD, [device, kind, JSON.stringify(payload), ttl * 1000, SIG]);
       },
       cmdFails(device, kind, payload = {}, re, ttl = 600) {
-        return s.fails(CMD, [device, kind, JSON.stringify(payload), Date.now() + ttl * 1000, SIG], re);
+        return s.fails(CMD, [device, kind, JSON.stringify(payload), ttl * 1000, SIG], re);
       },
       async pair(device, partner, display = 'Mum') {
         await s.as(device);
@@ -616,7 +617,7 @@ scenario('S13 pending commands: own device, pending only, seq order, expiry in m
   let { device_pending_commands: r } = await s.one('select public.device_pending_commands()');
   assert.deepEqual(r.commands.map((c) => [c.seq, c.kind]), [[1, 'pause'], [2, 'resume']]);
   // now() is the transaction start; the phone picks the expiry a moment later.
-  assert.ok(r.commands[0].expires_at_ms - r.now_ms <= 62000 && r.commands[0].expires_at_ms > r.now_ms);
+  assert.ok(r.commands[0].expires_at_ms - r.now_ms <= 60000 && r.commands[0].expires_at_ms > r.now_ms);
   assert.equal(r.commands[0].issued_by, p.id);
   await s.rows("select public.ack_command($1, 'applied')", [r.commands[0].id]);
   ({ device_pending_commands: r } = await s.one('select public.device_pending_commands()'));
@@ -963,16 +964,16 @@ scenario('S14b signed commands: key + signature always, fresh check for sensitiv
   await s.ready(p);
   // unsigned / malformed signature
   await s.fails('select * from public.issue_command($1, $2, $3, $4, gen_random_uuid(), $5)',
-    [a.deviceId, 'resume', '{}', Date.now() + 60e3, 'not-a-signature'], /signed/);
+    [a.deviceId, 'resume', '{}', Date.now() + 600e3, 'not-a-signature'], /signed/);
   await s.fails('select * from public.issue_command($1, $2, $3, $4, null, $5)',
-    [a.deviceId, 'resume', '{}', Date.now() + 60e3, SIG], /signed/);
+    [a.deviceId, 'resume', '{}', Date.now() + 600e3, SIG], /signed/);
   // approve/deny only through decide_unblock_request
   await s.cmdFails(a.deviceId, 'approve_unblock', { minutes: 5, request_id: randomUUID() }, /decide_unblock_request/);
   // the same nonce can't be queued twice
   const nonce = randomUUID();
   const SQL = 'select * from public.issue_command($1, $2, $3, $4, $5, $6)';
-  await s.one(SQL, [a.deviceId, 'resume', '{}', Date.now() + 60e3, nonce, SIG]);
-  await s.fails(SQL, [a.deviceId, 'resume', '{}', Date.now() + 60e3, nonce, SIG], /duplicate|unique/);
+  await s.one(SQL, [a.deviceId, 'resume', '{}', Date.now() + 600e3, nonce, SIG]);
+  await s.fails(SQL, [a.deviceId, 'resume', '{}', Date.now() + 600e3, nonce, SIG], /duplicate|unique/);
 
   // grant expired: resume (tightens) still works, the loosening kinds don't
   await s.as('postgres');
@@ -988,9 +989,9 @@ scenario('S14b signed commands: key + signature always, fresh check for sensitiv
   await s.as(a);
   const { id } = await s.one("insert into public.unblock_requests (device_id, app_name) values ($1, 'chrome.exe') returning id", [a.deviceId]);
   await s.as(p);
-  await s.fails(DECIDE, [id, true, 15, Date.now() + 60e3, SIG], /confirm it's you/);
+  await s.fails(DECIDE, [id, true, 15, Date.now() + 600e3, SIG], /confirm it's you/);
   // deny loosens nothing: allowed without a fresh check
-  await s.rows(DECIDE, [id, false, 15, Date.now() + 60e3, SIG]);
+  await s.rows(DECIDE, [id, false, 15, Date.now() + 600e3, SIG]);
 });
 
 scenario('S14b keys: own only; a device gets its partners\' keys with its commands', async (s) => {

@@ -43,6 +43,10 @@ npm test --prefix supabase	ests
 
 The anon/publishable key may ship in the app and website (RLS does the guarding). The **service-role key** never leaves Supabase.
 
+## Edge Function `push-send` (S14b)
+
+Drains `private.push_outbox` (filled by triggers on alert events and unblock requests, woken by pg_net, caught up by the `blockit-push-catchup` cron every minute) and sends Web Push (RFC 8291 + VAPID) to the partners' subscriptions. Needs the function secret `VAPID_PRIVATE_KEY` (`node tools/vapid-keys.mjs`); the public key is in `config/site.json`. Tests: `tests/push.test.mjs`.
+
 ## Edge Function `auth-extra` (S14)
 
 Passkey sign-in and recovery codes for partner accounts: `functions/auth-extra` (logic in `handler.ts`). Allowed origins come from `config/site.json` via `functions/_shared/site.gen.ts`. Deploy (owner OK first; the CLI asks for `--yes` in agent runs):
