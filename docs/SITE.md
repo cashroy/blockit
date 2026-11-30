@@ -14,7 +14,7 @@ The site (`apps/partner-web`) is static files on **Cloudflare Pages**; accounts 
 | `google_sign_in` | `true` once the Google provider is on in Supabase (shows "Continue with Google") |
 | `pages_project` | the Cloudflare Pages project name |
 
-**Today (2026-11-30):** fallback mode, **live** at `https://blockit-app.pages.dev` (Cloudflare Pages project `blockit-app`, free), email confirmations **off**, password reset by **recovery code** only. (`blockit.pages.dev` is taken by someone else.)
+**Today (2026-11-30):** live at **`https://blockit.dpdns.org`** (DigitalPlat free domain, Cloudflare DNS zone on the Free plan, nameservers `brady`/`penny.ns.cloudflare.com`, Pages custom domain on project `blockit-app`); `https://blockit-app.pages.dev` is a previous address that forwards there. Still fallback for email: email confirmations **off**, password reset by **recovery code** only. (`blockit.pages.dev` is taken by someone else.)
 
 ## Build and test
 
