@@ -1,0 +1,273 @@
+// block it. app: first-run setup (S15).
+//
+// 1. One screen: sign in (a parent setting up a child's PC) beside a live
+//    pairing QR for a phone, and "Use on my own (Self mode)" under both.
+//    Signing in here uses the parent's session once to claim this PC's own
+//    code, then signs it out (account.rs): the PC never keeps their login.
+// 2. Who it's for (Myself / My child).
+// 3. "Show Bible verses?" (Yes / No, nothing pre-chosen; changeable later
+//    without the password).
+// 4. The block it. password.
+// Before a password exists the service lets the app set these up.
+"use strict";
+
+const setup = {
+  step: "connect",
+  mode: null,        // "self" | "parent" chosen or implied
+  how: null,         // "account" | "qr" | "self"
+  pairing: null,     // { code, expires_at_ms }
+  timers: [],
+  busy: false,
+};
+
+function setupClearTimers() {
+  setup.timers.forEach((t) => clearInterval(t));
+  setup.timers = [];
+}
+
+function showSetup(step) {
+  setupClearTimers();
+  if (step) setup.step = step;
+  $("gate").hidden = true;
+  $("app").hidden = true;
+  $("support").hidden = true;
+  const root = $("setup");
+  root.hidden = false;
+  const view = { connect: setupConnect, mode: setupMode, verses: setupVerses, password: setupPassword }[setup.step]();
+  root.replaceChildren(
+    h("div", { class: "brand setup-brand" }, "block it", h("span", { class: "dot" }, ".")),
+    view);
+  const f = root.querySelector("[autofocus]");
+  if (f) setTimeout(() => f.focus(), 30);
+}
+
+const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+
+// ---------- 1. sign in + QR ----------
+
+function setupConnect() {
+  let signUp = false;
+  const email = h("input", { type: "text", autocomplete: "off", spellcheck: "false", inputmode: "email", autofocus: true, "aria-label": "Email" });
+  const pw = h("input", { type: "password", autocomplete: "off", "aria-label": "Password" });
+  const msg = h("p", { class: "error", role: "alert" });
+  const submit = h("button", { class: "btn primary wide", type: "submit" }, "Sign in");
+  const toggle = h("button", { class: "textlink", type: "button" }, "New here? Create an account");
+  const google = h("button", { class: "btn ghost wide", type: "button" }, "Continue with Google");
+
+  const qrBox = h("div", { class: "qr-box" }, h("div", { class: "qr-wait" }, "Getting a code…"));
+
+  const setBusy = (on, text) => {
+    setup.busy = on;
+    for (const b of [submit, google]) b.disabled = on;
+    msg.className = on ? "hint" : "error";
+    msg.textContent = text || "";
+  };
+
+  toggle.addEventListener("click", () => {
+    signUp = !signUp;
+    submit.textContent = signUp ? "Create account" : "Sign in";
+    toggle.textContent = signUp ? "Have an account? Sign in" : "New here? Create an account";
+    msg.textContent = "";
+  });
+
+  const form = h("form", { class: "setup-form", autocomplete: "off", onsubmit: async (e) => {
+    e.preventDefault();
+    if (setup.busy) return;
+    const em = email.value.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) return (msg.textContent = "Type your email address.");
+    if (!pw.value) return (msg.textContent = "Type your password.");
+    if (signUp) {
+      if (pw.value.length < 10) return (msg.textContent = "Use at least 10 characters.");
+      setBusy(true, "Creating your account…");
+      try {
+        await invoke("account_sign_up", { email: em, password: pw.value });
+        pw.value = "";
+        signUp = false;
+        submit.textContent = "Sign in";
+        toggle.textContent = "New here? Create an account";
+        setBusy(false);
+        msg.className = "hint";
+        msg.textContent = `We emailed ${em} a link. Open it, then sign in here.`;
+      } catch (err) {
+        setBusy(false, String(err));
+      }
+      return;
+    }
+    if (!setup.pairing) return (msg.textContent = "Still getting this PC online. Try again in a moment.");
+    setBusy(true, "Signing in…");
+    try {
+      const name = await invoke("account_pair", { email: em, password: pw.value, code: setup.pairing.code });
+      pw.value = "";
+      paired("account", name);
+    } catch (err) {
+      pw.value = "";
+      setBusy(false, String(err));
+    }
+  } },
+    h("label", { class: "field" }, h("span", {}, "Email"), email),
+    h("label", { class: "field" }, h("span", {}, "Password"), pw),
+    msg, submit, google, toggle);
+
+  google.addEventListener("click", async () => {
+    if (setup.busy) return;
+    if (!setup.pairing) return (msg.textContent = "Still getting this PC online. Try again in a moment.");
+    setBusy(true, "Finish signing in in your web browser…");
+    try {
+      const name = await invoke("google_pair", { code: setup.pairing.code });
+      paired("account", name);
+    } catch (err) {
+      setBusy(false, String(err));
+    }
+  });
+
+  // Live code: online features on, a fresh code, refreshed before it ends.
+  async function freshCode() {
+    const r = await call({ type: "create_pairing_code" });
+    if (isErr(r)) {
+      qrBox.replaceChildren(h("p", { class: "hint qr-wait" }, r.code === "offline" ? "Offline, so the phone code isn't available. You can still use block it. on your own." : r.message));
+      return;
+    }
+    setup.pairing = strip(r);
+    const site = window.BLOCKIT_SITE;
+    const link = site ? `${site.siteUrl}/app/#/pair/${setup.pairing.code}` : null;
+    qrBox.replaceChildren(
+      link ? pairQr(link) : h("div", { class: "qr-wait" }),
+      h("p", { class: "qr-line" }, "or scan with your phone"),
+      h("p", { class: "qr-code", "aria-label": "Pairing code" }, setup.pairing.code));
+  }
+  (async () => {
+    let v = await loadRemote();
+    if (v && !v.enabled) {
+      let name = "Windows PC";
+      try { name = await invoke("computer_name"); } catch { /* default */ }
+      const r = await call({ type: "enable_remote", device_name: name });
+      if (isErr(r)) {
+        qrBox.replaceChildren(h("p", { class: "hint qr-wait" }, r.code === "offline" ? "Offline, so the phone code isn't available. You can still use block it. on your own." : r.message));
+        return;
+      }
+      v = strip(r);
+    }
+    if (setup.step !== "connect") return;
+    await freshCode();
+    setup.timers.push(setInterval(freshCode, 9 * 60 * 1000));
+    // Someone scanned it (or the sign-in above went through).
+    setup.timers.push(setInterval(async () => {
+      if (setup.step !== "connect" || document.hidden) return;
+      const r = await loadRemote();
+      if (r && r.partners.length && !setup.busy) paired("qr", r.partners[0].display_name);
+    }, 3000));
+  })();
+
+  return h("section", { class: "setup-connect" },
+    h("h1", {}, "Set up block it", h("span", { class: "red" }, ".")),
+    h("div", { class: "setup-split" }, form, qrBox),
+    h("button", { class: "textlink small", type: "button", onclick: selfMode }, "Use on my own (Self mode)"));
+}
+
+async function paired(how, name) {
+  setupClearTimers();
+  setup.how = how;
+  setup.partnerName = name;
+  // Signing in on this PC = a parent setting up a child's PC.
+  setup.mode = how === "account" ? "parent" : null;
+  showSetup("mode");
+}
+
+async function selfMode() {
+  if (setup.busy) return;
+  setupClearTimers();
+  setup.how = "self";
+  setup.mode = "self";
+  // No account: online features off again (nothing was paired).
+  const v = await loadRemote();
+  if (v && v.enabled && !v.partners.length) await call({ type: "disable_remote" });
+  await applyMode("self");
+  showSetup("verses");
+}
+
+// ---------- 2. who it's for ----------
+
+async function applyMode(mode) {
+  const c = await call({ type: "get_config" });
+  if (isErr(c)) return;
+  const cfg = strip(c);
+  if (cfg.mode === mode) return;
+  cfg.mode = mode;
+  cfg.strictness = mode === "parent" ? "strict" : "standard";
+  cfg.protection.block_incognito = mode === "parent";
+  await call({ type: "set_config", ...cfg });
+}
+
+function setupMode() {
+  const err = h("p", { class: "error", role: "alert" });
+  const go = h("button", { class: "btn primary", type: "button", onclick: async () => {
+    if (!setup.mode) return (err.textContent = "Choose one.");
+    go.disabled = true;
+    await applyMode(setup.mode);
+    showSetup("verses");
+  } }, "Continue");
+  const opt = (value, title, sub) => h("label", { class: "choice" },
+    h("input", { type: "radio", name: "setup-mode", value, checked: setup.mode === value, onchange: () => { setup.mode = value; err.textContent = ""; } }),
+    h("strong", {}, title), h("span", {}, sub));
+  return h("section", { class: "setup-step" },
+    h("span", { class: "eyebrow" }, setup.partnerName ? `Paired with ${setup.partnerName}` : "Setup"),
+    h("h1", {}, "Who is this PC for", h("span", { class: "red" }, "?")),
+    h("div", { class: "choices", role: "radiogroup", "aria-label": "Who it's for" },
+      opt("self", "Myself", "I'm protecting myself, with an optional partner."),
+      opt("parent", "My child", "Starts at Strict. The parent holds the password.")),
+    err, h("div", {}, go));
+}
+
+// ---------- 3. verses ----------
+
+function setupVerses() {
+  const err = h("p", { class: "error", role: "alert" });
+  const pick = async (on) => {
+    const r = await call({ type: "set_verses", on });
+    if (isErr(r)) return (err.textContent = r.message);
+    showSetup("password");
+  };
+  return h("section", { class: "setup-step" },
+    h("span", { class: "eyebrow" }, "Setup"),
+    h("h1", {}, "Show Bible verses", h("span", { class: "red" }, "?")),
+    h("p", { class: "muted" }, "Short verses from the World English Bible, shown on the block card and the “I'm struggling” screen next to the quotes. You can change this later without the password."),
+    err,
+    h("div", { class: "btn-row" },
+      h("button", { class: "btn primary", type: "button", onclick: () => pick(true) }, "Yes"),
+      h("button", { class: "btn ghost", type: "button", onclick: () => pick(false) }, "No")));
+}
+
+// ---------- 4. password ----------
+
+function setupPassword() {
+  const a = h("input", { type: "password", required: true, minlength: "6", autofocus: true, autocomplete: "off" });
+  const b = h("input", { type: "password", required: true, minlength: "6", autocomplete: "off" });
+  const err = h("p", { class: "error", role: "alert" });
+  const form = h("form", { class: "setup-step", autocomplete: "off", onsubmit: async (e) => {
+    e.preventDefault();
+    if (a.value.length < 6) return (err.textContent = "Use at least 6 characters.");
+    if (a.value !== b.value) return (err.textContent = "The two passwords don't match.");
+    const btn = e.submitter || form.querySelector("button[type=submit]");
+    btn.disabled = true;
+    const r = await call({ type: "setup_password", password: a.value });
+    a.value = b.value = "";
+    btn.disabled = false;
+    if (isErr(r)) {
+      if (r.code === "password_already_set") return start();
+      return (err.textContent = r.message);
+    }
+    $("setup").hidden = true;
+    await openApp();
+    toast("Password set. block it. is protecting this PC.");
+  } },
+    h("span", { class: "eyebrow" }, "Last step"),
+    h("h1", {}, "Set a password", h("span", { class: "red" }, ".")),
+    h("p", { class: "muted" }, setup.mode === "parent"
+      ? "Needed to change settings, pause or uninstall. Keep it to yourself."
+      : "Needed to change settings, pause or uninstall. A partner can reset it from their phone if you forget it."),
+    h("label", { class: "field" }, h("span", {}, "Password"), a),
+    h("label", { class: "field" }, h("span", {}, "Password again"), b),
+    err,
+    h("div", {}, h("button", { class: "btn primary", type: "submit" }, "Set password")));
+  return form;
+}

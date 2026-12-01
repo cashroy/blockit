@@ -571,6 +571,14 @@ pub fn start() -> io::Result<()> {
 }
 
 /// Local weekday + minute of day (schedules), same as the agent's.
+/// Today's local date as a day number (days since 1970-01-01), for the
+/// streak counter (S15).
+pub fn local_day() -> i32 {
+    // SAFETY: no arguments.
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    blockit_core::stats::days_from_civil(t.wYear as i32, t.wMonth as u32, t.wDay as u32)
+}
+
 pub fn local_clock() -> (blockit_core::config::Weekday, u16) {
     use blockit_core::config::Weekday;
     // SAFETY: no arguments.

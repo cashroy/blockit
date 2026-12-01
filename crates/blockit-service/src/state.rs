@@ -296,6 +296,43 @@ impl Lockout {
     }
 }
 
+/// The streak counter and daily counts (`stats.json`, S15). Counts only.
+#[derive(Debug)]
+pub struct StatsStore {
+    pub path: PathBuf,
+    pub streaks: blockit_core::stats::Streaks,
+}
+
+impl StatsStore {
+    pub fn load(path: PathBuf) -> Self {
+        let streaks = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        Self { path, streaks }
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        write_atomic(
+            &self.path,
+            serde_json::to_string(&self.streaks)
+                .unwrap_or_default()
+                .as_bytes(),
+        )
+    }
+
+    /// What a record means for the stats (`None` = nothing to count).
+    pub fn tally_of(r: &Record) -> Option<blockit_core::stats::Tally> {
+        use blockit_core::stats::Tally;
+        match r {
+            Record::Block { event, .. } => Some(Tally::Block(event.category)),
+            Record::Paused { .. } => Some(Tally::Pause),
+            Record::Struggling { .. } => Some(Tally::Struggling),
+            _ => None,
+        }
+    }
+}
+
 /// Recall counts owned by the service (`recall.json`).
 #[derive(Debug)]
 pub struct RecallStore {
@@ -451,6 +488,12 @@ pub enum Record {
         at_ms: i64,
         upgrade: bool,
     },
+    /// S15: "I'm struggling" was pressed (in the app or on a block card).
+    Struggling {
+        at_ms: i64,
+        #[serde(default)]
+        from_card: bool,
+    },
 }
 
 impl Record {
@@ -478,7 +521,8 @@ impl Record {
             | Self::ProtectionRestored { at_ms, .. }
             | Self::UninstallApproved { at_ms, .. }
             | Self::UninstallRefused { at_ms, .. }
-            | Self::UninstallStarted { at_ms, .. } => *at_ms,
+            | Self::UninstallStarted { at_ms, .. }
+            | Self::Struggling { at_ms, .. } => *at_ms,
         }
     }
 }

@@ -69,9 +69,11 @@ function toast(text, bad) {
 function showGate(view) {
   $("app").hidden = true;
   $("gate").hidden = false;
-  for (const v of ["busy", "unlock", "token", "setup", "down", "remove"]) $("gate-" + v).hidden = v !== view;
+  $("setup").hidden = true;
+  $("support").hidden = true;
+  for (const v of ["busy", "unlock", "token", "down", "remove"]) $("gate-" + v).hidden = v !== view;
   clearInterval(statusTimer);
-  const focus = { unlock: "unlock-pw", setup: "setup-pw", token: "token-input", remove: "remove-pw" }[view];
+  const focus = { unlock: "unlock-pw", token: "token-input", remove: "remove-pw" }[view];
   if (focus) setTimeout(() => $(focus).focus(), 30);
 }
 
@@ -94,9 +96,21 @@ async function start() {
       : "Type your password to confirm.";
     return showGate("remove");
   }
-  if (!status.password_set) return showGate("setup");
+  if (await forStruggling()) return openSupport({ fromCard: true });
+  if (!status.password_set) return showSetup();
   if (!status.unlocked) return showGate("unlock");
   await openApp();
+}
+
+// Opened by a block card's "I'm struggling" (blockit.exe --struggling).
+async function forStruggling() {
+  if (forStruggling.asked) return false;
+  forStruggling.asked = true;
+  try {
+    return !!(window.__TAURI__ && await window.__TAURI__.core.invoke("launched_for_struggling"));
+  } catch {
+    return false;
+  }
 }
 
 // Opened by Windows' Uninstall (blockit.exe --uninstall): ask once, at the
@@ -117,6 +131,8 @@ async function openApp() {
   saved = strip(r);
   draft = clone(saved);
   $("gate").hidden = true;
+  $("setup").hidden = true;
+  $("support").hidden = true;
   $("app").hidden = false;
   await refreshStatus();
   render();
@@ -175,34 +191,8 @@ $("gate-unlock").addEventListener("submit", async (e) => {
   await openApp();
 });
 
-$("gate-setup").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const a = $("setup-pw").value, b = $("setup-pw2").value;
-  const err = $("setup-error");
-  if (a.length < 6) return (err.textContent = "Use at least 6 characters.");
-  if (a !== b) return (err.textContent = "The two passwords don't match.");
-  const btn = e.submitter || e.target.querySelector("button");
-  btn.disabled = true;
-  const r = await call({ type: "setup_password", password: a });
-  btn.disabled = false;
-  $("setup-pw").value = $("setup-pw2").value = "";
-  if (isErr(r)) {
-    if (r.code === "password_already_set") return start();
-    return (err.textContent = r.message);
-  }
-  err.textContent = "";
-  const mode = document.querySelector('input[name="setup-mode"]:checked').value;
-  const c = await call({ type: "get_config" });
-  if (!isErr(c) && mode === "parent") {
-    const cfg = strip(c);
-    cfg.mode = "parent";
-    cfg.strictness = "strict";
-    cfg.protection.block_incognito = true;
-    await call({ type: "set_config", ...cfg });
-  }
-  await openApp();
-  toast("Password set. block it. is protecting this device.");
-});
+$("gate-struggling").addEventListener("click", () => openSupport());
+$("side-struggling").addEventListener("click", () => openSupport());
 
 // ---------- uninstall (S11) ----------
 // The service approves the uninstall for 10 minutes (password typed again,
@@ -264,8 +254,8 @@ $("gate-remove").addEventListener("submit", async (e) => {
 });
 
 $("retry").addEventListener("click", start);
-$("lock").addEventListener("click", () => {
-  if (dirty() && !confirm("Lock without saving your changes?")) return;
+$("lock").addEventListener("click", async () => {
+  if (dirty() && !(await ask({ title: "Lock without saving", body: "Your changes will be lost.", ok: "Lock" }))) return;
   lockNow();
 });
 
@@ -381,6 +371,7 @@ const validDomain = (v) => (/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(v) ? "" : "Use a s
 
 const PAGES = [
   ["overview", "Overview"],
+  ["stats", "Stats"],
   ["protection", "Protection"],
   ["schedules", "Schedules"],
   ["allowed", "Allowed"],
@@ -427,8 +418,76 @@ function overview() {
         h("span", { class: "tag" }, saved.mode === "parent" ? "Parent mode" : "Self mode"),
         s.paired && h("span", { class: "tag" }, "Partner paired")),
       actions),
+    streakPanel(),
     panel("Pausing",
       h("p", { class: "muted" }, "A pause lasts at most an hour and ends by itself. Each pause is written to this device's log, and a paired partner sees it.")));
+}
+
+// ---------- S15: streak + stats ----------
+
+let stats = null;
+
+async function loadStats() {
+  const r = await call({ type: "get_stats" });
+  if (isErr(r)) return null;
+  stats = strip(r);
+  return stats;
+}
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function streakPanel() {
+  const box = panel(null, h("p", { class: "muted" }, "Counting…"));
+  box.classList.add("streak");
+  const paint = (s) => {
+    if (!s) return box.replaceChildren(h("p", { class: "muted" }, "Couldn't read the streak."));
+    box.replaceChildren(
+      h("div", { class: "streak-top" },
+        h("div", {},
+          h("span", { class: "eyebrow" }, "Streak"),
+          h("p", { class: "streak-num" }, String(s.streak_days), h("span", {}, s.streak_days === 1 ? " day" : " days"))),
+        h("button", { class: "btn ghost", type: "button", onclick: () => openSupport() }, "I'm struggling")),
+      h("p", { class: "hint" }, `Best: ${plural(s.best_days, "day", "days")}. This week: ${plural(s.week.blocks, "block", "blocks")}.`));
+  };
+  loadStats().then(paint);
+  return box;
+}
+
+const dayDate = (d) => new Date(d * 86400000).toLocaleDateString([], { weekday: "short", day: "numeric", timeZone: "UTC" });
+
+function statsPage() {
+  const body = h("div", { class: "stack" }, panel(null, h("p", { class: "muted" }, "Counting…")));
+  loadStats().then((s) => {
+    if (page !== "stats") return;
+    if (!s) return body.replaceChildren(panel(null, h("p", { class: "error" }, "Couldn't read the stats.")));
+    const count = (label, n) => h("div", { class: "count" }, h("strong", {}, String(n)), h("span", {}, label));
+    const counts = (c) => h("div", { class: "counts" },
+      count("blocks", c.blocks), count("adult sites", c.sites), count("images", c.images),
+      count("text", c.text), count("pauses", c.pauses), count("“I'm struggling”", c.struggling));
+    const max = Math.max(1, ...s.days.map(([, c]) => c.blocks));
+    const bars = h("div", { class: "bars", role: "img", "aria-label": "Blocks per day, last 14 days" },
+      ...s.days.map(([d, c]) => h("div", { class: "bar" + (d === s.today_day ? " today" : ""), title: `${dayDate(d)}: ${plural(c.blocks, "block", "blocks")}` },
+        h("span", { class: "fill", style: `height:${Math.round((c.blocks / max) * 100)}%` }),
+        h("small", {}, dayDate(d).split(" ")[0].slice(0, 2)))));
+    const rec = ["relaxed", "standard", "strict"].map((k) => [k, s.recall[k]]).filter(([, t]) => t && t.domain_blocks > 0);
+    body.replaceChildren(
+      panel(null,
+        h("div", { class: "streak-top" },
+          h("div", {},
+            h("span", { class: "eyebrow" }, "Streak"),
+            h("p", { class: "streak-num" }, String(s.streak_days), h("span", {}, s.streak_days === 1 ? " day" : " days"))),
+          h("div", { class: "best" }, h("strong", {}, String(s.best_days)), h("span", {}, "best"))),
+        h("p", { class: "hint" }, "Whole days since the last blocked adult site or explicit text. Image-only blocks don't end it (the image check still makes the odd mistake), and pauses or “I'm struggling” never do.")),
+      panel("Last 14 days", bars),
+      panel("This week", counts(s.week)),
+      panel("Last 30 days", counts(s.month)),
+      panel("Screen check",
+        h("p", { class: "muted" }, "How often the image check also flagged a page that was blocked as a known adult site. Measured on this PC; nothing leaves it."),
+        rec.length
+          ? h("div", { class: "counts" }, ...rec.map(([k, t]) => count(`${STRICT[k]}: ${t.pixel_hits} of ${t.domain_blocks}`, `${Math.round((t.pixel_hits / t.domain_blocks) * 100)}%`)))
+          : h("p", { class: "hint" }, "No measurements yet.")));
+  });
+  return h("div", { class: "stack" }, head("Progress", "Stats", "Counts only. Never what was on screen."), body);
 }
 
 async function pause(minutes) {
@@ -478,8 +537,7 @@ function schedules() {
         } }, DAY_LABEL[d]);
         days.append(b);
       }
-      const level = h("select", { "aria-label": "Strictness", onchange: (e) => { s.strictness = e.target.value; changed(); } },
-        ...Object.entries(STRICT).map(([v, l]) => h("option", { value: v, selected: s.strictness === v }, l)));
+      const level = seg(Object.entries(STRICT), () => s.strictness, (v) => (s.strictness = v));
       list.append(h("div", { class: "sched" },
         h("div", { class: "top" },
           h("input", { type: "text", value: s.name, placeholder: "Name, e.g. Night", "aria-label": "Name", oninput: (e) => { s.name = e.target.value; changed(); } }),
@@ -551,7 +609,8 @@ function reporting() {
     panel(null,
       row("Block counts", "How many blocks, when, and in which app.", toggle(() => r.send_block_counts, (v) => (r.send_block_counts = v))),
       row("Site names", "Also the site's name, for blocks in a browser.", toggle(() => r.include_domains, (v) => (r.include_domains = v))),
-      row("Weekly summary", "A short weekly email with the counts.", toggle(() => r.weekly_summary, (v) => (r.weekly_summary = v))),
+      row("Weekly summary", "Once a week, the counts and your streak on their phone.", toggle(() => r.weekly_summary, (v) => (r.weekly_summary = v))),
+      row("“I'm struggling”", "Tell them when you press it (just that you did, and when).", toggle(() => draft.content.struggling_notice, (v) => (draft.content.struggling_notice = v))),
       h("p", { class: "hint" }, status && status.paired ? "A partner is paired." : "Nothing is sent: no partner is paired yet (see Partner).")));
 }
 
@@ -645,7 +704,7 @@ function partnerPanels(v) {
     out.push(panel("Partners", ...v.partners.map((p) => row(p.display_name,
       `${p.role === "parent" ? "Parent" : "Accountability partner"} since ${new Date(p.paired_at_ms).toLocaleDateString()}`,
       h("button", { class: "btn small ghost", type: "button", onclick: async () => {
-        if (!confirm(`Remove ${p.display_name}? They'll be told, and your other partners will see it.`)) return;
+        if (!(await ask({ title: `Remove ${p.display_name}`, body: "They'll be told, and your other partners will see it.", ok: "Remove", danger: true }))) return;
         const r = await call({ type: "remove_partner", partner_id: p.user_id });
         if (isErr(r)) return handleError(r);
         remote = strip(r);
@@ -657,7 +716,7 @@ function partnerPanels(v) {
   out.push(panel("Turn off online features",
     h("p", { class: "muted" }, "Your partners are told first. Protection on this PC keeps working."),
     h("div", {}, h("button", { class: "btn ghost", type: "button", onclick: async () => {
-      if (!confirm("Turn off online features? Your partners will be told.")) return;
+      if (!(await ask({ title: "Turn off online features", body: "Your partners will be told. Protection on this PC keeps working.", ok: "Turn off", danger: true }))) return;
       const r = await call({ type: "disable_remote" });
       if (isErr(r)) return handleError(r);
       remote = strip(r);
@@ -668,12 +727,99 @@ function partnerPanels(v) {
   return out;
 }
 
+// ---------- S15: quotes + verses ----------
+
 function quotes() {
+  const c = draft.content;
+  // Own quotes: text (<= 200) + optional author.
+  const ownList = h("div", { class: "vlist mine" });
+  const paintOwn = () => {
+    ownList.replaceChildren(...(c.own_quotes.length ? c.own_quotes.map((q, i) => h("div", { class: "vrow" },
+      h("div", { class: "vtext" }, h("p", {}, `“${q.text}”`), q.author ? h("strong", { class: "by" }, "— " + q.author) : null),
+      h("button", { class: "btn small ghost", type: "button", onclick: () => { c.own_quotes.splice(i, 1); paintOwn(); changed(); } }, "Remove")))
+      : [h("p", { class: "empty" }, "None yet.")]));
+  };
+  paintOwn();
+  const text = h("textarea", { rows: "3", maxlength: "200", placeholder: "Something that helps you", "aria-label": "Quote" });
+  const author = h("input", { type: "text", maxlength: "60", placeholder: "Who said it (optional)", "aria-label": "Author" });
+  const left = h("span", { class: "hint" }, "200 left");
+  const qerr = h("p", { class: "error", role: "alert" });
+  text.addEventListener("input", () => { left.textContent = `${200 - [...text.value].length} left`; });
+  const addQuote = () => {
+    const t = text.value.trim();
+    if (!t) return (qerr.textContent = "Write the quote first.");
+    if ([...t].length > 200) return (qerr.textContent = "At most 200 characters, so it fits the card.");
+    if (c.own_quotes.length >= 200) return (qerr.textContent = "That's the most quotes you can add.");
+    qerr.textContent = "";
+    c.own_quotes.push({ text: t, author: author.value.trim() });
+    text.value = author.value = "";
+    left.textContent = "200 left";
+    paintOwn();
+    changed();
+  };
+
+  // Verses: the switch saves at once (no password needed); own picks are
+  // part of the draft like other settings.
+  const versesBox = h("div", { class: "stack" });
+  const paintVerses = () => {
+    versesBox.replaceChildren(
+      row("Show Bible verses", "World English Bible verses on the card and the “I'm struggling” screen. No password needed for this switch.",
+        h("label", { class: "switch" },
+          h("input", { type: "checkbox", role: "switch", checked: saved.content.verses, onchange: async (e) => {
+            const on = e.target.checked;
+            const r = await call({ type: "set_verses", on });
+            if (isErr(r)) { e.target.checked = !on; return handleError(r); }
+            saved.content.verses = draft.content.verses = on;
+            paintVerses();
+            toast(on ? "Verses are on." : "Verses are off.");
+          } }),
+          h("span", { class: "track" }))),
+      saved.content.verses ? versePicker({
+        picked: () => c.own_verses,
+        add: (v) => { if (c.own_verses.length < 200) { c.own_verses.push(v); changed(); } },
+        remove: (v) => { const i = c.own_verses.findIndex((x) => verseKey(x) === verseKey(v)); if (i >= 0) { c.own_verses.splice(i, 1); changed(); } },
+      }) : null);
+  };
+  paintVerses();
+
+  // From partners (read-only; synced from their phones).
+  const theirs = h("div", { class: "vlist" });
+  const paintTheirs = () => {
+    const pq = saved.content.partner_quotes || [];
+    const pv = saved.content.verses ? saved.content.partner_verses || [] : [];
+    theirs.replaceChildren(...(pq.length || pv.length ? [
+      ...pq.map((q) => h("div", { class: "vrow" }, h("div", { class: "vtext" }, h("p", {}, `“${q.text}”`), h("strong", { class: "by" }, "— " + [q.author, q.by && q.by !== q.author ? q.by : null].filter(Boolean).join(" — "))))),
+      ...pv.map((v) => h("div", { class: "vrow" }, h("div", { class: "vtext" }, h("strong", {}, verseRefPlain(v)), h("span", { class: "by" }, "— " + (v.by || ""))))),
+    ] : [h("p", { class: "empty" }, status && status.paired ? "Nothing from your partners yet. They add quotes on their phone." : "A paired partner can add quotes from their phone (see Partner).")]));
+  };
+  paintTheirs();
+  const refresh = h("button", { class: "btn small ghost", type: "button", onclick: async () => {
+    refresh.disabled = true;
+    const r = await call({ type: "refresh_content" });
+    refresh.disabled = false;
+    if (isErr(r)) return toast(r.message, true);
+    const cc = strip(r);
+    saved.content.partner_quotes = draft.content.partner_quotes = cc.partner_quotes;
+    saved.content.partner_verses = draft.content.partner_verses = cc.partner_verses;
+    paintTheirs();
+    toast("Up to date.");
+  } }, "Check for new ones");
+
   return h("div", { class: "stack" },
-    head("Block card", "Quotes", "A short quote on every block card."),
-    h("section", { class: "panel soon" },
-      h("h3", {}, "Your own quotes ", h("span", { class: "tag red" }, "Coming soon")),
-      h("p", { class: "muted" }, "block it. will ship with a large pack of encouraging quotes. Here you'll be able to add your own, and a partner can add theirs from their phone.")));
+    head("Block card", "Quotes", "A short quote on every block card and on the “I'm struggling” screen."),
+    panel(null, h("p", { class: "muted" }, "block it. has a few hundred built-in quotes. When you or your partners add your own, half of the cards show one of those. The last few are never repeated.")),
+    panel("Your own quotes", ownList,
+      h("label", { class: "field" }, h("span", {}, "Quote"), text), left,
+      h("label", { class: "field" }, h("span", {}, "Author"), author),
+      qerr,
+      h("div", {}, h("button", { class: "btn small primary", type: "button", onclick: addQuote }, "Add quote"))),
+    panel("From your partners", theirs, status && status.paired ? h("div", {}, refresh) : null),
+    panel("Bible verses", versesBox));
+}
+
+// "1 Corinthians 10:13" before the picker's book list is loaded.
+function verseRefPlain(v) {
+  return typeof bible !== "undefined" && bible.books ? verseRef(v) : `${v.book} ${v.chapter}:${v.start}${v.end ? "–" + v.end : ""}`;
 }
 
 function password() {
@@ -711,7 +857,7 @@ function uninstallPanel() {
   const pw = h("input", { type: "password", required: true, autocomplete: "off" });
   async function go(update) {
     if (!pw.value) return (err.textContent = "Type your password to confirm.");
-    if (!update && !confirm("Uninstall block it.? SafeSearch, the browser locks and family DNS are removed too.")) return;
+    if (!update && !(await ask({ title: "Uninstall block it", body: "SafeSearch, the browser locks and family DNS are removed too.", ok: "Uninstall", danger: true }))) return;
     const r = await approveUninstall({ with: "password", password: pw.value });
     pw.value = "";
     if (isErr(r)) {
@@ -732,7 +878,7 @@ function uninstallPanel() {
       h("button", { class: "btn ghost", type: "button", onclick: () => go(true) }, "Allow an update")));
 }
 
-const RENDER = { overview, protection, schedules, allowed, performance, system, partner: partnerPage, reporting, quotes, password };
+const RENDER = { overview, stats: statsPage, protection, schedules, allowed, performance, system, partner: partnerPage, reporting, quotes, password };
 
 function render() {
   if (!draft) return;

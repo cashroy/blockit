@@ -288,9 +288,35 @@ fn update_modes<C: ContextSource>(
 fn drain<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay) {
     for ev in overlay.take_events() {
         crate::log_event(&ev);
-        if let OverlayEvent::WindowGone(w) = ev {
-            agent.forget(w);
+        match ev {
+            OverlayEvent::WindowGone(w) => agent.forget(w),
+            OverlayEvent::Struggling(_) => open_support_screen(),
+            _ => {}
         }
+    }
+}
+
+/// S15: the card's "I'm struggling" opens the app's calm support screen
+/// (`blockit.exe --struggling`, next to the agent). The app tells the
+/// service (counted, and partners told if the owner allows it).
+fn open_support_screen() {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::HSTRING;
+    let Some(app) = std::env::current_exe()
+        .ok()
+        .map(|e| e.with_file_name("blockit.exe"))
+        .filter(|p| p.is_file())
+    else {
+        eprintln!("[{}] blockit.exe not found next to the agent", crate::now_ms());
+        return;
+    };
+    let file = HSTRING::from(app.as_os_str());
+    let args = HSTRING::from("--struggling");
+    // SAFETY: valid, nul-terminated strings that outlive the call.
+    let r = unsafe { ShellExecuteW(None, None, &file, &args, None, SW_SHOWNORMAL) };
+    if (r.0 as isize) <= 32 {
+        eprintln!("[{}] couldn't open the support screen ({})", crate::now_ms(), r.0 as isize);
     }
 }
 

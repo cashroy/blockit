@@ -110,6 +110,10 @@ pub struct CardText {
     pub close_label: String,
     /// Shows an "Ask to unblock" button (needs a partner, S13).
     pub show_unblock_request: bool,
+    /// S15: a quote under the text (`"text" — attribution`).
+    pub quote: Option<crate::quotes::CardQuote>,
+    /// S15: an "I'm struggling" button (opens the support screen).
+    pub show_struggling: bool,
 }
 
 /// What the overlay should draw.
@@ -136,6 +140,8 @@ pub enum OverlayEvent {
     Closed(WindowId),
     /// "Ask to unblock" was pressed.
     UnblockRequested(WindowId),
+    /// S15: "I'm struggling" was pressed.
+    Struggling(WindowId),
     /// A covered window no longer exists; its cover was removed.
     WindowGone(WindowId),
 }

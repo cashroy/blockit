@@ -25,6 +25,8 @@ zeroize = "=1.9.2"
 # Device key (S13): Ed25519, pure Rust (no precomputed tables: it signs rarely).
 ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize"] }
 windows-numerics = "=0.3.1"
+# Bible pack (S15): inflate one chapter at a time. Already in the tree via Tauri.
+miniz_oxide = "=0.8.9"
 # Settings app (apps/desktop). No Tauri CLI needed: `cargo build -p
 # blockit-app`; custom-protocol embeds ui/ (no dev server).
 tauri = { version = "=2.12.7", default-features = false, features = ["wry", "compression", "common-controls-v6", "custom-protocol"] }

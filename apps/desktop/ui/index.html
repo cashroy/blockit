@@ -8,6 +8,10 @@
   <link rel="stylesheet" href="app.css">
   <script src="site.js" defer></script>
   <script src="vendor/qrcode.js" defer></script>
+  <script src="dialog.js" defer></script>
+  <script src="verses.js" defer></script>
+  <script src="setup.js" defer></script>
+  <script src="support.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -32,6 +36,7 @@
         <p class="error" id="unlock-error" role="alert"></p>
         <button class="btn primary wide" type="submit">Unlock</button>
         <button class="textlink" id="to-token" type="button">Uninstall with a token from your partner</button>
+        <button class="textlink" id="gate-struggling" type="button">I'm struggling</button>
       </form>
 
       <form id="gate-token" class="gate-view" hidden autocomplete="off">
@@ -62,34 +67,6 @@
         <button class="textlink" id="remove-cancel" type="button">Keep block it.</button>
       </form>
 
-      <form id="gate-setup" class="gate-view" hidden autocomplete="off">
-        <span class="eyebrow">First run</span>
-        <h1>Set up block it<span class="red">.</span></h1>
-        <p class="muted">Who is this device protecting?</p>
-        <div class="choices" role="radiogroup" aria-label="Mode">
-          <label class="choice">
-            <input type="radio" name="setup-mode" value="self" checked>
-            <strong>Myself</strong>
-            <span>I'm protecting myself. A partner can help later.</span>
-          </label>
-          <label class="choice">
-            <input type="radio" name="setup-mode" value="parent">
-            <strong>My child</strong>
-            <span>Starts at Strict. Keep the password to yourself.</span>
-          </label>
-        </div>
-        <label class="field">
-          <span>Password</span>
-          <input id="setup-pw" type="password" required minlength="6">
-        </label>
-        <label class="field">
-          <span>Password again</span>
-          <input id="setup-pw2" type="password" required minlength="6">
-        </label>
-        <p class="hint">At least 6 characters. You'll need it to change settings or pause.</p>
-        <p class="error" id="setup-error" role="alert"></p>
-        <button class="btn primary wide" type="submit">Set password</button>
-      </form>
 
       <div id="gate-down" class="gate-view" hidden>
         <span class="eyebrow">Service</span>
@@ -100,11 +77,16 @@
     </section>
   </main>
 
+  <!-- S15: first-run setup (setup.js) and the "I'm struggling" screen (support.js). -->
+  <main id="setup" class="setup" hidden></main>
+  <main id="support" class="setup" hidden></main>
+
   <!-- The settings, once unlocked. -->
   <div id="app" class="shell" hidden>
     <nav class="side" aria-label="Settings">
       <div class="brand side-brand">block it<span class="dot">.</span></div>
       <ul id="nav"></ul>
+      <button class="btn small ghost" id="side-struggling" type="button">I'm struggling</button>
       <button class="btn small ghost" id="lock" type="button">Lock</button>
     </nav>
     <main class="page" id="page" tabindex="-1"></main>

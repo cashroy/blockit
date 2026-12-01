@@ -52,6 +52,30 @@ impl std::fmt::Debug for Tokens {
 #[derive(Debug, Clone, Deserialize)]
 pub struct AuthUser {
     pub id: Uuid,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub user_metadata: Value,
+}
+
+impl AuthUser {
+    /// A name for the partner list: Google's name, else the email's first
+    /// part (they can rename themselves on the website).
+    pub fn display_name(&self) -> String {
+        let meta = |k: &str| {
+            self.user_metadata
+                .get(k)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+        let n = meta("full_name")
+            .or_else(|| meta("name"))
+            .or_else(|| self.email.as_deref().and_then(|e| e.split('@').next()).map(str::to_string))
+            .unwrap_or_else(|| "Parent".into());
+        n.chars().take(40).collect()
+    }
 }
 
 #[derive(Debug)]
@@ -146,6 +170,84 @@ impl Client<'_> {
         )?;
         let body = if body.is_empty() { b"null".to_vec() } else { body };
         serde_json::from_slice(&body).map_err(|e| NetError::Bad(format!("{name}: {e}")))
+    }
+
+    /// Read rows: `query` is PostgREST's (`select=…&order=…`). RLS decides
+    /// which rows come back.
+    pub fn select<T: DeserializeOwned>(
+        &self,
+        token: &str,
+        table: &str,
+        query: &str,
+    ) -> Result<Vec<T>, NetError> {
+        let body = self.call(
+            Method::Get,
+            &format!("/rest/v1/{table}?{query}"),
+            Some(token),
+            &[],
+            None,
+        )?;
+        serde_json::from_slice(&body).map_err(|e| NetError::Bad(format!("{table}: {e}")))
+    }
+
+    /// Update rows matching `filter` (`id=eq.…`).
+    pub fn patch(&self, token: &str, table: &str, filter: &str, set: &Value) -> Result<(), NetError> {
+        self.call(
+            Method::Patch,
+            &format!("/rest/v1/{table}?{filter}"),
+            Some(token),
+            &[("Prefer", "return=minimal")],
+            Some(set),
+        )
+        .map(|_| ())
+    }
+
+    /// S15, the PC's first-run screen: a parent's email + password sign-in,
+    /// used once to claim this PC's own pairing code and then signed out.
+    /// Nothing of it is stored.
+    pub fn sign_in_password(&self, email: &str, password: &str) -> Result<Tokens, NetError> {
+        self.tokens(
+            "/auth/v1/token?grant_type=password",
+            serde_json::json!({ "email": email, "password": password }),
+        )
+    }
+
+    /// S15: a new parent account from the PC (the confirmation email links
+    /// to the website; no session until it's confirmed).
+    pub fn sign_up_password(&self, email: &str, password: &str, redirect: &str) -> Result<(), NetError> {
+        self.call(
+            Method::Post,
+            &format!("/auth/v1/signup?redirect_to={}", crate::http::qs(redirect)),
+            None,
+            &[],
+            Some(&serde_json::json!({
+                "email": email,
+                "password": password,
+                // The website's wording for this account (a parent).
+                "data": { "kind": "parent" },
+            })),
+        )
+        .map(|_| ())
+    }
+
+    /// S15: swap a PKCE code from the Google redirect for a session.
+    pub fn exchange_pkce(&self, code: &str, verifier: &str) -> Result<Tokens, NetError> {
+        self.tokens(
+            "/auth/v1/token?grant_type=pkce",
+            serde_json::json!({ "auth_code": code, "code_verifier": verifier }),
+        )
+    }
+
+    /// End a session (its refresh token stops working).
+    pub fn sign_out(&self, access_token: &str) -> Result<(), NetError> {
+        self.call(
+            Method::Post,
+            "/auth/v1/logout?scope=local",
+            Some(access_token),
+            &[],
+            None,
+        )
+        .map(|_| ())
     }
 
     /// Insert rows (an array) into a table; nothing is read back.

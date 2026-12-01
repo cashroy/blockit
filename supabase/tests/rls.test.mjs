@@ -1161,3 +1161,63 @@ scenario('S14b account deletion cascades; partner_left is visible to the others'
   await s.as('postgres');
   await s.rows('delete from auth.users where id = $1', [a.id]);
 });
+
+// ------------------------------------------------------------------ S15
+
+const SUMMARY = `select public.device_weekly_summary(current_date - 1, $1, 1, 2, 0, 1, 2, 9, 30) as ok`;
+
+scenario('S15 weekly summary: device writes once per week, its partners read it, a push is queued', async (s) => {
+  const a = await s.device('A');
+  const b = await s.device('B');
+  const p = await s.partner();
+  await s.pair(a, p);
+  await s.as(a);
+  assert.equal((await s.one(SUMMARY, [3])).ok, true);
+  assert.equal((await s.one(SUMMARY, [99])).ok, false, 'same week again is a no-op');
+  await s.fails('select public.device_weekly_summary(current_date + 5, 1, 0, 0, 0, 0, 0, 0, 0)', [], /out of range/);
+  await s.fails('select public.device_weekly_summary(current_date, -1, 0, 0, 0, 0, 0, 0, 0)', [], /check/);
+  await s.fails('insert into public.weekly_summaries (device_id, week_end, blocks, sites, images, text_blocks, pauses, struggling, streak_days, best_days) values ($1, current_date, 0,0,0,0,0,0,0,0)', [a.deviceId], /permission denied/);
+  await s.as(p);
+  const rows = await s.rows('select blocks, streak_days, best_days, struggling from public.weekly_summaries');
+  assert.deepEqual(rows, [{ blocks: 3, streak_days: 9, best_days: 30, struggling: 2 }]);
+  await s.fails('select public.device_weekly_summary(current_date, 1, 0, 0, 0, 0, 0, 0, 0)', [], /not a device/);
+  await s.as(b);
+  assert.equal((await s.rows('select 1 from public.weekly_summaries')).length, 0, 'other devices see nothing');
+  await s.as('postgres');
+  const out = await s.rows("select kind, detail from private.push_outbox where device_id = $1", [a.deviceId]);
+  assert.deepEqual(out, [{ kind: 'summary', detail: 'blocks=3,streak=9,struggling=2' }]);
+});
+
+scenario('S15 "I\'m struggling" events queue a gentle push; blocks still do not', async (s) => {
+  const a = await s.device('A');
+  const p = await s.partner();
+  await s.pair(a, p);
+  await s.as(a);
+  const ev = "insert into public.device_events (device_id, kind, occurred_at) values ($1, $2, now())";
+  await s.rows(ev, [a.deviceId, 'struggling']);
+  await s.rows(ev, [a.deviceId, 'block']);
+  await s.as('postgres');
+  const out = await s.rows('select kind, event_kind from private.push_outbox where device_id = $1', [a.deviceId]);
+  assert.deepEqual(out, [{ kind: 'struggling', event_kind: 'struggling' }]);
+});
+
+scenario('S15 device_set_mode: roles follow the mode, partners see the change', async (s) => {
+  const a = await s.device('A', 'self');
+  const p = await s.partner();
+  await s.pair(a, p, 'Mum');
+  await s.as(p);
+  assert.equal((await s.one('select role from public.partnerships')).role, 'accountability');
+  await s.as(a);
+  await s.rows("select public.device_set_mode('parent')");
+  await s.rows("select public.device_set_mode('parent')"); // no-op
+  await s.fails("select public.device_set_mode('kid')", [], /self or parent/);
+  await s.as(p);
+  assert.equal((await s.one('select role from public.partnerships')).role, 'parent');
+  assert.equal((await s.one('select mode from public.devices')).mode, 'parent');
+  assert.deepEqual((await s.rows("select detail from public.device_events where kind = 'settings_changed'")).map((r) => r.detail), ['mode']);
+  await s.fails("select public.device_set_mode('self')", [], /not a device/);
+  await s.as(a);
+  await s.rows("select public.device_set_mode('self')");
+  await s.as(p);
+  assert.equal((await s.one('select role from public.partnerships')).role, 'accountability');
+});

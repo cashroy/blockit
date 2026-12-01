@@ -11,7 +11,7 @@
 use crate::state::Record;
 use blockit_cloud::command::Action;
 use blockit_cloud::report::{EventRow, app_name, rfc3339};
-use blockit_core::config::Config;
+use blockit_core::config::{AUTHOR_MAX_CHARS, Config, QUOTE_MAX_CHARS, Quote, VerseRef};
 use blockit_core::platform::SecretStore;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -34,6 +34,9 @@ pub struct Creds {
     pub event_cursor_ms: i64,
     /// The refresh token was refused: the device must register again.
     pub lost: bool,
+    /// S15: the verse switch and mode last told to the server.
+    pub verses_synced: Option<bool>,
+    pub mode_synced: Option<String>,
 }
 
 impl std::fmt::Debug for Creds {
@@ -146,6 +149,13 @@ pub fn to_event(r: &Record, config: &Config, device: Uuid) -> Option<EventRow> {
         Record::PasswordChanged { .. } => row("password_changed", None),
         Record::PasswordReset { .. } => row("password_reset", None),
         Record::RemoteOff { .. } => row("remote_off", None),
+        // Only when the owner lets partners know (count and time only).
+        Record::Struggling { .. } => {
+            if !config.content.struggling_notice {
+                return None;
+            }
+            row("struggling", None)
+        }
         Record::AgentExit { .. }
         | Record::UnblockRequest { .. }
         | Record::FalseBlockReport { .. }
@@ -154,6 +164,122 @@ pub fn to_event(r: &Record, config: &Config, device: Uuid) -> Option<EventRow> {
         | Record::UninstallApproved { .. }
         | Record::RemoteCommand { .. } => return None,
     })
+}
+
+/// A partner quote row (`quotes`), as the device reads it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct QuoteRow {
+    pub partner_id: Uuid,
+    pub text: String,
+    pub author: String,
+}
+
+/// A partner verse pick (`verse_picks`): a reference only.
+#[derive(Debug, Clone, Deserialize)]
+pub struct VerseRow {
+    pub partner_id: Uuid,
+    pub book: String,
+    pub chapter: u16,
+    pub verse_start: u16,
+    pub verse_end: Option<u16>,
+}
+
+/// Partner content for the config cache: each item names its partner (by
+/// the name in the partner list). Items too long for the card, unknown
+/// books and rows from someone no longer paired are dropped.
+pub fn content_from_rows(
+    quotes: &[QuoteRow],
+    verses: &[VerseRow],
+    partners: &[blockit_core::config::Partner],
+) -> (Vec<Quote>, Vec<VerseRef>) {
+    let name = |id: Uuid| {
+        partners
+            .iter()
+            .find(|p| p.user_id == id)
+            .map(|p| p.display_name.clone())
+    };
+    let q = quotes
+        .iter()
+        .filter_map(|r| {
+            let by = name(r.partner_id)?;
+            let text = r.text.trim();
+            (!text.is_empty() && text.chars().count() <= QUOTE_MAX_CHARS).then(|| Quote {
+                text: text.to_string(),
+                author: r.author.trim().chars().take(AUTHOR_MAX_CHARS).collect(),
+                by: Some(by),
+            })
+        })
+        .take(1000)
+        .collect();
+    let v = verses
+        .iter()
+        .filter_map(|r| {
+            let v = VerseRef {
+                book: r.book.clone(),
+                chapter: r.chapter,
+                start: r.verse_start,
+                end: r.verse_end,
+                by: Some(name(r.partner_id)?),
+            };
+            v.valid().then_some(v)
+        })
+        .take(1000)
+        .collect();
+    (q, v)
+}
+
+/// The weekly partner summary (S15): the 7 local days before `today`.
+/// Counts only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WeeklySummary {
+    pub p_week_end: String,
+    pub p_blocks: u32,
+    pub p_sites: u32,
+    pub p_images: u32,
+    pub p_text: u32,
+    pub p_pauses: u32,
+    pub p_struggling: u32,
+    pub p_streak_days: u32,
+    pub p_best_days: u32,
+}
+
+/// Is a summary due, and what does it say? `None` = not yet. The first one
+/// goes out a week after counting started, then every 7 days.
+pub fn weekly_summary(s: &blockit_core::stats::Streaks, today: i32) -> Option<(i32, WeeklySummary)> {
+    let last = s.summary_day.or(s.start_day)?;
+    if today - last < 7 {
+        return None;
+    }
+    let end = today - 1;
+    let w = s.sum(end, 7);
+    Some((
+        end,
+        WeeklySummary {
+            p_week_end: civil_from_days(end),
+            p_blocks: w.blocks,
+            p_sites: w.sites,
+            p_images: w.images,
+            p_text: w.text,
+            p_pauses: w.pauses,
+            p_struggling: w.struggling,
+            p_streak_days: s.current_days(today),
+            p_best_days: s.best(today),
+        },
+    ))
+}
+
+/// `YYYY-MM-DD` for a day number (inverse of `days_from_civil`).
+pub fn civil_from_days(z: i32) -> String {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    format!("{:04}-{:02}-{:02}", if m <= 2 { y + 1 } else { y }, m, d)
 }
 
 /// Records newer than `after_ms` from the event log and its rotated copy,
@@ -297,6 +423,58 @@ mod tests {
         assert_eq!(load_creds(&dir, &store), Some(c));
         assert!(!format!("{:?}", load_creds(&dir, &store)).contains("rt\""));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn struggling_follows_the_switch() {
+        let mut c = Config::default();
+        let r = Record::Struggling { at_ms: 1, from_card: true };
+        assert_eq!(to_event(&r, &c, Uuid::nil()).unwrap().kind, "struggling");
+        c.content.struggling_notice = false;
+        assert!(to_event(&r, &c, Uuid::nil()).is_none());
+    }
+
+    #[test]
+    fn partner_content_is_checked_and_named() {
+        use blockit_core::config::{Partner, PartnerRole};
+        let mum = Uuid::from_u128(7);
+        let partners = vec![Partner {
+            user_id: mum,
+            display_name: "Mum".into(),
+            role: PartnerRole::Parent,
+            paired_at_ms: 1,
+        }];
+        let q = |id, t: &str| QuoteRow { partner_id: id, text: t.into(), author: "Mum".into() };
+        let quotes = vec![q(mum, " Keep going "), q(mum, &"x".repeat(201)), q(Uuid::nil(), "gone")];
+        let v = |b: &str, c, s, e| VerseRow { partner_id: mum, book: b.into(), chapter: c, verse_start: s, verse_end: e };
+        let verses = vec![v("1CO", 10, 13, None), v("XXX", 1, 1, None), v("PSA", 151, 1, None), v("PSA", 1, 1, Some(9))];
+        let (qs, vs) = content_from_rows(&quotes, &verses, &partners);
+        assert_eq!(qs.len(), 1);
+        assert_eq!(qs[0].text, "Keep going");
+        assert_eq!(qs[0].by.as_deref(), Some("Mum"));
+        assert_eq!(vs.len(), 1);
+        assert_eq!(vs[0].key(), "1CO 10:13");
+    }
+
+    #[test]
+    fn weekly_summary_once_a_week() {
+        use blockit_core::event::Category;
+        use blockit_core::stats::{Streaks, Tally, days_from_civil};
+        let d0 = days_from_civil(2026, 12, 1);
+        let mut s = Streaks::default();
+        s.begin(d0);
+        assert!(weekly_summary(&s, d0 + 6).is_none());
+        s.tally(Tally::Block(Category::ExplicitImage), d0 + 2);
+        s.tally(Tally::Struggling, d0 + 3);
+        let (end, w) = weekly_summary(&s, d0 + 7).unwrap();
+        assert_eq!(end, d0 + 6);
+        assert_eq!(w.p_week_end, "2026-12-07");
+        assert_eq!((w.p_blocks, w.p_images, w.p_struggling, w.p_streak_days), (1, 1, 1, 7));
+        s.summary_day = Some(end);
+        assert!(weekly_summary(&s, d0 + 12).is_none());
+        assert!(weekly_summary(&s, d0 + 13).is_some());
+        assert_eq!(civil_from_days(0), "1970-01-01");
+        assert_eq!(civil_from_days(days_from_civil(2024, 2, 29)), "2024-02-29");
     }
 
     #[test]

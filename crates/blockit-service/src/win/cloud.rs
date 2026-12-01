@@ -13,6 +13,11 @@
 //!   as the service stops (so `uninstall_started` gets out before the
 //!   uninstaller deletes the data folder).
 //!
+//! - **Content** (S15): partner quotes and verse picks every 30 min (and
+//!   when the Quotes page opens), cached in the sealed config; the verse
+//!   switch and the mode are pushed when they change; the weekly summary
+//!   (counts only) goes out once a week.
+//!
 //! Idle cost: one wait per 25 s while the socket is up (its heartbeat), a
 //! check-in every 5 min; nothing at all while online features are off.
 
@@ -53,6 +58,8 @@ const RT_RETRY_MIN: Duration = Duration::from_secs(30);
 const RT_RETRY_MAX: Duration = Duration::from_secs(600);
 /// A UI request waits this long for the cloud thread.
 const UI_TIMEOUT: Duration = Duration::from_secs(30);
+/// Partner quotes and verse picks are read this often (S15).
+const CONTENT_EVERY: Duration = Duration::from_secs(30 * 60);
 
 struct Job {
     req: UiToService,
@@ -195,6 +202,10 @@ struct Worker {
     rt_next_hb: Instant,
     /// Outcomes already decided, by command id (re-ack the same answer).
     decided: HashMap<Uuid, (&'static str, String)>,
+    /// S15: next partner-content read.
+    next_content: Instant,
+    /// S15: a failed settings push (verses, mode, summary) waits until then.
+    next_push: Instant,
 }
 
 pub fn run(ctx: Arc<Ctx>) {
@@ -227,6 +238,8 @@ pub fn run(ctx: Arc<Ctx>) {
         rt_fails: 0,
         rt_next_hb: now,
         decided: HashMap::new(),
+        next_content: now,
+        next_push: now,
     };
     loop {
         let wait = w.next_wait();
@@ -368,12 +381,18 @@ impl Worker {
                     v.last_checkin_ms = Some(unix_ms());
                     v.problem = None;
                 }
-                self.mirror_partners(&c);
+                let changed = self.mirror_partners(&c);
                 if c.pending > 0 {
                     self.next_poll = now;
                 }
                 self.next_checkin = now + if pairing { PAIRING_CHECKIN } else { heartbeat };
                 self.upload_if_due(true);
+                if changed || now >= self.next_content {
+                    let _ = self.sync_content();
+                }
+                if now >= self.next_push {
+                    self.push_settings();
+                }
             }
             Err(e) => {
                 self.checkin_fails += 1;
@@ -389,7 +408,8 @@ impl Worker {
         }
     }
 
-    fn mirror_partners(&self, c: &Checkin) {
+    /// Mirror the partner list; true when it changed.
+    fn mirror_partners(&self, c: &Checkin) -> bool {
         let partners: Vec<Partner> = c
             .partners
             .iter()
@@ -409,7 +429,129 @@ impl Worker {
             if let Err(e) = self.ctx.update_config(|c| c.remote.partners = partners) {
                 slog!("couldn't store partners: {e}");
             }
+            return true;
         }
+        false
+    }
+
+    /// S15: read partner quotes and verse picks into the config cache.
+    fn sync_content(&mut self) -> Result<(), NetError> {
+        self.next_content = Instant::now() + CONTENT_EVERY;
+        let t = self.token()?;
+        let res = self
+            .client()
+            .select::<logic::QuoteRow>(
+                &t,
+                "quotes",
+                "select=partner_id,text,author&order=created_at.asc&limit=1000",
+            )
+            .and_then(|q| {
+                self.client()
+                    .select::<logic::VerseRow>(
+                        &t,
+                        "verse_picks",
+                        "select=partner_id,book,chapter,verse_start,verse_end&order=created_at.asc&limit=1000",
+                    )
+                    .map(|v| (q, v))
+            });
+        let (quotes, verses) = match res {
+            Ok(x) => x,
+            Err(e) => {
+                slog!("couldn't read partner quotes: {e}");
+                self.next_content = Instant::now() + Duration::from_secs(5 * 60);
+                return Err(e);
+            }
+        };
+        let cfg = self.ctx.config();
+        let (q, v) = logic::content_from_rows(&quotes, &verses, &cfg.remote.partners);
+        if cfg.content.partner_quotes != q || cfg.content.partner_verses != v {
+            slog!("partner quotes: {}, verses: {}", q.len(), v.len());
+            if let Err(e) = self.ctx.update_config(|c| {
+                c.content.partner_quotes = q;
+                c.content.partner_verses = v;
+            }) {
+                slog!("couldn't store partner quotes: {e}");
+            }
+        }
+        Ok(())
+    }
+
+    /// S15: tell the server the verse switch and the mode when they change,
+    /// and send the weekly summary when it's due.
+    fn push_settings(&mut self) {
+        let Some(device) = self.creds.device_id else {
+            return;
+        };
+        let cfg = self.ctx.config();
+        let mut failed = false;
+        if self.creds.verses_synced != Some(cfg.content.verses) {
+            let r = self.token().and_then(|t| {
+                self.client().patch(
+                    &t,
+                    "devices",
+                    &format!("id=eq.{device}"),
+                    &json!({ "verses_enabled": cfg.content.verses }),
+                )
+            });
+            match r {
+                Ok(()) => {
+                    self.creds.verses_synced = Some(cfg.content.verses);
+                    self.save();
+                }
+                Err(e) => {
+                    slog!("couldn't send the verse setting: {e}");
+                    failed = true;
+                }
+            }
+        }
+        let mode = serde_json::to_value(cfg.mode)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string));
+        if mode.is_some() && self.creds.mode_synced != mode {
+            let r = self.token().and_then(|t| {
+                self.client()
+                    .rpc::<Value>(&t, "device_set_mode", json!({ "p_mode": mode }))
+            });
+            match r {
+                Ok(_) => {
+                    self.creds.mode_synced = mode;
+                    self.save();
+                }
+                Err(e) => {
+                    slog!("couldn't send the mode: {e}");
+                    failed = true;
+                }
+            }
+        }
+        if let Some((end, summary)) = self.ctx.summary_due() {
+            if !cfg.reporting.weekly_summary || cfg.remote.partners.is_empty() {
+                self.ctx.summary_sent(end);
+            } else {
+                let r = self.token().and_then(|t| {
+                    self.client().rpc::<Value>(
+                        &t,
+                        "device_weekly_summary",
+                        serde_json::to_value(&summary).unwrap_or(Value::Null),
+                    )
+                });
+                match r {
+                    Ok(_) => {
+                        slog!("weekly summary sent");
+                        self.ctx.summary_sent(end);
+                    }
+                    Err(e) => {
+                        slog!("couldn't send the weekly summary: {e}");
+                        failed = true;
+                    }
+                }
+            }
+        }
+        self.next_push = Instant::now()
+            + if failed {
+                Duration::from_secs(30 * 60)
+            } else {
+                Duration::ZERO
+            };
     }
 
     fn log_path(&self) -> std::path::PathBuf {
@@ -639,6 +781,14 @@ impl Worker {
                 }
             }
             UiToService::GetRemote => ServiceToUi::Remote(view(&self.ctx)),
+            UiToService::RefreshContent => {
+                if self.online()
+                    && let Err(e) = self.sync_content()
+                {
+                    return net_err(&e);
+                }
+                ServiceToUi::Content(Box::new(self.ctx.config().content))
+            }
             _ => offline_err("Not an online request."),
         }
     }
@@ -678,6 +828,9 @@ impl Worker {
             key_seed: b64_encode(&seed[..]),
             event_cursor_ms: now_ms,
             lost: false,
+            verses_synced: None,
+            // Registered with the mode in force.
+            mode_synced: None,
         };
         self.save();
         self.session = Some((
@@ -704,6 +857,7 @@ impl Worker {
             Err(e) => return net_err(&e),
         };
         self.creds.device_id = Some(id);
+        self.creds.mode_synced = mode.as_str().map(str::to_string);
         self.save();
         let user = tokens.user.id;
         let key_id = key.key_id();

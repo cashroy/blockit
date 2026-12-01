@@ -84,6 +84,10 @@ struct State {
     paused_until_ms: Option<i64>,
     ui_conns: u32,
     recall: RecallStore,
+    /// S15: streak + daily counts.
+    stats: crate::state::StatsStore,
+    /// S15: quotes for the "I'm struggling" screen.
+    picker: blockit_core::quotes::Picker,
     events: EventLog,
     slots: BTreeMap<u32, Slot>,
     next_conn: u64,
@@ -147,6 +151,15 @@ impl Ctx {
                 paused_until_ms: None,
                 ui_conns: 0,
                 recall: RecallStore::load(data.join("recall.json")),
+                stats: {
+                    let mut s = crate::state::StatsStore::load(data.join("stats.json"));
+                    if s.streaks.start_day.is_none() {
+                        s.streaks.begin(crate::win::svc::local_day());
+                        let _ = s.save();
+                    }
+                    s
+                },
+                picker: blockit_core::quotes::Picker::new(),
                 events: EventLog {
                     path: data.join("events.jsonl"),
                     max_bytes: 1024 * 1024,
@@ -175,6 +188,20 @@ impl Ctx {
 
     pub fn record(&self, r: &Record) {
         self.lock().record(r);
+    }
+
+    /// S15: a weekly summary to send, if due.
+    pub fn summary_due(&self) -> Option<(i32, crate::cloud::WeeklySummary)> {
+        self.lock().summary_due()
+    }
+
+    /// S15: the summary up to `end_day` reached the server.
+    pub fn summary_sent(&self, end_day: i32) {
+        let mut st = self.lock();
+        st.stats.streaks.summary_day = Some(end_day);
+        if let Err(e) = st.stats.save() {
+            slog!("stats.json: {e}");
+        }
     }
 
     /// A copy of the config in force.
@@ -300,7 +327,7 @@ impl Ctx {
     /// May the uninstall/update controls stop us (S11)? A valid approval
     /// ticket, or no password set yet. Refusals are logged.
     pub fn uninstall_allowed(&self) -> bool {
-        let st = self.lock();
+        let mut st = self.lock();
         let loaded = if st.config_unreadable {
             Err("unreadable".to_string())
         } else {
@@ -322,10 +349,50 @@ impl Ctx {
 }
 
 impl State {
-    fn record(&self, r: &Record) {
+    fn record(&mut self, r: &Record) {
         if let Err(e) = self.events.append(r) {
             slog!("event log: {e}");
         }
+        if let Some(t) = crate::state::StatsStore::tally_of(r) {
+            if self.stats.streaks.tally(t, crate::win::svc::local_day()) {
+                slog!("streak reset (a site or text block)");
+            }
+            if let Err(e) = self.stats.save() {
+                slog!("stats.json: {e}");
+            }
+        }
+    }
+
+    /// S15: requests the service answers from its own state.
+    fn local_reply(&mut self, req: &UiToService) -> ServiceToUi {
+        match req {
+            UiToService::GetStats => {
+                let today = crate::win::svc::local_day();
+                let s = &self.stats.streaks;
+                ServiceToUi::Stats(Box::new(blockit_core::ipc::StatsView {
+                    streak_days: s.current_days(today),
+                    best_days: s.best(today),
+                    since_day: s.start_day,
+                    today_day: today,
+                    today: s.sum(today, 1),
+                    week: s.sum(today, 7),
+                    month: s.sum(today, 30),
+                    days: s.series(today, 14),
+                    recall: self.recall.counts.clone(),
+                }))
+            }
+            _ => ServiceToUi::Quote {
+                quote: self
+                    .picker
+                    .pick(&self.config.content, blockit_core::quotes::seed()),
+            },
+        }
+    }
+
+    /// S15: the weekly partner summary, if one is due (the cloud thread
+    /// sends it and then calls [`Ctx::summary_sent`]).
+    fn summary_due(&self) -> Option<(i32, crate::cloud::WeeklySummary)> {
+        crate::cloud::weekly_summary(&self.stats.streaks, crate::win::svc::local_day())
     }
 
     fn agent_pipes(&self) -> Vec<Arc<Pipe>> {
@@ -908,7 +975,15 @@ fn ui_request(ctx: &Ctx, conn: &mut UiConn, req: UiToService) -> ServiceToUi {
     for r in &out.records {
         st.record(r);
     }
-    let mut reply = out.reply.unwrap_or(ServiceToUi::Ok);
+    let mut reply = match out.local.take() {
+        Some(l) => st.local_reply(&l),
+        None => out.reply.unwrap_or(ServiceToUi::Ok),
+    };
+    if out.records.iter().any(|r| matches!(r, Record::Struggling { .. })) {
+        slog!("\"I'm struggling\" pressed");
+        ctx.cloud.flush_now.store(true, std::sync::atomic::Ordering::Relaxed);
+        ctx.cloud_wake.set();
+    }
     if let Some(t) = &out.uninstall {
         match crate::gate::write_ticket(&ctx.data, &Dpapi, t) {
             Ok(()) => slog!(

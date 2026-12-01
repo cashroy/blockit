@@ -209,11 +209,14 @@ dependencies = [
 name = "blockit-app"
 version = "0.1.0"
 dependencies = [
+ "blockit-cloud",
  "blockit-core",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "windows",
+ "zeroize",
 ]
 
 [[package]]
@@ -242,6 +245,7 @@ name = "blockit-core"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "miniz_oxide 0.8.9",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

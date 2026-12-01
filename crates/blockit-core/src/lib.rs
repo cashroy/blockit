@@ -4,12 +4,14 @@
 //! - [`ipc`]: messages exchanged over the named pipe between service, agent and UI.
 //! - [`crypto`]: Argon2id password hashing.
 //! - `dpapi` (Windows): DPAPI sealing of the service's config file.
+//! - [`bible`] / [`quotes`]: the WEB pack reader and the card's quote picker (S15).
 //! - [`event`]: detection categories and block events (what may leave the device).
 //! - `pipe` (Windows): the named-pipe transport for [`ipc`] (overlapped I/O,
 //!   ACL, peer process checks).
 //! - [`platform`]: OS-specific traits (capture, overlay, OCR, secret storage).
 //!   Windows implements them first; macOS plugs in a second backend later.
 
+pub mod bible;
 pub mod config;
 pub mod crypto;
 #[cfg(windows)]
@@ -19,6 +21,7 @@ pub mod ipc;
 #[cfg(windows)]
 pub mod pipe;
 pub mod platform;
+pub mod quotes;
 pub mod stats;
 
 /// Version of this build, shared by all crates in the workspace.

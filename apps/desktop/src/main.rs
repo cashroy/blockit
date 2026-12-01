@@ -1,5 +1,6 @@
-//! block it. app: password-gated settings (S9). Later: stats, streaks,
-//! account (S12–S15).
+//! block it. app: password-gated settings (S9), first-run setup with the
+//! sign-in + pairing QR screen, stats and streaks, quotes and Bible
+//! verses, and the "I'm struggling" support screen (S15).
 //!
 //! It's a plain window over `ui/` (HTML/CSS/JS in the house style). It has
 //! no tray icon, no autostart and no background work: closing the window
@@ -8,6 +9,10 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod account;
+#[cfg(windows)]
+mod content;
 #[cfg(windows)]
 mod link;
 
@@ -81,6 +86,14 @@ fn launched_for_uninstall() -> bool {
     std::env::args().skip(1).any(|a| a == "--uninstall")
 }
 
+/// S15: started by a block card's "I'm struggling" button: open straight
+/// on the support screen (no password).
+#[cfg(windows)]
+#[tauri::command]
+fn launched_for_struggling() -> bool {
+    std::env::args().skip(1).any(|a| a == "--struggling")
+}
+
 /// Start the installer's uninstall (the service approved it a moment ago)
 /// and close, so the app's own files aren't in use.
 ///
@@ -146,7 +159,16 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             service,
             run_uninstaller,
-            launched_for_uninstall
+            launched_for_uninstall,
+            launched_for_struggling,
+            account::account_pair,
+            account::account_sign_up,
+            account::google_pair,
+            account::computer_name,
+            content::bible_books,
+            content::bible_chapter,
+            content::suggested_verses,
+            content::verse_text
         ])
         .run(tauri::generate_context!());
     if let Err(e) = r {

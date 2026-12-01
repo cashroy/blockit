@@ -3,8 +3,12 @@
 //! `win::run`.
 //!
 //! Rules:
-//! - Nothing but status works until a password exists; then
-//!   `SetupPassword` (only while none is set) unlocks the connection.
+//! - Before a password exists (a fresh install: first-run setup, S15) the
+//!   app may read and change settings and turn online features on;
+//!   `SetupPassword` (only while none is set) ends that. An unreadable
+//!   stored config never counts as a fresh install.
+//! - Stats, "I'm struggling", quotes and the Bible-verse switch work while
+//!   locked (S15: the owner wanted verses outside the password).
 //! - Config, pause and password changes need an **unlocked** connection.
 //!   A connection relocks after [`UI_IDLE_LOCK_SECS`] without a request,
 //!   on `Lock`, and when it closes.
@@ -74,6 +78,9 @@ pub struct Outcome {
     /// S13: the checks passed; the online request goes to the cloud thread
     /// (network, outside the state lock), which writes the reply.
     pub remote: Option<Box<UiToService>>,
+    /// S15: answered by the service from its own state (stats, the quote
+    /// picker): `GetStats`, `Struggling`, `NextQuote`.
+    pub local: Option<Box<UiToService>>,
 }
 
 fn err(code: UiErrorCode, message: impl Into<String>) -> Outcome {
@@ -121,6 +128,10 @@ pub fn changed_sections(a: &Config, b: &Config) -> Vec<String> {
     check("performance", a.performance == b.performance);
     check("protection", a.protection == b.protection);
     check("reporting", a.reporting == b.reporting);
+    check("quotes", a.content.own_quotes == b.content.own_quotes);
+    check("verses", a.content.own_verses == b.content.own_verses && a.content.verses == b.content.verses);
+    check("struggling", a.content.struggling_notice == b.content.struggling_notice);
+    v.dedup();
     v
 }
 
@@ -301,14 +312,50 @@ pub fn handle(req: UiToService, conn: &mut UiConn, st: &mut UiState<'_>) -> Outc
             remote: Some(Box::new(req)),
             ..Outcome::default()
         },
-        // Everything below needs an unlocked connection.
-        _ if !password_set => err(UiErrorCode::Locked, "Set up a password first."),
-        _ if !conn.unlocked => err(UiErrorCode::Locked, "Settings are locked."),
+        UiToService::GetStats | UiToService::NextQuote => Outcome {
+            local: Some(Box::new(req)),
+            ..Outcome::default()
+        },
+        UiToService::Struggling { from_card } => Outcome {
+            local: Some(Box::new(req)),
+            records: vec![Record::Struggling {
+                at_ms: st.now_ms,
+                from_card,
+            }],
+            ..Outcome::default()
+        },
+        UiToService::GetContent => reply(ServiceToUi::Content(Box::new(st.config.content.clone()))),
+        UiToService::SetVerses { on } => {
+            if st.config_unreadable {
+                return err(UiErrorCode::Internal, "The stored settings can't be read.");
+            }
+            if st.config.content.verses == on {
+                return reply(ServiceToUi::Ok);
+            }
+            let mut c = st.config.clone();
+            c.content.verses = on;
+            Outcome {
+                reply: Some(ServiceToUi::Ok),
+                new_config: Some(Box::new(c)),
+                records: vec![Record::SettingsChanged {
+                    at_ms: st.now_ms,
+                    sections: vec!["verses".into()],
+                }],
+                ..Outcome::default()
+            }
+        }
+        // Everything below needs an unlocked connection, or a fresh
+        // install with no password yet (first-run setup).
+        _ if password_set && !conn.unlocked => err(UiErrorCode::Locked, "Settings are locked."),
         UiToService::GetConfig => reply(ServiceToUi::Config(Box::new(st.config.without_secrets()))),
         UiToService::SetConfig(c) => {
             let mut c = *c;
             c.security = st.config.security.clone();
             c.remote = st.config.remote.clone();
+            // Synced from partners, and the verse switch has its own request.
+            c.content.partner_quotes = st.config.content.partner_quotes.clone();
+            c.content.partner_verses = st.config.content.partner_verses.clone();
+            c.content.verses = st.config.content.verses;
             c.normalize();
             if let Err(e) = c.validate() {
                 return err(UiErrorCode::InvalidConfig, e.to_string());
@@ -358,6 +405,7 @@ pub fn handle(req: UiToService, conn: &mut UiConn, st: &mut UiState<'_>) -> Outc
         UiToService::EnableRemote { .. }
         | UiToService::DisableRemote
         | UiToService::CreatePairingCode
+        | UiToService::RefreshContent
         | UiToService::RemovePartner { .. } => Outcome {
             remote: Some(Box::new(req)),
             ..Outcome::default()
@@ -433,10 +481,16 @@ mod tests {
     fn first_run_then_setup_is_refused() {
         let mut w = World::new();
         let mut c = UiConn::new(w.now);
-        assert_eq!(
-            code(&w.run(&mut c, UiToService::GetConfig)),
-            Some(UiErrorCode::Locked)
-        );
+        // S15: a fresh install can be set up before the password.
+        assert!(matches!(
+            w.run(&mut c, UiToService::GetConfig).reply,
+            Some(ServiceToUi::Config(_))
+        ));
+        let mut parent = Config::default_for(blockit_core::config::Mode::Parent);
+        parent.security.password_hash = Some("$argon2id$sneaky".into());
+        w.run(&mut c, UiToService::SetConfig(Box::new(parent)));
+        assert_eq!(w.config.mode, blockit_core::config::Mode::Parent);
+        assert_eq!(w.config.security.password_hash, None, "hash can't be set this way");
         let o = w.run(
             &mut c,
             UiToService::SetupPassword {
@@ -460,6 +514,43 @@ mod tests {
             Some(ServiceToUi::Config(cfg)) => assert_eq!(cfg.security.password_hash, None),
             r => panic!("{r:?}"),
         }
+    }
+
+    #[test]
+    fn locked_requests_s15() {
+        let mut w = World::new();
+        let mut c = setup(&mut w);
+        let mut other = UiConn::new(w.now);
+        // Verses: no password needed, logged as a settings change.
+        let o = w.run(&mut other, UiToService::SetVerses { on: true });
+        assert_eq!(o.reply, Some(ServiceToUi::Ok));
+        assert!(w.config.content.verses);
+        assert!(matches!(&o.records[0], Record::SettingsChanged { sections, .. } if sections == &["verses"]));
+        // Struggling: recorded, answered by the service.
+        let o = w.run(&mut other, UiToService::Struggling { from_card: true });
+        assert!(o.local.is_some());
+        assert!(matches!(o.records[0], Record::Struggling { from_card: true, .. }));
+        assert!(w.run(&mut other, UiToService::GetStats).local.is_some());
+        // The app can't drop synced partner quotes or flip verses via SetConfig.
+        w.config.content.partner_quotes.push(blockit_core::config::Quote {
+            text: "Hi".into(),
+            author: "Mum".into(),
+            by: Some("Mum".into()),
+        });
+        let mut cfg = w.config.without_secrets();
+        cfg.content.partner_quotes.clear();
+        cfg.content.verses = false;
+        cfg.content.own_quotes.push(blockit_core::config::Quote {
+            text: "Mine".into(),
+            author: String::new(),
+            by: None,
+        });
+        let o = w.run(&mut c, UiToService::SetConfig(Box::new(cfg)));
+        assert!(matches!(&o.records[0], Record::SettingsChanged { sections, .. } if sections == &["quotes"]));
+        assert_eq!(w.config.content.partner_quotes.len(), 1);
+        assert!(w.config.content.verses);
+        // Settings stay locked for the other connection.
+        assert_eq!(code(&w.run(&mut other, UiToService::GetConfig)), Some(UiErrorCode::Locked));
     }
 
     #[test]

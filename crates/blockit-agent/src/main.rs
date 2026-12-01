@@ -79,6 +79,7 @@ pub(crate) fn log_event(e: &OverlayEvent) {
     match e {
         OverlayEvent::Closed(_) => eprintln!("[{ms}] closed (tab or window)"),
         OverlayEvent::UnblockRequested(_) => eprintln!("[{ms}] unblock requested"),
+        OverlayEvent::Struggling(_) => eprintln!("[{ms}] \"I'm struggling\" pressed on a card"),
         OverlayEvent::WindowGone(_) => eprintln!("[{ms}] covered window closed"),
     }
 }

@@ -432,6 +432,7 @@ impl WideZ for std::ffi::OsStr {
 enum Button {
     Close,
     Unblock,
+    Struggling,
 }
 
 /// One covered window.
@@ -716,6 +717,7 @@ impl WinOverlay {
                         }
                     }
                     Some(Button::Unblock) => self.events.push(OverlayEvent::UnblockRequested(id)),
+                    Some(Button::Struggling) => self.events.push(OverlayEvent::Struggling(id)),
                     None => {}
                 }
             } else if self.entries[idx].hover != over {
@@ -946,6 +948,26 @@ fn render_card(g: &Gfx, e: &mut Entry, dpi: u32, frame_w: i32) -> PlatformResult
             g.layout("Ask to unblock", 17.0, 800, inner, 1.0, -0.01)?,
         ));
     }
+    if e.text.show_struggling {
+        labels.push((
+            Button::Struggling,
+            g.layout("I'm struggling", 17.0, 800, inner, 1.0, -0.01)?,
+        ));
+    }
+    // S15: the quote, with a red rule on its left and the attribution under it.
+    const Q_INDENT: f32 = 18.0;
+    let quote = match &e.text.quote {
+        Some(q) => {
+            let text = g.layout(&format!("\u{201C}{}\u{201D}", q.text), 17.0, 500, inner - Q_INDENT, 1.5, 0.0)?;
+            let by = if q.attribution.is_empty() {
+                None
+            } else {
+                Some(g.layout(&format!("\u{2014} {}", q.attribution), 14.0, 700, inner - Q_INDENT, 1.3, 0.0)?)
+            };
+            Some((text, by))
+        }
+        None => None,
+    };
 
     let mb = metrics(&brand);
     let mh = metrics(&heading);
@@ -972,6 +994,13 @@ fn render_card(g: &Gfx, e: &mut Entry, dpi: u32, frame_w: i32) -> PlatformResult
     y += mh.height + 10.0;
     let y_body = y;
     y += mbody.height + 24.0;
+    let y_quote = y;
+    let quote_h = quote.as_ref().map_or(0.0, |(t, by)| {
+        metrics(t).height + by.as_ref().map_or(0.0, |b| 6.0 + metrics(b).height)
+    });
+    if quote.is_some() {
+        y += quote_h + 24.0;
+    }
     let y_btn = y;
     y += btn_block + PAD;
     let card_h = y;
@@ -1126,6 +1155,22 @@ fn render_card(g: &Gfx, e: &mut Entry, dpi: u32, frame_w: i32) -> PlatformResult
                 D2D1_DRAW_TEXT_OPTIONS_NONE,
             );
             rt.DrawTextLayout(v(PAD, y_body), &body, &soft, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            if let Some((qt, by)) = &quote {
+                rt.FillRectangle(
+                    &D2D_RECT_F {
+                        left: PAD,
+                        top: y_quote + 2.0,
+                        right: PAD + 2.0,
+                        bottom: y_quote + quote_h - 2.0,
+                    },
+                    &red,
+                );
+                rt.DrawTextLayout(v(PAD + Q_INDENT, y_quote), qt, &ink, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                if let Some(b) = by {
+                    let yb = y_quote + metrics(qt).height + 6.0;
+                    rt.DrawTextLayout(v(PAD + Q_INDENT, yb), b, &soft, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                }
+            }
 
             for ((b, r), (_, label)) in btn_rects.iter().zip(&labels) {
                 let hover = e.hover == Some(*b);

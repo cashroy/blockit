@@ -13,7 +13,8 @@
 
 use crate::config::{Config, Strictness};
 use crate::event::BlockEvent;
-use crate::stats::RecallCounts;
+use crate::quotes::CardQuote;
+use crate::stats::{DayCounts, RecallCounts};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
 use thiserror::Error;
@@ -22,7 +23,9 @@ use thiserror::Error;
 /// 3 (S9): settings UI (unlock state in [`Status`], more error codes).
 /// 4 (S11): uninstall approval ([`UiToService::ApproveUninstall`]).
 /// 5 (S13): online features (registration, pairing code, partners).
-pub const PROTOCOL_VERSION: u32 = 5;
+/// 6 (S15): stats, quotes, "I'm struggling", the verse switch, first-run
+/// setup before a password exists.
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// The service's pipe.
 pub const PIPE_NAME: &str = r"\\.\pipe\blockit";
@@ -190,6 +193,27 @@ pub enum UiToService {
     RemovePartner {
         partner_id: uuid::Uuid,
     },
+    /// S15 (works while locked): streak, counts, recall.
+    GetStats,
+    /// S15 (works while locked): "I'm struggling" was pressed (`from_card`:
+    /// on a block card). Counted, told to partners when the owner allows it,
+    /// answered with a quote.
+    Struggling {
+        #[serde(default)]
+        from_card: bool,
+    },
+    /// S15 (works while locked): another quote for the support screen.
+    NextQuote,
+    /// S15 (works while locked): Bible verses on or off. A setup choice the
+    /// owner wanted outside the password.
+    SetVerses {
+        on: bool,
+    },
+    /// S15 (works while locked): the content a partner synced, now (the
+    /// Quotes page asks when it opens). Answered with the config's content.
+    GetContent,
+    /// S15, unlocked: fetch partner quotes and verse picks from the server now.
+    RefreshContent,
 }
 
 /// Online state for the settings app (S13).
@@ -243,10 +267,36 @@ pub enum ServiceToUi {
         code: String,
         expires_at_ms: i64,
     },
+    /// S15.
+    Stats(Box<StatsView>),
+    /// S15: `None` only if there is nothing at all to show.
+    Quote {
+        quote: Option<CardQuote>,
+    },
+    /// S15: the content section (own + synced quotes and verses).
+    Content(Box<crate::config::Content>),
     Error {
         code: UiErrorCode,
         message: String,
     },
+}
+
+/// S15: what the Stats page shows. Counts only.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StatsView {
+    /// Whole days since the last block of an adult site or explicit text.
+    pub streak_days: u32,
+    pub best_days: u32,
+    /// Counting since (local day number, days since 1970).
+    pub since_day: Option<i32>,
+    pub today_day: i32,
+    pub today: DayCounts,
+    pub week: DayCounts,
+    pub month: DayCounts,
+    /// The last 14 days, oldest first: (local day, counts).
+    pub days: Vec<(i32, DayCounts)>,
+    /// In-use pixel recall (S6).
+    pub recall: RecallCounts,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

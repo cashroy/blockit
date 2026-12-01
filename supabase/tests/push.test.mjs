@@ -154,3 +154,13 @@ test('push-send drains the outbox: one message per partner phone, gone subscript
   assert.equal(sentence(alertText('uninstall_started', null)), 'block it. was uninstalled.');
   assert.equal(sentence(alertText('uninstall_refused', null)), 'Someone tried to uninstall block it.');
 });
+
+test('S15 push texts: struggling and weekly summary say counts only', async () => {
+  const { message, summaryText } = await import('../functions/push-send/handler.ts');
+  const base = { outbox_id: 1, device_id: 'd', device_name: "Sam's PC", mode: 'self', event_kind: null, sub_id: 's', endpoint: 'e', p256dh: 'p', auth: 'a' };
+  assert.equal(message({ ...base, kind: 'struggling', detail: null }).body, 'They pressed “I’m struggling”. A kind message could help.');
+  assert.equal(summaryText('blocks=3,streak=12,struggling=1'), 'Weekly summary: 3 blocks this week, a 12 day streak, “I’m struggling” 1 time.');
+  assert.equal(summaryText('blocks=1,streak=0,struggling=0'), 'Weekly summary: 1 block this week, a 0 day streak.');
+  assert.equal(summaryText('blocks=<script>,streak=2'), 'Weekly summary: 0 blocks this week, a 2 day streak.');
+  assert.equal(message({ ...base, kind: 'summary', detail: 'blocks=2,streak=5' }).title, "Sam's PC");
+});

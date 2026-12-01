@@ -13,7 +13,7 @@ export type Row = {
   device_id: string;
   device_name: string;
   mode: string;
-  kind: 'request' | 'alert';
+  kind: 'request' | 'alert' | 'struggling' | 'summary';
   event_kind: string | null;
   detail: string | null;
   sub_id: string;
@@ -58,6 +58,19 @@ export function alertText(kind: string | null, detail: string | null): string {
   }
 }
 
+// S15 weekly summary: "blocks=3,streak=12,struggling=1" -> one sentence.
+export function summaryText(detail: string | null): string {
+  const v: Record<string, number> = {};
+  for (const kv of words(detail)) {
+    const [k, n] = kv.split('=');
+    if (k && /^\d{1,7}$/.test(n ?? '')) v[k] = Number(n);
+  }
+  const n = (x: number | undefined, one: string, many: string) => `${x ?? 0} ${(x ?? 0) === 1 ? one : many}`;
+  const parts = [`${n(v.blocks, 'block', 'blocks')} this week`, `a ${n(v.streak, 'day', 'day')} streak`];
+  if (v.struggling) parts.push(`“I’m struggling” ${n(v.struggling, 'time', 'times')}`);
+  return `Weekly summary: ${parts.join(', ')}.`;
+}
+
 // Capital first letter and one full stop; "block it." always stays lowercase.
 export function sentence(t: string): string {
   const s = t.startsWith('block it.') ? t : t.charAt(0).toUpperCase() + t.slice(1);
@@ -68,6 +81,13 @@ export function message(r: Row) {
   const url = `/app/#/d/${r.device_id}`;
   if (r.kind === 'request') {
     return { title: r.device_name, body: 'Asking to unblock something.', url, tag: `req-${r.device_id}` };
+  }
+  if (r.kind === 'struggling') {
+    // S15: they pressed "I'm struggling" (nothing else is known or sent).
+    return { title: r.device_name, body: 'They pressed “I’m struggling”. A kind message could help.', url, tag: `struggling-${r.device_id}` };
+  }
+  if (r.kind === 'summary') {
+    return { title: r.device_name, body: summaryText(r.detail), url, tag: `summary-${r.device_id}` };
   }
   // The phone already shows "block it." as the sender: title = PC name.
   return { title: r.device_name, body: sentence(alertText(r.event_kind, r.detail)), url, tag: `alert-${r.device_id}` };

@@ -1,0 +1,248 @@
+# block it. built-in quote pack (S15). One quote per line: text|author.
+# An empty author = one of our own lines (shown without a name).
+# Short (at most 200 chars), encouraging, no religious or political slant.
+# Attributed lines are public domain or short, clearly attributed quotations.
+First say to yourself what you would be; and then do what you have to do.|Epictetus
+No man is free who is not master of himself.|Epictetus
+Make the best use of what is in your power, and take the rest as it happens.|Epictetus
+Difficulties are things that show what men are.|Epictetus
+He is a wise man who does not grieve for the things which he has not, but rejoices for those which he has.|Epictetus
+We suffer more often in imagination than in reality.|Seneca
+As long as you live, keep learning how to live.|Seneca
+While we wait for life, life passes.|Seneca
+No man was ever wise by chance.|Seneca
+Begin at once to live.|Seneca
+If a man knows not to which port he sails, no wind is favorable.|Seneca
+Waste no more time arguing about what a good man should be. Be one.|Marcus Aurelius
+The best revenge is to be unlike him who performed the injury.|Marcus Aurelius
+Very little is needed to make a happy life.|Marcus Aurelius
+The soul becomes dyed with the colour of its thoughts.|Marcus Aurelius
+The journey of a thousand miles begins with one step.|Lao Tzu
+He who conquers others is strong; he who conquers himself is mighty.|Lao Tzu
+Knowing others is intelligence; knowing yourself is true wisdom.|Lao Tzu
+Fall seven times, stand up eight.|Japanese proverb
+Be not afraid of going slowly; be afraid only of standing still.|Chinese proverb
+A smooth sea never made a skilled sailor.|English proverb
+This too shall pass.|Persian adage
+Slow and steady wins the race.|Aesop
+No act of kindness, no matter how small, is ever wasted.|Aesop
+Do what you can, with what you have, where you are.|Theodore Roosevelt
+Our greatest glory is not in never falling, but in rising every time we fall.|Oliver Goldsmith
+Habit is habit, and not to be flung out of the window by any man, but coaxed downstairs a step at a time.|Mark Twain
+Courage is resistance to fear, mastery of fear, not absence of fear.|Mark Twain
+The best way to cheer yourself up is to try to cheer somebody else up.|Mark Twain
+Hope is the thing with feathers that perches in the soul.|Emily Dickinson
+Nothing is impossible to a willing heart.|John Heywood
+Well done is better than well said.|Benjamin Franklin
+Energy and persistence conquer all things.|Benjamin Franklin
+Little strokes fell great oaks.|Benjamin Franklin
+Lost time is never found again.|Benjamin Franklin
+He that can have patience can have what he will.|Benjamin Franklin
+Patience and fortitude conquer all things.|Ralph Waldo Emerson
+Finish each day and be done with it.|Ralph Waldo Emerson
+Tomorrow is a new day; begin it well and serenely.|Ralph Waldo Emerson
+If one advances confidently in the direction of his dreams, he will meet with a success unexpected in common hours.|Henry David Thoreau
+It is not enough to be industrious; so are the ants. What are you industrious about?|Henry David Thoreau
+Always bear in mind that your own resolution to succeed is more important than any other one thing.|Abraham Lincoln
+Start where you are. Use what you have. Do what you can.|Arthur Ashe
+Action may not always bring happiness, but there is no happiness without action.|Benjamin Disraeli
+Knowing is not enough; we must apply. Willing is not enough; we must do.|Johann Wolfgang von Goethe
+You must do the thing you think you cannot do.|Eleanor Roosevelt
+With the new day comes new strength and new thoughts.|Eleanor Roosevelt
+Ever tried. Ever failed. No matter. Try again. Fail again. Fail better.|Samuel Beckett
+Life is like riding a bicycle. To keep your balance you must keep moving.|Albert Einstein
+Never give in, never give in, never, never, never.|Winston Churchill
+I am not afraid of storms, for I am learning how to sail my ship.|Louisa May Alcott
+Have patience with all things, but first of all with yourself.|Francis de Sales
+Strength does not come from physical capacity. It comes from an indomitable will.|Mahatma Gandhi
+The weak can never forgive. Forgiveness is the attribute of the strong.|Mahatma Gandhi
+The first and best victory is to conquer self.|Plato
+Be kind, for everyone you meet is fighting a hard battle.|Ian Maclaren
+We are all in the gutter, but some of us are looking at the stars.|Oscar Wilde
+To live is the rarest thing in the world. Most people exist, that is all.|Oscar Wilde
+Experience is simply the name we give our mistakes.|Oscar Wilde
+Fortune favours the brave.|Terence
+Where there is life, there is hope.|Cicero
+A friend is one who knows you and loves you just the same.|Elbert Hubbard
+There is no failure except in no longer trying.|Elbert Hubbard
+The best preparation for tomorrow is doing your best today.|H. Jackson Brown Jr.
+Tough times never last, but tough people do.|Robert H. Schuller
+It is not the mountain we conquer, but ourselves.|Edmund Hillary
+I can be changed by what happens to me. But I refuse to be reduced by it.|Maya Angelou
+You may encounter many defeats, but you must not be defeated.|Maya Angelou
+Nothing will work unless you do.|Maya Angelou
+Rock bottom became the solid foundation on which I rebuilt my life.|J. K. Rowling
+Small deeds done are better than great deeds planned.|Peter Marshall
+Discipline is the bridge between goals and accomplishment.|Jim Rohn
+We must all suffer one of two things: the pain of discipline or the pain of regret.|Jim Rohn
+Motivation is what gets you started. Habit is what keeps you going.|Jim Ryun
+Success is the sum of small efforts, repeated day in and day out.|Robert Collier
+Courage doesn't always roar. Sometimes courage is the quiet voice at the end of the day saying, "I will try again tomorrow."|Mary Anne Radmacher
+Turn your wounds into wisdom.|Oprah Winfrey
+Breathe. Let go. And remind yourself that this very moment is the only one you know you have for sure.|Oprah Winfrey
+Feelings come and go like clouds in a windy sky. Conscious breathing is my anchor.|Thich Nhat Hanh
+Nobody can go back and start a new beginning, but anyone can start today and make a new ending.|Maria Robinson
+Do not let what you cannot do interfere with what you can do.|John Wooden
+It's not whether you get knocked down, it's whether you get up.|Vince Lombardi
+The harder the conflict, the more glorious the triumph.|Thomas Paine
+Perseverance is not a long race; it is many short races one after the other.|Walter Elliot
+Out of difficulties grow miracles.|Jean de La Bruyère
+Adversity is the first path to truth.|Lord Byron
+Not everything that is faced can be changed, but nothing can be changed until it is faced.|James Baldwin
+Do not be embarrassed by your failures; learn from them and start again.|Richard Branson
+Our deepest fears are like dragons guarding our deepest treasure.|Rainer Maria Rilke
+Life shrinks or expands in proportion to one's courage.|Anaïs Nin
+The bravest thing you can do when you are not brave is to profess courage and act accordingly.|Corra Harris
+A man is literally what he thinks, his character being the complete sum of all his thoughts.|James Allen
+Calmness of mind is one of the beautiful jewels of wisdom.|James Allen
+Self-control is the chief element in self-respect, and self-respect is the chief element in courage.|Thucydides
+He who has a why to live can bear almost any how.|Friedrich Nietzsche
+I am the master of my fate, I am the captain of my soul.|William Ernest Henley
+Nothing in the world can take the place of persistence.|Calvin Coolidge
+Rivers know this: there is no hurry. We shall get there some day.|A. A. Milne
+What you get by achieving your goals is not as important as what you become by achieving your goals.|Zig Ziglar
+You don't have to be great to start, but you have to start to be great.|Zig Ziglar
+If you can't fly then run, if you can't run then walk, if you can't walk then crawl, but whatever you do you have to keep moving forward.|Martin Luther King Jr.
+Darkness cannot drive out darkness; only light can do that.|Martin Luther King Jr.
+We are what we repeatedly do. Excellence, then, is not an act, but a habit.|Will Durant
+Don't measure yourself by what you have accomplished, but by what you should have accomplished with your ability.|John Wooden
+The secret of change is to focus all of your energy not on fighting the old, but on building the new.|Dan Millman
+An urge is a wave. You don't have to fight it; you only have to ride it until it passes.|
+This feeling is loud, but it is not in charge.|
+You closed it. That's the whole job right now.|
+Urges peak and fade, usually within minutes. Give it ten.|
+One good decision, then the next one.|
+You are not your urges. You are the one who chooses.|
+Stand up. Get a glass of water. Let the moment pass.|
+Step away from the screen for two minutes. It's enough.|
+Breathe in for four, hold for four, out for six. Twice.|
+The version of you tomorrow will thank you for tonight.|
+Every time you walk away, it gets a little easier.|
+Text someone you trust. You don't have to explain much.|
+Tired, bored, lonely or stressed? Name it. It loses power.|
+Nothing on this page is worth what it would cost you.|
+You've done hard things before. This is one more.|
+Slips don't erase progress. Keep going.|
+Go for a short walk. Your mind will thank you.|
+Change the room, change the moment.|
+A cold splash of water on your face works better than you'd think.|
+Put the phone in another room for a while.|
+Strong isn't never feeling it. Strong is choosing anyway.|
+Small wins count. This is one.|
+You're building something better, one choice at a time.|
+Close it, breathe, and do the next good thing.|
+Be patient with yourself. Change takes practice.|
+You're not starting over. You're starting from experience.|
+Right now, choose the thing that respects you.|
+What would the person you want to be do next?|
+Bored? Do something with your hands for ten minutes.|
+Hungry, angry, lonely, tired: check in with yourself.|
+Late at night, urges get louder. Sleep is a good answer.|
+You don't owe this moment anything.|
+Your attention is valuable. Spend it on what you love.|
+Real connection beats anything on a screen.|
+You deserve a mind that feels clear.|
+This is a moment, not a verdict.|
+Progress, not perfection.|
+One day at a time is plenty.|
+You can feel the pull and still say no.|
+Say it out loud: "Not today."|
+Nobody is watching this choice except you. Make it one you're proud of.|
+Honesty with yourself is where freedom starts.|
+Shame keeps things hidden. Kindness to yourself helps you heal.|
+Write down why you started. Read it again.|
+Do ten push-ups. Seriously.|
+Open a window. Fresh air resets more than you'd expect.|
+Put on a song you love and move.|
+Call a friend just to talk about anything else.|
+Your future self is cheering for you right now.|
+A craving is information, not an instruction.|
+You can't control the first thought. You can control the next step.|
+Distance yourself from the trigger, then deal with the feeling.|
+Keep your streak in mind, but keep your reasons closer.|
+Freedom feels better than anything you're giving up.|
+Today's choice is tomorrow's habit.|
+Kindness to yourself is not weakness. It's fuel.|
+It's okay to ask for help. That's what strong people do.|
+You've closed this before. You can close it again.|
+Every no makes the next no easier.|
+Swap the scroll for something real: a book, a call, a walk.|
+Take a shower. Hit reset.|
+Make a cup of tea and sit with the feeling. It will pass.|
+Notice the urge, name it, let it go.|
+Remember how you felt last time. Remember how you'll feel tomorrow.|
+You're allowed to protect your peace.|
+Busy hands, quieter mind.|
+Rest is not a reward. It's part of the work.|
+Lonely? Reach out. Someone would be glad to hear from you.|
+Stressed? Your body needs care, not escape.|
+Good things grow slowly. So do you.|
+Being gentle with yourself is part of getting stronger.|
+Nothing changes if nothing changes. You're changing something.|
+Your brain is rewiring every time you choose differently.|
+It's not about being perfect. It's about coming back.|
+Ask yourself: what do I actually need right now?|
+Plan your next hour. Fill it with something good.|
+Tidy one small thing. Order outside helps order inside.|
+Look out of a window for a minute. Let your eyes rest.|
+You're worth the effort.|
+Count five things you can see. Four you can hear. Come back to now.|
+You are more than a moment of weakness.|
+The urge says "now". You can say "not ever", or at least "not now".|
+Hard moments make strong people.|
+Courage is a choice you can make again and again.|
+Clear head, full heart.|
+Let this be the moment you chose yourself.|
+You don't need to win the day. Just this minute.|
+You were made for more than this.|
+Respect for others starts with respect for yourself.|
+A better story is being written. Keep writing it.|
+Self-control is a muscle. You're training it right now.|
+Healthy habits are built in moments exactly like this one.|
+You are not alone in this. Many people are fighting the same fight.|
+Take the long view. This moment will feel small in a week.|
+Pause. Breathe. Choose.|
+You've got this. Really.|
+Close the tab, open a window.|
+Go and do one kind thing for someone.|
+Lean on the people who care about you.|
+Give yourself credit for closing it.|
+Make tonight about rest, not regret.|
+There's no shame in struggling. There's strength in staying.|
+Your values are worth more than a moment's relief.|
+Be the kind of person you'd trust.|
+Every streak starts with day one. Every day one counts.|
+Look after your sleep, your food and your friends. The rest gets easier.|
+The best time to step away is right now.|
+The urge will pass whether you act on it or not.|
+You don't have to feel ready to make a good choice.|
+Want something better? Choose something better.|
+Hold on to who you're becoming.|
+Breathe out slowly. Let your shoulders drop.|
+Name one thing you're grateful for. Then another.|
+Don't trade what you want most for what you want now.|
+Be proud of the small steps. They add up.|
+Peace of mind is worth protecting.|
+Courage is quiet. It looks like closing a tab.|
+Your story isn't over. Turn the page.|
+Choose a moment of discomfort over a day of regret.|
+Talk to yourself like you'd talk to a good friend.|
+Little by little becomes a lot.|
+You decide where your attention goes.|
+The fight is worth it because you are worth it.|
+Let today be a good day in your streak.|
+Grab a snack, drink some water, take a breath.|
+Find something that makes you laugh.|
+A five-minute walk can change your whole evening.|
+Write down how you feel. Get it out of your head.|
+Look how far you've come.|
+Keep your promises to yourself.|
+Today you get to practise being free.|
+It's brave to change. You're doing it.|
+Remember what matters most to you.|
+Not every thought deserves an answer.|
+You can sit with this feeling. It can't hurt you.|
+The moment passes. You stay.|
+Give your mind something better to hold on to.|
+Fill the gap with something good.|
+Freedom is built one closed tab at a time.|

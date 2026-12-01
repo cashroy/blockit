@@ -175,6 +175,8 @@ pub struct Agent<C> {
     /// never blocks it alone (games scored up to 1.0, S8/S11); its frames
     /// are read by OCR when the model flags them, and text decides.
     game: Option<WindowId>,
+    /// S15: the card's quote per covered window.
+    quotes: std::sync::Mutex<CardQuotes>,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -204,6 +206,35 @@ pub fn card_text(category: Category, browser: bool) -> CardText {
         body: "It looks explicit, so we covered it. Close it and carry on. You've got this.".into(),
         close_label: if browser { "Close tab" } else { "Hide window" }.into(),
         show_unblock_request: false,
+        quote: None,
+        show_struggling: true,
+    }
+}
+
+/// S15: one quote per covered window, picked when its card first shows and
+/// kept while it stays (so a redraw never swaps it).
+#[derive(Debug, Default)]
+pub struct CardQuotes {
+    picker: blockit_core::quotes::Picker,
+    by_window: BTreeMap<WindowId, Option<blockit_core::quotes::CardQuote>>,
+}
+
+impl CardQuotes {
+    fn get(&mut self, w: WindowId, c: &blockit_core::config::Content) -> Option<blockit_core::quotes::CardQuote> {
+        if !self.by_window.contains_key(&w) {
+            let q = self.picker.pick(c, blockit_core::quotes::seed());
+            self.by_window.insert(w, q);
+        }
+        self.by_window.get(&w).cloned().flatten()
+    }
+
+    fn keep_only(&mut self, live: &[WindowId]) {
+        self.by_window.retain(|w, _| live.contains(w));
+    }
+
+    /// Settings changed (partner quotes, verse switch): new cards pick again.
+    fn reset(&mut self) {
+        self.by_window.clear();
     }
 }
 
@@ -226,6 +257,7 @@ impl<C: ContextSource> Agent<C> {
             capture_visible: false,
             paused_until_ms: None,
             game: None,
+            quotes: std::sync::Mutex::new(CardQuotes::default()),
         }
     }
 
@@ -288,6 +320,12 @@ impl<C: ContextSource> Agent<C> {
     /// (strictness, allowlist, modes); start-up options (pixel scan, GPU,
     /// OCR) need a new process, see [`needs_restart`].
     pub fn set_config(&mut self, config: Config) {
+        if config.content != self.config.content {
+            self.quotes
+                .get_mut()
+                .unwrap_or_else(|p| p.into_inner())
+                .reset();
+        }
         self.config = config;
     }
 
@@ -341,18 +379,31 @@ impl<C: ContextSource> Agent<C> {
         if self.paused_until_ms.is_some() {
             return Vec::new();
         }
-        self.windows
+        let mut quotes = self.quotes.lock().unwrap_or_else(|p| p.into_inner());
+        let covers: Vec<Cover> = self
+            .windows
             .iter()
             .filter(|(_, t)| t.blocked())
             .filter_map(|(w, t)| {
                 let hit = t.reason()?;
+                let mut text = card_text(hit.category, t.browser);
+                text.quote = quotes.get(*w, &self.config.content);
                 Some(Cover::BlockCard {
                     window: *w,
                     browser: t.browser,
-                    text: card_text(hit.category, t.browser),
+                    text,
                 })
             })
-            .collect()
+            .collect();
+        let live: Vec<WindowId> = covers
+            .iter()
+            .filter_map(|c| match c {
+                Cover::BlockCard { window, .. } => Some(*window),
+                Cover::Blur(_) => None,
+            })
+            .collect();
+        quotes.keep_only(&live);
+        covers
     }
 
     /// A covered window closed: drop its state.

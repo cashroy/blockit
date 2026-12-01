@@ -31,6 +31,9 @@ pub struct Config {
     pub reporting: Reporting,
     pub security: Security,
     pub remote: RemotePairing,
+    /// S15: quotes and Bible verses for the block card and the "I'm
+    /// struggling" screen.
+    pub content: Content,
 }
 
 impl Default for Config {
@@ -62,6 +65,7 @@ impl Config {
             reporting: Reporting::default(),
             security: Security::default(),
             remote: RemotePairing::default(),
+            content: Content::default(),
         }
     }
 
@@ -99,6 +103,13 @@ impl Config {
         }
         clean(&mut self.allowlist.apps);
         clean(&mut self.allowlist.domains);
+        for q in &mut self.content.own_quotes {
+            q.text = q.text.trim().to_string();
+            q.author = q.author.trim().to_string();
+        }
+        self.content.own_quotes.retain(|q| !q.text.is_empty());
+        let mut seen = std::collections::HashSet::new();
+        self.content.own_verses.retain(|v| seen.insert(v.key()));
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
@@ -115,6 +126,7 @@ impl Config {
         {
             return Err(ConfigError::Invalid("password hash is not Argon2id".into()));
         }
+        self.content.validate()?;
         if self.remote.heartbeat_secs < 60 {
             return Err(ConfigError::Invalid(
                 "heartbeat must be at least 60 s".into(),
@@ -455,6 +467,123 @@ impl Default for RemotePairing {
 pub struct UninstallToken {
     pub hash: String,
     pub expires_at_ms: i64,
+}
+
+/// Longest quote on the block card (the server's `quotes.text` limit too).
+pub const QUOTE_MAX_CHARS: usize = 200;
+/// Longest quote author.
+pub const AUTHOR_MAX_CHARS: usize = 60;
+/// Longest verse text the card takes (1 Corinthians 10:13 is 229).
+pub const VERSE_MAX_CHARS: usize = 240;
+/// At most this many own quotes / own verse picks (the server allows 200
+/// per partner).
+pub const MAX_OWN_CONTENT: usize = 200;
+
+/// What the block card and the "I'm struggling" screen show (S15).
+///
+/// The built-in quote pack is always used. Partner quotes and verse picks
+/// are synced from the server and cached here, so they work offline; the
+/// user's own quotes and verses are edited in the app (Self mode).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Content {
+    /// Show Bible verses (World English Bible). Asked in first-run setup
+    /// (nothing pre-chosen); changed later in the app **without** the
+    /// password. Off by default.
+    pub verses: bool,
+    pub own_quotes: Vec<Quote>,
+    pub own_verses: Vec<VerseRef>,
+    /// Synced from partners (the service keeps these; the app can't edit them).
+    pub partner_quotes: Vec<Quote>,
+    pub partner_verses: Vec<VerseRef>,
+    /// Tell partners when "I'm struggling" is pressed (count and time only).
+    pub struggling_notice: bool,
+}
+
+impl Default for Content {
+    fn default() -> Self {
+        Self {
+            verses: false,
+            own_quotes: Vec::new(),
+            own_verses: Vec::new(),
+            partner_quotes: Vec::new(),
+            partner_verses: Vec::new(),
+            struggling_notice: true,
+        }
+    }
+}
+
+impl Content {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.own_quotes.len() > MAX_OWN_CONTENT || self.own_verses.len() > MAX_OWN_CONTENT {
+            return Err(ConfigError::Invalid(format!(
+                "at most {MAX_OWN_CONTENT} quotes and {MAX_OWN_CONTENT} verses"
+            )));
+        }
+        for q in &self.own_quotes {
+            if q.text.chars().count() > QUOTE_MAX_CHARS {
+                return Err(ConfigError::Invalid(format!(
+                    "a quote is longer than {QUOTE_MAX_CHARS} characters"
+                )));
+            }
+            if q.author.chars().count() > AUTHOR_MAX_CHARS {
+                return Err(ConfigError::Invalid(format!(
+                    "a quote's author is longer than {AUTHOR_MAX_CHARS} characters"
+                )));
+            }
+        }
+        for v in &self.own_verses {
+            if !v.valid() {
+                return Err(ConfigError::Invalid(format!("not a verse: {}", v.key())));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A quote: `"text" — author`. `by` = the partner who added it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Quote {
+    pub text: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
+/// A verse reference (USFM book code, chapter, verse or a range of at most
+/// 6). Only references are stored; the text comes from the built-in WEB pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerseRef {
+    pub book: String,
+    pub chapter: u16,
+    pub start: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
+impl VerseRef {
+    pub fn key(&self) -> String {
+        match self.end {
+            Some(e) => format!("{} {}:{}-{e}", self.book, self.chapter, self.start),
+            None => format!("{} {}:{}", self.book, self.chapter, self.start),
+        }
+    }
+
+    /// Book known, chapter in range, range at most 6 verses (server rule).
+    pub fn valid(&self) -> bool {
+        let Some(chapters) = crate::bible::chapters(&self.book) else {
+            return false;
+        };
+        self.chapter >= 1
+            && self.chapter <= chapters
+            && (1..=176).contains(&self.start)
+            && self
+                .end
+                .is_none_or(|e| e > self.start && e <= self.start + 5)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
