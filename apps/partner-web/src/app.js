@@ -321,7 +321,11 @@ async function homePage() {
 function pairPage(prefill = null) {
   const code = h('input', { type: 'text', class: 'mono big', placeholder: 'XXXX-XXXX', maxlength: 12, autocomplete: 'off',
     autocapitalize: 'characters', spellcheck: 'false', required: true, value: prefill ?? '' });
-  const name = h('input', { type: 'text', maxlength: 40, required: true, placeholder: 'e.g. Mum, Sam' });
+  // Your own name (shown with your quotes and verses), not the PC's or the
+  // child's: pre-filled from the account so it's rarely typed at all.
+  const meta = session?.user?.user_metadata || {};
+  const known = String(meta.full_name || meta.name || '').trim().slice(0, 40);
+  const name = h('input', { type: 'text', maxlength: 40, required: true, placeholder: 'e.g. Mum, Dad, Sam', value: known });
   const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Pair');
   const scan = canScan() ? h('button', { class: 'btn', type: 'button', onclick: async () => {
     const text = await scanQr();
@@ -346,7 +350,7 @@ function pairPage(prefill = null) {
           toast('Paired.');
           go(`#/d/${id}`);
         });
-      } }, field('Pairing code', code), field('Your name on their screen', name, myWords().displayHint), submit)));
+      } }, field('Pairing code', code), field('Your name (not theirs)', name, 'Shown with your quotes and verses, e.g. “— Mum”.'), submit)));
 }
 
 // Parent: invite another parent to co-manage Parent-mode devices.
