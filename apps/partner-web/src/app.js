@@ -245,11 +245,11 @@ function newPasswordPage() {
         // (the reset link counts as "confirmed it's you" for 5 minutes).
         if (!lockOn()) return go('#/');
         page(
-          h('section', { class: 'hero small' }, h('h1', {}, 'New PIN?')),
+          h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Password saved'), h('h1', {}, 'Set a new PIN too?')),
           h('div', { class: 'panel stack' },
-            h('p', {}, 'This phone has the app lock on. Forgot your PIN? Set a new one now.'),
+            h('p', {}, 'Optional. If you forgot your app lock PIN as well, set a new one here.'),
             pinSetup(() => go('#/')),
-            h('button', { class: 'btn', onclick: () => go('#/') }, 'Keep my PIN')));
+            h('button', { class: 'btn', onclick: () => go('#/') }, 'Skip, keep my PIN')));
       });
     } }, field('New password', pw, 'At least 10 characters.'), submit)));
 }
