@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>Confirm your new email.</title>
+</head>
+<body style="margin:0;padding:0;background:#ffffff;color:#0b0b0b;font-family:'LT Superior', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;-webkit-font-smoothing:antialiased;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">Confirm the change of address.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#ffffff;">
+<tr><td align="center" style="padding:32px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;">
+<tr><td style="padding:0 4px 20px;font-family:'LT Superior', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:26px;font-weight:900;letter-spacing:-0.03em;color:#0b0b0b;">block it<span style="color:#e10600;">.</span></td></tr>
+<tr><td style="border:1.5px solid #0b0b0b;border-radius:20px;padding:30px 28px;font-family:'LT Superior', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+<div style="width:56px;height:6px;background:#e10600;margin:0 0 20px;"></div>
+<h1 style="margin:0 0 18px;font-family:'LT Superior', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:32px;line-height:1.05;font-weight:900;letter-spacing:-0.035em;color:#0b0b0b;">Confirm your new email.</h1>
+<p style="margin:0 0 16px;font-size:17px;line-height:1.55;color:#0b0b0b;">Tap the button to change your account email to <strong>{{ .NewEmail }}</strong>.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 24px;"><tr><td style="border-radius:999px;background:#e10600;">
+<a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:16px 30px;font-family:'LT Superior', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:17px;font-weight:800;letter-spacing:-0.01em;color:#ffffff;text-decoration:none;border-radius:999px;">Confirm the change</a>
+</td></tr></table>
+<p style="margin:0 0 6px;font-size:13px;line-height:1.5;color:#5c5c5c;">Button not working? Copy this link into your browser:</p>
+<p style="margin:0 0 8px;font-size:13px;line-height:1.5;word-break:break-all;"><a href="{{ .ConfirmationURL }}" style="color:#e10600;">{{ .ConfirmationURL }}</a></p>
+</td></tr>
+<tr><td style="padding:18px 4px 0;font-family:'LT Superior', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:1.55;color:#5c5c5c;">
+Didn't ask? Ignore this email and your address stays the same.<br>
+<strong style="color:#0b0b0b;">block it<span style="color:#e10600;">.</span></strong> keeps your screen on your PC: it never sends screenshots or screen text anywhere. <a href="https://blockit.cashroy.uk" style="color:#5c5c5c;">blockit.cashroy.uk</a>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
