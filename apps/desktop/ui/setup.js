@@ -233,7 +233,8 @@ function setupVerses() {
     h("p", { class: "muted" }, "Short verses from the World English Bible, shown on the block card and the “I'm struggling” screen next to the quotes. You can change this later without the password."),
     err,
     h("div", { class: "btn-row" },
-      h("button", { class: "btn primary", type: "button", onclick: () => pick(true) }, "Yes"),
+      // Equal weight: nothing is suggested (owner: nothing pre-chosen).
+      h("button", { class: "btn ghost", type: "button", onclick: () => pick(true) }, "Yes"),
       h("button", { class: "btn ghost", type: "button", onclick: () => pick(false) }, "No")));
 }
 

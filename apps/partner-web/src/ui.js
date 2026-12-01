@@ -68,3 +68,69 @@ export function fmtDate(iso) {
   const d = new Date(iso);
   return d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
+
+// S15: our own confirm dialog (no browser confirm()). Resolves true/false.
+export function ask({ title, body, ok = 'OK', cancel = 'Cancel', danger = false }) {
+  return new Promise((resolve) => {
+    const no = h('button', { type: 'button', class: 'btn small' }, cancel);
+    const yes = h('button', { type: 'button', class: `btn small ${danger ? 'primary' : 'ink'}` }, ok);
+    const box = h('div', { class: 'dialog', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'dialog-title' },
+      h('h2', { id: 'dialog-title' }, title, h('span', { class: 'dot' }, '.')),
+      body ? h('p', { class: 'muted' }, body) : null,
+      h('div', { class: 'row wrap-gap' }, no, yes));
+    const back = h('div', { class: 'dialog-back' }, box);
+    const prev = document.activeElement;
+    const done = (v) => {
+      document.removeEventListener('keydown', key, true);
+      back.remove();
+      prev?.focus?.();
+      resolve(v);
+    };
+    const key = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); done(false); }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        (document.activeElement === no ? yes : no).focus();
+      }
+    };
+    no.addEventListener('click', () => done(false));
+    yes.addEventListener('click', () => done(true));
+    back.addEventListener('pointerdown', (e) => { if (e.target === back) done(false); });
+    document.addEventListener('keydown', key, true);
+    document.body.append(back);
+    setTimeout(() => no.focus(), 20);
+  });
+}
+
+// S15: a row of pill buttons, one chosen (instead of a <select>).
+// options: [[value, label], ...]. Returns { el, get value() }.
+export function pillChoice(options, initial, label) {
+  let value = initial;
+  const el = h('div', { class: 'pills', role: 'radiogroup', 'aria-label': label });
+  const paint = () => el.replaceChildren(...options.map(([v, l]) => h('button', {
+    type: 'button', class: 'pill', role: 'radio', 'aria-checked': String(v === value), 'aria-pressed': String(v === value),
+    onclick: () => { value = v; paint(); },
+  }, l)));
+  paint();
+  return { el, get value() { return value; } };
+}
+
+// S15: ask for a short text (no browser prompt()). Resolves the text or null.
+export function askText({ title, value = '', ok = 'Save', max = 40 }) {
+  return new Promise((resolve) => {
+    const input = h('input', { type: 'text', maxlength: max, value, 'aria-label': title });
+    const no = h('button', { type: 'button', class: 'btn small' }, 'Cancel');
+    const yes = h('button', { type: 'submit', class: 'btn small ink' }, ok);
+    const form = h('form', { class: 'dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dialog-title' },
+      h('h2', { id: 'dialog-title' }, title, h('span', { class: 'dot' }, '.')),
+      input, h('div', { class: 'row wrap-gap' }, no, yes));
+    const back = h('div', { class: 'dialog-back' }, form);
+    const done = (v) => { document.removeEventListener('keydown', key, true); back.remove(); resolve(v); };
+    const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); done(null); } };
+    form.addEventListener('submit', (e) => { e.preventDefault(); done(input.value.trim() || null); });
+    no.addEventListener('click', () => done(null));
+    document.addEventListener('keydown', key, true);
+    document.body.append(back);
+    setTimeout(() => input.focus(), 20);
+  });
+}

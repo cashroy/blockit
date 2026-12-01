@@ -17,7 +17,7 @@ input, textarea { user-select: text; }
 
 /* ---------- shell ---------- */
 .shell { height: 100%; display: grid; grid-template-columns: 236px 1fr; }
-.side { display: flex; flex-direction: column; gap: 28px; padding: 28px 20px 24px; border-right: var(--border); }
+.side { display: flex; flex-direction: column; gap: 24px; padding: 28px 20px 24px; border-right: var(--border); overflow-y: auto; }
 .side-brand { font-size: 28px; padding: 0 12px; }
 .side ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; flex: 1; }
 .side a { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: var(--radius-pill); color: var(--ink); text-decoration: none; font-weight: 700; font-size: 16px; transition: background .3s var(--ease), color .3s var(--ease); }
@@ -231,4 +231,3 @@ h4 { margin: 6px 0 0; font-size: 15px; font-weight: 800; letter-spacing: .02em; 
 .bar .fill { width: 100%; min-height: 2px; background: var(--ink); border-radius: 6px 6px 2px 2px; }
 .bar.today .fill { background: var(--red); }
 .bar small { font-size: 11px; font-weight: 700; color: var(--soft); }
-.side .btn { margin: 0 4px; }

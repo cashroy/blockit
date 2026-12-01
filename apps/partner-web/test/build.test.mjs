@@ -37,6 +37,21 @@ test('dist has the pages, the PWA bits and the headers', () => {
   assert.match(headers, /connect-src 'self' https:\/\/[a-z0-9]+\.supabase\.co wss:/);
 });
 
+test('S15 Bible: one file per book, the index and the suggested set with text', () => {
+  const bible = path.join(dist, 'bible');
+  const idx = JSON.parse(readFileSync(path.join(bible, 'index.json'), 'utf8'));
+  assert.equal(idx.t, 'WEB');
+  assert.equal(idx.books.length, 66);
+  for (const [code, , verses] of idx.books) {
+    const chs = JSON.parse(readFileSync(path.join(bible, `${code}.json`), 'utf8'));
+    assert.equal(chs.length, verses.length, code);
+  }
+  const ps = JSON.parse(readFileSync(path.join(bible, 'PSA.json'), 'utf8'));
+  assert.ok(ps[22][0].includes('The LORD is my shepherd'));
+  const sug = JSON.parse(readFileSync(path.join(bible, 'suggested.json'), 'utf8'));
+  assert.ok(sug.length >= 300 && sug.every((v) => typeof v[5] === 'string' && [...v[5]].length <= idx.max));
+});
+
 test('the worker precaches the shell and never Supabase', () => {
   const sw = readFileSync(path.join(dist, 'sw.js'), 'utf8');
   assert.match(sw, /blockit-[0-9a-f]{12}/);

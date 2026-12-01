@@ -34,6 +34,18 @@ self.addEventListener('fetch', (e) => {
     }));
     return;
   }
+  if (url.pathname.startsWith('/bible/')) {
+    // S15: Bible books load one at a time; keep each one opened (offline).
+    e.respondWith((async () => {
+      const c = await caches.open(VERSION);
+      const hit = await c.match(req);
+      if (hit) return hit;
+      const res = await fetch(req);
+      if (res.ok) await c.put(req, res.clone());
+      return res;
+    })());
+    return;
+  }
   e.respondWith(caches.match(req).then((hit) => hit ?? fetch(req)));
 });
 

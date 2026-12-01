@@ -2,10 +2,10 @@
 
 import * as api from './api.js';
 import { SITE } from './site.gen.js';
-import { h, brand, toast, field, busy, friendly, fmtDate } from './ui.js';
+import { h, brand, toast, field, busy, friendly, fmtDate, ask, askText, pillChoice } from './ui.js';
 import { wording, STRICTNESS, KINDS, kindMode } from './wording.js';
 import { describe, deviceStatus, pauseState, timeAgo } from './events.js';
-import { VERSES, TOPICS, formatRef, refKey, searchVerses } from './verses.js';
+import { formatRef, versePicker } from './verses.js';
 import { signinGuard } from './guard.js';
 import { redirectIfOldAddress } from './redirect.js';
 import { codeFromText, pairLink, qrSvg } from './qr.js';
@@ -410,7 +410,7 @@ async function devicePage(id) {
 
   const sections = {
     status: h('div'), requests: h('div'), controls: h('div'), commands: h('div'),
-    events: h('div'), quotes: h('div'), verses: h('div'), me: h('div'),
+    summary: h('div'), events: h('div'), quotes: h('div'), verses: h('div'), me: h('div'),
   };
   page(
     h('section', { class: 'hero small' },
@@ -421,14 +421,16 @@ async function devicePage(id) {
 
   const refresh = async () => {
     try {
-      const [ev, req, cmds, qs, vs] = await Promise.all([
+      const [ev, req, cmds, qs, vs, sums] = await Promise.all([
         api.events(id), api.unblockRequests(id), api.myCommands(id), api.quotes(id),
         d.verses_enabled ? api.versePicks(id) : Promise.resolve([]),
+        api.weeklySummaries(id).catch(() => []),
       ]);
       const fresh = (await api.myDevices(session.user.id)).find((p) => p.device_id === id)?.device ?? d;
       renderStatus(sections.status, fresh, ev, w);
       renderRequests(sections.requests, req, w, refresh);
       renderCommands(sections.commands, cmds);
+      renderSummaries(sections.summary, sums, w);
       renderEvents(sections.events, ev);
       renderQuotes(sections.quotes, qs, d, refresh);
       renderVerses(sections.verses, vs, fresh, refresh);
@@ -445,7 +447,7 @@ async function devicePage(id) {
   let timer;
   const soon = () => { clearTimeout(timer); timer = setTimeout(refresh, 400); };
   channel = api.sb.channel(`device-${id}`);
-  for (const table of ['device_events', 'commands', 'unblock_requests']) {
+  for (const table of ['device_events', 'commands', 'unblock_requests', 'weekly_summaries']) {
     channel.on('postgres_changes', { event: '*', schema: 'public', table, filter: `device_id=eq.${id}` }, soon);
   }
   channel.subscribe();
@@ -471,7 +473,7 @@ function renderRequests(el, reqs, w, refresh) {
   const pending = reqs.filter((r) => r.status === 'pending');
   if (!pending.length) return el.replaceChildren();
   el.replaceChildren(section(w.requests, pending.map((r) => {
-    const mins = h('select', {}, MINUTES.map((m) => h('option', { value: m }, `for ${minLabel(m)}`)));
+    const mins = pillChoice(MINUTES.map((m) => [m, `for ${minLabel(m)}`]), 30, 'How long');
     const decide = (approve) => (e) => busy(e.currentTarget, () => guarded(async () => {
       const s = await api.act({ t: 'decide', id: r.id, approve, minutes: Number(mins.value) },
         approve ? 'Approve request' : 'Deny request');
@@ -480,7 +482,8 @@ function renderRequests(el, reqs, w, refresh) {
     }));
     return h('div', { class: 'request' },
       h('p', {}, h('strong', {}, r.domain ?? r.app_name), ` · ${fmtDate(r.created_at)}`),
-      h('div', { class: 'row wrap-gap' }, mins,
+      mins.el,
+      h('div', { class: 'row wrap-gap' },
         h('button', { class: 'btn primary small', onclick: decide(true) }, 'Approve'),
         h('button', { class: 'btn small', onclick: decide(false) }, 'Deny')));
   })));
@@ -496,13 +499,14 @@ function sendCmd(d, kind, payload, label, refresh) {
 
 function renderControls(el, d, w, refresh) {
   const allow = h('input', { type: 'text', placeholder: 'app.exe or example.com', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
-  const strict = h('select', {}, STRICTNESS.map((s) => h('option', { value: s.value }, `${s.label}: ${s.hint}`)));
-  strict.value = 'standard';
+  const strict = pillChoice(STRICTNESS.map((s) => [s.value, s.label]), 'standard', 'Strictness');
+  const strictHint = h('p', { class: 'muted small' }, STRICTNESS.map((s) => `${s.label}: ${s.hint}`).join(' '));
   const secretOut = h('div');
   const secret = (kind, label, hint) => (e) => busy(e.currentTarget, () => guarded(async () => {
-    if (!confirm(kind === 'uninstall_token'
-      ? `Make a one-time uninstall token for ${d.name}? Anyone with it can remove block it.`
-      : `Reset the block it. password on ${d.name}?`)) return;
+    const yes = await ask(kind === 'uninstall_token'
+      ? { title: 'Make an uninstall token', body: `A one-time token for ${d.name}. Anyone with it can remove block it.`, ok: 'Make token', danger: true }
+      : { title: 'Reset their password', body: `A new block it. password for ${d.name}.`, ok: 'Reset', danger: true });
+    if (!yes) return;
     const { secret: s, status, expires_at_ms } = await api.makeSecretCommand(d.id, kind);
     secretOut.replaceChildren(h('div', { class: 'note' },
       h('p', {}, h('strong', {}, label)),
@@ -519,8 +523,9 @@ function renderControls(el, d, w, refresh) {
       MINUTES.map((m) => h('button', { class: 'btn small', onclick: sendCmd(d, 'pause', { minutes: m }, `Pause ${minLabel(m)}`, refresh) }, minLabel(m))),
       h('button', { class: 'btn small primary', onclick: sendCmd(d, 'resume', {}, 'Resume', refresh) }, 'Resume now')),
     h('p', { class: 'label' }, 'Strictness'),
-    h('div', { class: 'row wrap-gap' }, strict,
-      h('button', { class: 'btn small', onclick: (e) => sendCmd(d, 'set_strictness', { strictness: strict.value }, 'Strictness', refresh)(e) }, 'Set')),
+    strict.el, strictHint,
+    h('div', { class: 'row wrap-gap' },
+      h('button', { class: 'btn small', onclick: (e) => sendCmd(d, 'set_strictness', { strictness: strict.value }, 'Strictness', refresh)(e) }, 'Set strictness')),
     h('p', { class: 'label' }, 'Always allow an app or site'),
     h('div', { class: 'row wrap-gap' }, allow,
       h('button', { class: 'btn small', onclick: (e) => {
@@ -555,6 +560,29 @@ function renderCommands(el, cmds) {
             : h('span', { class: 'tag' }, 'Waiting for the PC');
       return h('li', {}, h('span', {}, (CMD_LABEL[c.kind] ?? (() => c.kind))(c.payload ?? {}), h('span', { class: 'muted small' }, ` · ${fmtDate(c.created_at)}`)), status);
     }))));
+}
+
+// S15: the weekly summary the PC sends (counts only).
+function renderSummaries(el, sums, w) {
+  if (!sums.length) return el.replaceChildren();
+  const s = sums[0];
+  const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+  const end = new Date(`${s.week_end}T12:00:00`);
+  const start = new Date(end.getTime() - 6 * 86400000);
+  const day = (d) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  const stat = (v, label) => h('div', { class: 'count' }, h('strong', {}, String(v)), h('span', {}, label));
+  el.replaceChildren(section('This week',
+    h('p', { class: 'muted small' }, `${day(start)} to ${day(end)}. Counts only, never what was on screen.`),
+    h('div', { class: 'counts' },
+      stat(s.streak_days, s.streak_days === 1 ? 'day streak' : 'days streak'),
+      stat(s.blocks, s.blocks === 1 ? 'block' : 'blocks'),
+      stat(s.sites, 'adult sites'), stat(s.images, 'images'), stat(s.text_blocks, 'text'),
+      stat(s.pauses, s.pauses === 1 ? 'pause' : 'pauses'),
+      stat(s.struggling, '"I\'m struggling"')),
+    h('p', { class: 'muted small' }, `Best streak: ${n(s.best_days, 'day', 'days')}. ${s.struggling ? `${w.Them} pressed "I'm struggling" ${n(s.struggling, 'time', 'times')}: a kind message could help.` : ''}`),
+    sums.length > 1 ? h('ul', { class: 'list' }, sums.slice(1, 6).map((x) => h('li', {},
+      h('span', {}, `Week to ${day(new Date(`${x.week_end}T12:00:00`))}`),
+      h('span', { class: 'muted small' }, `${n(x.blocks, 'block', 'blocks')} · ${n(x.streak_days, 'day', 'days')} streak`)))) : null));
 }
 
 function renderEvents(el, ev) {
@@ -608,7 +636,7 @@ function renderQuotes(el, qs, d, refresh) {
           text.focus();
         } }, 'Edit'),
         h('button', { class: 'link', onclick: async (e) => {
-          if (!confirm('Delete this quote?')) return;
+          if (!(await ask({ title: 'Delete this quote', ok: 'Delete', danger: true }))) return;
           await busy(e.currentTarget, async () => { await api.act({ t: 'quote_del', id: q.id }, 'Delete quote'); refresh(); });
         } }, 'Delete'))))),
     form));
@@ -617,36 +645,23 @@ function renderQuotes(el, qs, d, refresh) {
 function renderVerses(el, picks, d, refresh) {
   if (!d.verses_enabled) {
     return el.replaceChildren(section('Bible verses',
-      h('p', { class: 'muted small' }, 'Verses are off on this PC. They can be turned on in block it. settings on the PC.')));
+      h('p', { class: 'muted small' }, 'Verses are off on this PC. They can be turned on in block it. on the PC (Quotes page, no password needed).')));
   }
-  const have = new Set(picks.map(refKey));
-  const q = h('input', { type: 'search', placeholder: 'Search a book or topic', autocomplete: 'off' });
-  const topic = h('select', {}, h('option', { value: '' }, 'Any topic'), TOPICS.map((t) => h('option', { value: t }, t)));
-  const results = h('ul', { class: 'list' });
-  const draw = () => {
-    let list = searchVerses(q.value);
-    if (topic.value) list = list.filter((v) => v.topics.includes(topic.value));
-    results.replaceChildren(...list.slice(0, 40).map((v) => h('li', {},
-      h('span', {}, formatRef(v), h('span', { class: 'muted small' }, ` · ${v.topics.join(', ')}`)),
-      have.has(refKey(v)) ? h('span', { class: 'tag ok' }, 'Picked')
-        : h('button', { class: 'link', onclick: (e) => busy(e.currentTarget, async () => {
-          const s = await api.act({ t: 'verse_add', device: d.id, partner: session.user.id, ...v }, `Verse ${formatRef(v)}`);
-          toast(s === 'queued' ? 'Saved. It will be sent when you are online.' : 'Added.');
-          refresh();
-        }) }, 'Pick'))));
-  };
-  q.addEventListener('input', draw);
-  topic.addEventListener('change', draw);
-  draw();
+  // Keep the picker (and its place) across refreshes; only its lists repaint.
   el.replaceChildren(section('Bible verses',
-    h('p', { class: 'muted small' }, `From the World English Bible set built into block it. Shown as "verse" — reference — your name. ${VERSES.length} to choose from.`),
-    picks.length ? h('ul', { class: 'list' }, picks.map((p) => h('li', {},
-      h('strong', {}, formatRef(p)),
-      h('button', { class: 'link', onclick: (e) => busy(e.currentTarget, async () => {
+    h('p', { class: 'muted small' }, 'Any verse of the World English Bible, with suggestions first. Shown on their block card as "verse" — reference — your name.'),
+    versePicker({
+      picked: picks,
+      add: (v, btn) => busy(btn, async () => {
+        const s = await api.act({ t: 'verse_add', device: d.id, partner: session.user.id, ...v }, `Verse ${formatRef(v)}`);
+        toast(s === 'queued' ? 'Saved. It will be sent when you are online.' : `Added ${formatRef(v)}.`);
+        refresh();
+      }),
+      remove: (p, btn) => busy(btn, async () => {
         await api.act({ t: 'verse_del', id: p.id }, 'Remove verse');
         refresh();
-      }) }, 'Remove')))) : h('p', { class: 'muted' }, 'No verses picked yet.'),
-    h('div', { class: 'row wrap-gap' }, q, topic), results));
+      }),
+    })));
 }
 
 async function renderMe(el, pair, w) {
@@ -667,7 +682,7 @@ async function renderMe(el, pair, w) {
         toast('Saved.');
       }) }, 'Save name'),
       h('button', { class: 'btn small danger', onclick: (e) => busy(e.currentTarget, async () => {
-        if (!confirm(`Stop being a ${w.you} for ${pair.device.name}? Your quotes and verses for it are removed too.`)) return;
+        if (!(await ask({ title: 'Leave this device', body: `Stop being a ${w.you} for ${pair.device.name}? Your quotes and verses for it are removed too.`, ok: 'Leave', danger: true }))) return;
         await api.leaveDevice(pair.device_id, session.user.id);
         toast('Done.');
         go('#/');
@@ -692,11 +707,11 @@ async function accountPage() {
       h('span', {}, k.name, h('span', { class: 'muted small' }, ` · ${k.last_used_at ? `used ${fmtDate(k.last_used_at)}` : `added ${fmtDate(k.created_at)}`}`)),
       h('span', { class: 'row' },
         h('button', { class: 'link', onclick: async () => {
-          const n = prompt('New name', k.name);
-          if (n && n.trim()) { await api.renamePasskey(k.id, n.trim().slice(0, 40)); route(); }
+          const n = await askText({ title: 'Rename passkey', value: k.name });
+          if (n) { await api.renamePasskey(k.id, n.slice(0, 40)); route(); }
         } }, 'Rename'),
         h('button', { class: 'link', onclick: async (e) => {
-          if (!confirm(`Remove "${k.name}"? You can still sign in with your password.`)) return;
+          if (!(await ask({ title: `Remove "${k.name}"`, body: 'You can still sign in with your password.', ok: 'Remove', danger: true }))) return;
           await busy(e.currentTarget, async () => { await api.removePasskey(k.id); route(); });
         } }, 'Remove'))))) : null,
     api.passkeysSupported()
@@ -971,7 +986,7 @@ function keysSection() {
         h('span', {}, k.name, mine?.publicB64 === k.public_key ? h('span', { class: 'muted small' }, ' (this phone)') : null,
           h('span', { class: 'muted small' }, ` · added ${fmtDate(k.created_at)}`)),
         h('button', { class: 'link', onclick: (e) => busy(e.currentTarget, async () => {
-          if (!confirm(`Remove "${k.name}"? Commands it signed before still count; it can't send new ones.`)) return;
+          if (!(await ask({ title: `Remove "${k.name}"`, body: "Commands it signed before still count; it can't send new ones.", ok: 'Remove', danger: true }))) return;
           await api.removeSigningKey(k.id);
           if (mine?.publicB64 === k.public_key) await api.dropThisPhoneKey();
           route();
@@ -989,7 +1004,7 @@ function deleteSection() {
       if (email.value.trim().toLowerCase() !== String(session.user.email).toLowerCase()) {
         throw new Error("That isn't the email of this account.");
       }
-      if (!confirm('Delete your block it. account for good?')) return;
+      if (!(await ask({ title: 'Delete your account', body: "Everything in it goes for good. This can't be undone.", ok: 'Delete', danger: true }))) return;
       await api.deleteAccount(email.value.trim());
       toast('Your account is deleted.');
     })) }, 'Delete my account'));

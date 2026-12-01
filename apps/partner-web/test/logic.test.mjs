@@ -10,7 +10,7 @@ import * as fn from '../../../supabase/functions/auth-extra/handler.ts';
 import { describe, deviceStatus, timeAgo, pauseState } from '../src/events.js';
 import { createQueue, memoryStorage, isNetworkError } from '../src/queue.js';
 import { signinGuard } from '../src/guard.js';
-import { VERSES, BOOKS, TOPICS, formatRef, searchVerses } from '../src/verses.js';
+import { VERSES, BOOKS, TOPICS, formatRef, searchVerses, parseReference } from '../src/verses.js';
 import { wording, KINDS, kindMode } from '../src/wording.js';
 import { SITE } from '../src/site.gen.js';
 import { pairLink, codeFromText, qrMatrix } from '../src/qr.js';
@@ -141,6 +141,22 @@ test('verse index: every reference is valid for the server', () => {
   assert.ok(searchVerses('1 cor').every((v) => v.book === '1CO'));
   assert.ok(searchVerses('psalm').length > 3);
   assert.ok(TOPICS.includes('hope'));
+  assert.ok(VERSES.length >= 300, 'a few hundred suggested verses');
+});
+
+test('S15 verse references typed in the picker', () => {
+  const r = (q) => parseReference(q);
+  assert.deepEqual(r('1 Corinthians 10:13'), { book: '1CO', chapter: 10, verse_start: 13, verse_end: null });
+  assert.deepEqual(r('1 cor 10:13-14'), { book: '1CO', chapter: 10, verse_start: 13, verse_end: 14 });
+  assert.deepEqual(r('Psalm 46'), { book: 'PSA', chapter: 46, verse_start: null, verse_end: null });
+  assert.equal(r('john 3:16').book, 'JHN');
+  assert.equal(r('1 john 4:18').book, '1JN');
+  assert.equal(r('phil 4:13').book, 'PHP');
+  assert.equal(r('Song of Songs 2').book, 'SNG');
+  assert.equal(r('PSA 23').book, 'PSA');
+  assert.equal(r('psalms').chapter, null);
+  assert.equal(r('temptation'), null);
+  assert.equal(r('x'), null);
 });
 
 test('Self and Parent wording differ where it matters', () => {

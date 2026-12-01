@@ -7,7 +7,7 @@ import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deflateSync, crc32 } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { SITE } from './src/site.gen.js';
@@ -41,6 +41,28 @@ await build({
   legalComments: 'none',
   logLevel: 'warning',
 });
+
+// -------------------------------------------------------- Bible (S15)
+// The World English Bible, one book per file (the picker loads one book at
+// a time; the service worker keeps what was opened), plus the curated
+// "Suggested" set with its text. Same pack the PC reads.
+{
+  const { readPack, verseText, VERSE_MAX } = await import(pathToFileURL(path.join(repo, 'tools', 'bible-pack.mjs')).href);
+  const pack = readPack();
+  const out = path.join(dist, 'bible');
+  mkdirSync(out, { recursive: true });
+  writeFileSync(path.join(out, 'index.json'), JSON.stringify({
+    t: pack.translation, max: VERSE_MAX,
+    books: pack.books.map((b) => [b.code, b.name, b.chapters.map((c) => c[2])]),
+  }));
+  for (const b of pack.books) {
+    const chapters = b.chapters.map((_, i) => pack.chapter(b.code, i + 1));
+    writeFileSync(path.join(out, `${b.code}.json`), JSON.stringify(chapters));
+  }
+  const index = JSON.parse(readFileSync(path.join(repo, 'data', 'verses', 'index.json'), 'utf8'));
+  writeFileSync(path.join(out, 'suggested.json'), JSON.stringify(index.verses.map(([book, ch, s, e, topics]) =>
+    [book, ch, s, e, topics, verseText(pack, book, ch, s, e)])));
+}
 
 // ------------------------------------------------------------- icons
 // Placeholder until the owner supplies the icon: the red dot.

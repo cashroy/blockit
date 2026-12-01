@@ -192,7 +192,6 @@ $("gate-unlock").addEventListener("submit", async (e) => {
 });
 
 $("gate-struggling").addEventListener("click", () => openSupport());
-$("side-struggling").addEventListener("click", () => openSupport());
 
 // ---------- uninstall (S11) ----------
 // The service approves the uninstall for 10 minutes (password typed again,
@@ -468,7 +467,7 @@ function statsPage() {
     const bars = h("div", { class: "bars", role: "img", "aria-label": "Blocks per day, last 14 days" },
       ...s.days.map(([d, c]) => h("div", { class: "bar" + (d === s.today_day ? " today" : ""), title: `${dayDate(d)}: ${plural(c.blocks, "block", "blocks")}` },
         h("span", { class: "fill", style: `height:${Math.round((c.blocks / max) * 100)}%` }),
-        h("small", {}, dayDate(d).split(" ")[0].slice(0, 2)))));
+        h("small", {}, String(new Date(d * 86400000).getUTCDate())))));
     const rec = ["relaxed", "standard", "strict"].map((k) => [k, s.recall[k]]).filter(([, t]) => t && t.domain_blocks > 0);
     body.replaceChildren(
       panel(null,
@@ -778,7 +777,7 @@ function quotes() {
         picked: () => c.own_verses,
         add: (v) => { if (c.own_verses.length < 200) { c.own_verses.push(v); changed(); } },
         remove: (v) => { const i = c.own_verses.findIndex((x) => verseKey(x) === verseKey(v)); if (i >= 0) { c.own_verses.splice(i, 1); changed(); } },
-      }) : null);
+      }) : "");
   };
   paintVerses();
 

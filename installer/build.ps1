@@ -31,7 +31,7 @@ $crt = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\*\VC
     Sort-Object FullName -Descending | Select-Object -First 1
 if (-not $crt) { throw "VC++ redist folder (Microsoft.VC143.CRT) not found" }
 
-foreach ($f in 'models\onnxruntime.dll', 'models\DirectML.dll',
+foreach ($f in 'data\bible\web.pack', 'models\onnxruntime.dll', 'models\DirectML.dll',
                'models\nsfw_mobilenet_v2_140_224.int8.onnx', 'models\nudenet_320n.int8.onnx') {
     if (-not (Test-Path $f)) { throw "missing $f (run tools\models\setup.py)" }
 }
@@ -44,6 +44,7 @@ dotnet tool run wix build installer\blockit.wxs -arch x64 `
     -d Bin=target\release `
     -d CaDll=target\msica\release\blockit_msica.dll `
     -d Models=models `
+    -d Data=data `
     -d Crt="$($crt.FullName)" `
     -d Icon=apps\desktop\icons\icon.ico `
     -o $out

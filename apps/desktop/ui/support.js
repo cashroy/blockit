@@ -19,9 +19,10 @@ async function openSupport({ fromCard = false } = {}) {
   const told = h("p", { class: "hint" });
   const show = (r) => {
     const q = r && !isErr(r) ? r.quote : null;
-    quote.replaceChildren(
+    quote.replaceChildren(...[
       h("blockquote", {}, q ? `“${q.text}”` : "This moment will pass. You don't have to act on it."),
-      q && q.attribution ? h("figcaption", {}, "— " + q.attribution) : null);
+      q && q.attribution ? h("figcaption", {}, "— " + q.attribution) : null,
+    ].filter(Boolean));
   };
   const breath = h("div", { class: "breath", "aria-hidden": "true" }, h("span", {}));
   const cue = h("p", { class: "breath-cue", "aria-live": "polite" }, "Breathe in");

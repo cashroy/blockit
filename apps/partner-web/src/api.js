@@ -335,6 +335,12 @@ export async function myCommands(deviceId) {
   return check(await sb.from('commands').select('id, seq, kind, payload, created_at, expires_at, status, acked_at, result')
     .eq('device_id', deviceId).order('seq', { ascending: false }).limit(15));
 }
+// S15: the weekly summaries the PC sent (newest first, counts only).
+export async function weeklySummaries(deviceId) {
+  return check(await sb.from('weekly_summaries')
+    .select('week_end, blocks, sites, images, text_blocks, pauses, struggling, streak_days, best_days')
+    .eq('device_id', deviceId).order('week_end', { ascending: false }).limit(6));
+}
 export async function quotes(deviceId) {
   return check(await sb.from('quotes').select('id, text, author, updated_at').eq('device_id', deviceId).order('created_at'));
 }
