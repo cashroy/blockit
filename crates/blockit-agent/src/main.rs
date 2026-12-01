@@ -27,7 +27,7 @@
 //!                                               FILE, no service link
 //!   blockit-agent --probe [SECS]                wait SECS (default 3), then
 //!                                               print one context reading
-//!   blockit-agent --demo [SECS] [--show-in-capture]
+//!   blockit-agent --demo [SECS] [--show-in-capture] [--verses]
 //!                                               after 2 s, cover the window in
 //!                                               front + a blur box for SECS
 //!                                               (default 20); the flag lets
@@ -170,7 +170,19 @@ fn main() {
             Cover::BlockCard {
                 window: WindowId(win::foreground_window()),
                 browser: true,
-                text: agent::card_text(blockit_core::event::Category::AdultDomain, true),
+                text: {
+                    let mut t = agent::card_text(blockit_core::event::Category::AdultDomain, true);
+                    // S15: a quote like a real card (`--verses` for a verse).
+                    let content = blockit_core::config::Content {
+                        verses: flag("--verses").is_some(),
+                        ..Default::default()
+                    };
+                    let mut p = blockit_core::quotes::Picker::new();
+                    t.quote = (0..40)
+                        .filter_map(|i| p.pick(&content, blockit_core::quotes::seed() ^ i))
+                        .find(|q| !content.verses || q.attribution.contains(':'));
+                    t
+                },
             },
             Cover::Blur(Rect {
                 x: 40,

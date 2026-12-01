@@ -75,6 +75,22 @@ function showGate(view) {
   clearInterval(statusTimer);
   const focus = { unlock: "unlock-pw", token: "token-input", remove: "remove-pw" }[view];
   if (focus) setTimeout(() => $(focus).focus(), 30);
+  if (view === "unlock") paintGateVerses();
+}
+
+// S15: the Bible-verse switch works without the password (owner decision).
+async function paintGateVerses() {
+  const b = $("gate-verses");
+  const c = await call({ type: "get_content" });
+  if (isErr(c)) return (b.hidden = true);
+  b.hidden = false;
+  b.textContent = c.verses ? "Bible verses are on · Turn off" : "Bible verses are off · Turn on";
+  b.onclick = async () => {
+    const r = await call({ type: "set_verses", on: !c.verses });
+    if (isErr(r)) return toast(r.message, true);
+    toast(c.verses ? "Verses are off." : "Verses are on.");
+    paintGateVerses();
+  };
 }
 
 async function start() {
