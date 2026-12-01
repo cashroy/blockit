@@ -10,7 +10,7 @@ import { randomUUID, createECDH, createDecipheriv, hkdfSync, generateKeyPairSync
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { encryptPayload, importVapidKey, vapidAuth } from '../functions/_shared/webpush.ts';
-import { handle, alertText } from '../functions/push-send/handler.ts';
+import { handle, alertText, sentence } from '../functions/push-send/handler.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -140,9 +140,9 @@ test('push-send drains the outbox: one message per partner phone, gone subscript
   };
   const res = await handle(new Request('https://fn.local/push-send', { method: 'POST' }), { rpc, fetch: fakeFetch, vapid: v });
   assert.deepEqual(await res.json(), { sent: 2, gone: 2, failed: 0 });
-  assert.deepEqual(got.map((m) => m.body).sort(), [
-    "Sam's PC is asking to unblock something.",
-    "Sam's PC: went silent without shutting down or sleeping.",
+  assert.deepEqual(got.map((m) => `${m.title} | ${m.body}`).sort(), [
+    "Sam's PC | Asking to unblock something.",
+    "Sam's PC | Went silent without shutting down or sleeping.",
   ]);
   assert.ok(got.every((m) => m.url === `/app/#/d/${deviceId}`));
   assert.equal((await lite.query('select count(*)::int as n from public.push_subscriptions')).rows[0].n, 1, 'gone one removed');
@@ -151,4 +151,6 @@ test('push-send drains the outbox: one message per partner phone, gone subscript
   // no keys configured -> 503, nothing taken
   assert.equal((await handle(new Request('https://fn.local/', { method: 'POST' }), { rpc, fetch: fakeFetch, vapid: null })).status, 503);
   assert.equal(alertText('service_stop', 'stop'), 'someone stopped protection');
+  assert.equal(sentence(alertText('uninstall_started', null)), 'block it. was uninstalled.');
+  assert.equal(sentence(alertText('uninstall_refused', null)), 'Someone tried to uninstall block it.');
 });

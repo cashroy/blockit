@@ -58,12 +58,19 @@ export function alertText(kind: string | null, detail: string | null): string {
   }
 }
 
+// Capital first letter and one full stop; "block it." always stays lowercase.
+export function sentence(t: string): string {
+  const s = t.startsWith('block it.') ? t : t.charAt(0).toUpperCase() + t.slice(1);
+  return s.endsWith('.') ? s : `${s}.`;
+}
+
 export function message(r: Row) {
   const url = `/app/#/d/${r.device_id}`;
   if (r.kind === 'request') {
-    return { title: 'Unblock request', body: `${r.device_name} is asking to unblock something.`, url, tag: `req-${r.device_id}` };
+    return { title: r.device_name, body: 'Asking to unblock something.', url, tag: `req-${r.device_id}` };
   }
-  return { title: 'block it. alert', body: `${r.device_name}: ${alertText(r.event_kind, r.detail)}.`, url, tag: `alert-${r.device_id}` };
+  // The phone already shows "block it." as the sender: title = PC name.
+  return { title: r.device_name, body: sentence(alertText(r.event_kind, r.detail)), url, tag: `alert-${r.device_id}` };
 }
 
 export async function handle(req: Request, deps: Deps): Promise<Response> {
