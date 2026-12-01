@@ -6,9 +6,9 @@
 //! - **personal**: partner quotes and verse picks (synced, cached in the
 //!   config) and the user's own quotes and verses.
 //!
-//! When the personal pool has anything, half of the picks come from it
-//! (owner rule: "50% of cards show a partner quote"); otherwise every pick is
-//! built-in. The last [`RECENT`] picks are not repeated while there is
+//! When a parent/partner has picked anything, half of all cards show one of
+//! their picks (owner rule). The rest are the user's own picks (half of
+//! them, when there are any) and the built-in pack. The last [`RECENT`] picks are not repeated while there is
 //! anything else to show. Verse text comes from the WEB pack, read only
 //! when a verse is picked.
 
@@ -124,22 +124,26 @@ impl Picker {
 
     /// The next quote. `rand` is any random number (one per call).
     pub fn pick(&mut self, c: &Content, rand: u64) -> Option<CardQuote> {
-        let mut personal = Vec::new();
-        personal.extend((0..c.partner_quotes.len()).map(Pick::PartnerQuote));
-        personal.extend((0..c.own_quotes.len()).map(Pick::OwnQuote));
+        // Owner rule: half of all cards show a parent/partner pick whenever
+        // there is one. The other half is the user's own picks (half of
+        // that, when they have any) and the built-in pack.
+        let mut partner: Vec<Pick> = (0..c.partner_quotes.len()).map(Pick::PartnerQuote).collect();
+        let mut own: Vec<Pick> = (0..c.own_quotes.len()).map(Pick::OwnQuote).collect();
         let mut general: Vec<Pick> = (0..builtin().len()).map(Pick::Builtin).collect();
         if c.verses {
-            personal.extend((0..c.partner_verses.len()).map(Pick::PartnerVerse));
-            personal.extend((0..c.own_verses.len()).map(Pick::OwnVerse));
+            partner.extend((0..c.partner_verses.len()).map(Pick::PartnerVerse));
+            own.extend((0..c.own_verses.len()).map(Pick::OwnVerse));
             general.extend((0..bible::suggested().len()).map(Pick::Suggested));
         } else {
             self.release();
         }
         let mut r = Rng(rand | 1);
-        let first = if !personal.is_empty() && r.next() & 1 == 1 {
-            [&personal, &general]
-        } else {
-            [&general, &personal]
+        let partner_turn = !partner.is_empty() && r.next() & 1 == 1;
+        let own_turn = !own.is_empty() && r.next() & 1 == 1;
+        let first = match (partner_turn, own_turn) {
+            (true, _) => [&partner, &own, &general],
+            (false, true) => [&own, &general, &partner],
+            (false, false) => [&general, &own, &partner],
         };
         for pool in first {
             let fresh: Vec<Pick> = pool
@@ -285,6 +289,29 @@ mod tests {
         if q.personal {
             assert_eq!(q.attribution, "Mum");
         }
+    }
+
+    #[test]
+    fn partner_keeps_half_even_with_many_own_quotes() {
+        let mut p = Picker::with_bible(None);
+        let q = |t: String, by: Option<&str>| Quote { text: t, author: String::new(), by: by.map(Into::into) };
+        let c = Content {
+            partner_quotes: vec![q("From Dad".into(), Some("Dad"))],
+            own_quotes: (0..50).map(|i| q(format!("Mine {i}"), None)).collect(),
+            ..Content::default()
+        };
+        let n = 2000u64;
+        let (mut partner, mut own) = (0.0, 0.0);
+        for i in 0..n {
+            let x = p.pick(&c, i.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1).unwrap();
+            if x.text == "From Dad" {
+                partner += 1.0;
+            } else if x.text.starts_with("Mine") {
+                own += 1.0;
+            }
+        }
+        assert!((partner / n as f64 - 0.5).abs() < 0.06, "partner {partner}");
+        assert!((own / n as f64 - 0.25).abs() < 0.06, "own {own}");
     }
 
     #[test]
