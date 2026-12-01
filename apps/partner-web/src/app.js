@@ -241,7 +241,15 @@ function newPasswordPage() {
         await api.setPassword(pw.value);
         recovering = false;
         toast('Password saved.');
-        go('#/');
+        // The lock was skipped for the reset: offer a new PIN while here
+        // (the reset link counts as "confirmed it's you" for 5 minutes).
+        if (!lockOn()) return go('#/');
+        page(
+          h('section', { class: 'hero small' }, h('h1', {}, 'New PIN?')),
+          h('div', { class: 'panel stack' },
+            h('p', {}, 'This phone has the app lock on. Forgot your PIN? Set a new one now.'),
+            pinSetup(() => go('#/')),
+            h('button', { class: 'btn', onclick: () => go('#/') }, 'Keep my PIN')));
       });
     } }, field('New password', pw, 'At least 10 characters.'), submit)));
 }
@@ -1023,7 +1031,11 @@ async function boot() {
     const was = session;
     session = s;
     if (event === 'PASSWORD_RECOVERY') {
+      // Owner decision 2026-12-01: a reset link skips the app lock (the
+      // email itself is the check).
       recovering = true;
+      locked = false;
+      api.stepupFromSignin().catch(() => {});
       return setTimeout(route, 0);
     }
     if (event === 'SIGNED_OUT') {
@@ -1055,7 +1067,7 @@ async function boot() {
     if (document.visibilityState === 'hidden') lockTimer.hidden();
     else if (lockTimer.visible()) lockNow();
   });
-  if (session && lockOn()) locked = true;
+  if (session && lockOn() && !recovering) locked = true;
   booted = true;
   if (session) {
     flush();
