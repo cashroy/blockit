@@ -65,7 +65,10 @@ ${note}<br>
 `;
 }
 
-// Supabase Go-template variables: {{ .ConfirmationURL }}, {{ .Token }}, {{ .NewEmail }}.
+// Supabase Go-template variables: {{ .TokenHash }}, {{ .Token }}, {{ .NewEmail }}.
+// Links go to our own site with the token hash (not {{ .ConfirmationURL }},
+// which is a supabase.co address); the site checks it (api.takeEmailLink).
+const link = (type) => `${siteUrl}/app/?token_hash={{ .TokenHash }}&amp;type=${type}`;
 export const TEMPLATES = {
   confirmation: {
     subject: 'Confirm your email for block it.',
@@ -73,7 +76,7 @@ export const TEMPLATES = {
       preheader: 'One tap to finish making your account.',
       heading: 'Confirm your email.',
       lines: ['Tap the button to finish making your <strong>block it.</strong> account.'],
-      button: { label: 'Confirm my email', href: '{{ .ConfirmationURL }}' },
+      button: { label: 'Confirm my email', href: link('signup') },
       note: "Didn't sign up? Ignore this email and nothing happens.",
     }),
   },
@@ -83,7 +86,7 @@ export const TEMPLATES = {
       preheader: 'Choose a new password.',
       heading: 'Reset your password.',
       lines: ['Someone (hopefully you) asked to reset the password for this account.', 'Tap the button to choose a new one. The link works once and runs out after an hour.'],
-      button: { label: 'Choose a new password', href: '{{ .ConfirmationURL }}' },
+      button: { label: 'Choose a new password', href: link('recovery') },
       note: "Didn't ask? Ignore this email: your password stays the same.",
     }),
   },
@@ -93,7 +96,7 @@ export const TEMPLATES = {
       preheader: 'Tap to sign in.',
       heading: 'Sign in.',
       lines: ['Tap the button to sign in to <strong>block it.</strong> The link works once and runs out after an hour.'],
-      button: { label: 'Sign me in', href: '{{ .ConfirmationURL }}' },
+      button: { label: 'Sign me in', href: link('magiclink') },
       note: "Didn't ask? Ignore this email and nobody gets in.",
     }),
   },
@@ -103,7 +106,7 @@ export const TEMPLATES = {
       preheader: 'Confirm the change of address.',
       heading: 'Confirm your new email.',
       lines: ['Tap the button to change your account email to <strong>{{ .NewEmail }}</strong>.'],
-      button: { label: 'Confirm the change', href: '{{ .ConfirmationURL }}' },
+      button: { label: 'Confirm the change', href: link('email_change') },
       note: "Didn't ask? Ignore this email and your address stays the same.",
     }),
   },
@@ -123,7 +126,7 @@ mkdirSync(outDir, { recursive: true });
 for (const [name, t] of Object.entries(TEMPLATES)) writeFileSync(path.join(outDir, `${name}.html`), t.html);
 
 // Preview with sample values, all templates on one page.
-const sample = (h) => h.replaceAll('{{ .ConfirmationURL }}', `${siteUrl}/app/#example-link`).replaceAll('{{ .Token }}', '483920').replaceAll('{{ .NewEmail }}', 'new@example.com');
+const sample = (h) => h.replaceAll('{{ .TokenHash }}', 'example').replaceAll('{{ .Token }}', '483920').replaceAll('{{ .NewEmail }}', 'new@example.com');
 writeFileSync(path.join(outDir, 'preview.html'), `<!doctype html><meta charset="utf-8"><title>block it. emails</title>
 <body style="margin:0;background:#eee;font-family:sans-serif">${Object.entries(TEMPLATES).map(([n, t]) =>
   `<p style="margin:24px auto 6px;max-width:600px;font-size:13px;color:#555">${n}: <b>${t.subject}</b></p><iframe style="display:block;margin:0 auto;width:600px;max-width:100%;height:560px;border:0;background:#fff" srcdoc="${sample(t.html).replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></iframe>`).join('\n')}</body>`);

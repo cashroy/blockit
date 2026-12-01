@@ -59,6 +59,21 @@ export function takePendingKind() {
 export async function sendResetEmail(email) {
   return check(await sb.auth.resetPasswordForEmail(email, { redirectTo: appUrl() }));
 }
+// Email links (S14b): the auth emails link to this site with a one-time
+// token hash (tools/email-templates.mjs) and the site checks it here, so the
+// links never show supabase.co, and mail scanners that open links can't use
+// them up (checking needs this script). Emits SIGNED_IN / PASSWORD_RECOVERY.
+const LINK_TYPES = new Set(['signup', 'recovery', 'magiclink', 'email_change', 'email', 'invite']);
+export async function takeEmailLink() {
+  const q = new URLSearchParams(location.search);
+  const tokenHash = q.get('token_hash');
+  const type = q.get('type');
+  if (!tokenHash) return null;
+  history.replaceState(null, '', location.pathname + location.hash);
+  if (!LINK_TYPES.has(type)) throw new Error('This link is broken.');
+  check(await sb.auth.verifyOtp({ token_hash: tokenHash, type }));
+  return type;
+}
 export async function setPassword(password) {
   return check(await sb.auth.updateUser({ password }));
 }

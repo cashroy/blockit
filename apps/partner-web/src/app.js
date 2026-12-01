@@ -788,9 +788,20 @@ const lockOn = () => !!session && lockPrefs(localStorage, session.user.id).on;
 async function lockPage() {
   let keys = [];
   let pin = false;
+  let known = false;
   try {
     [keys, pin] = await Promise.all([api.listPasskeys(), api.hasAppPin()]);
+    known = true;
   } catch { /* offline */ }
+  // The lock is on but nothing is left to unlock with (the PIN was wiped
+  // after 5 wrong tries and there's no passkey): don't leave a dead end,
+  // turn it off and offer to set it up again.
+  if (known && !keys.length && !pin) {
+    setLockPrefs(localStorage, session.user.id, { on: false });
+    locked = false;
+    toast('Nothing to unlock with is set up any more, so the lock is off. Set it up again.', 'alert');
+    return recovering ? route() : go('#/lock-setup');
+  }
   const usePasskey = api.passkeysSupported() && (keys.length > 0 || !navigator.onLine);
   const unlock = () => {
     locked = false;
@@ -1024,6 +1035,9 @@ async function boot() {
     if (event === 'SIGNED_IN') api.stepupFromSignin().catch(() => {});
     if (event === 'SIGNED_IN' && !was && booted) setTimeout(afterSignIn, 0);
   });
+  // A link from one of our emails (confirm, reset, …): check it first.
+  await api.takeEmailLink().catch(() =>
+    setTimeout(() => toast('That email link has run out or was already used. Ask for a new one.', 'alert'), 0));
   const { data } = await api.sb.auth.getSession();
   session = data.session;
   window.addEventListener('hashchange', () => {
