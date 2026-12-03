@@ -2,7 +2,7 @@
 
 import * as api from './api.js';
 import { SITE } from './site.gen.js';
-import { h, brand, toast, field, busy, friendly, fmtDate, ask, askText, pillChoice } from './ui.js';
+import { h, brand, toast, field, busy, friendly, fmtDate, ask, askText, pillChoice, pinPad } from './ui.js';
 import { wording, STRICTNESS, KINDS, kindMode } from './wording.js';
 import { describe, deviceStatus, pauseState, timeAgo } from './events.js';
 import { formatRef, versePicker } from './verses.js';
@@ -11,7 +11,7 @@ import { signinGuard } from './guard.js';
 import { redirectIfOldAddress } from './redirect.js';
 import { codeFromText, pairLink, qrSvg } from './qr.js';
 import { canScan, scanQr } from './scan.js';
-import { lockPrefs, setLockPrefs, createLockTimer, isPin, weakPin } from './lock.js';
+import { lockPrefs, setLockPrefs, createLockTimer, isPin, weakPin, PIN_DIGITS, cachedMethods, cacheMethods } from './lock.js';
 
 redirectIfOldAddress();
 
@@ -288,16 +288,35 @@ async function recoveryCodePage(isNew) {
 
 // ------------------------------------------------------------- devices
 
-// S15b: people, each with their devices.
+// S15b: people, each with their devices. The last list is kept on this
+// phone (names, statuses: nothing from the screens) so the app opens on it at
+// once; it's redrawn when the fresh one differs.
+const homeKey = () => `blockit.home.${session.user.id}`;
+function cachedHome() {
+  try { return JSON.parse(localStorage.getItem(homeKey()) ?? 'null'); } catch { return null; }
+}
+const onHome = () => /^(#\/?)?$/.test(location.hash);
+
 async function homePage() {
-  page(h('p', { class: 'muted' }, 'Loading…'));
-  let people, notes, latest;
+  const cached = cachedHome();
+  if (cached) drawHome(cached);
+  else page(h('p', { class: 'muted' }, 'Loading…'));
+  let fresh;
   try {
-    [people, notes] = await Promise.all([api.myPeople(session.user.id), api.notices()]);
-    latest = await api.latestEvents(people.flatMap((x) => x.pairs.map((p) => p.device_id)));
+    const [people, notes] = await Promise.all([api.myPeople(session.user.id), api.notices()]);
+    const latest = await api.latestEvents(people.flatMap((x) => x.pairs.map((p) => p.device_id)));
+    fresh = { people, notes, latest };
   } catch (e) {
+    if (cached) return toast(friendly(e), 'alert');
     return page(h('p', { class: 'note alert' }, friendly(e)), h('button', { class: 'btn', onclick: route }, 'Try again'));
   }
+  const text = JSON.stringify(fresh);
+  try { localStorage.setItem(homeKey(), text); } catch { /* private mode */ }
+  if (!onHome() || locked) return;
+  if (!cached || JSON.stringify(cached) !== text) drawHome(fresh);
+}
+
+function drawHome({ people, notes, latest }) {
   const cards = people.map((person) => {
     const w = wording(person.pairs[0].device.mode);
     return h('div', { class: 'panel person' },
@@ -965,39 +984,60 @@ async function confirmIt() {
 
 const lockOn = () => !!session && lockPrefs(localStorage, session.user.id).on;
 
+// S15b: the lock screen draws at once from what this phone remembers
+// (PIN length, passkeys), then checks with the server in the background.
+// The PIN is tried as soon as its last digit is typed.
+let lockDrawnFor = null;
+const splash = () => h('div', { class: 'splash' }, brand());
+
 async function lockPage() {
-  let keys = [];
-  let pin = false;
-  let known = false;
+  const uid = session.user.id;
+  if (lockDrawnFor === uid && root.querySelector('[data-lock]')) return; // keep what's typed
+  const cached = cachedMethods(localStorage, uid);
+  if (cached) drawLock(cached);
+  else root.replaceChildren(splash());
+  let fresh = null;
   try {
-    [keys, pin] = await Promise.all([api.listPasskeys(), api.hasAppPin()]);
-    known = true;
-  } catch { /* offline */ }
+    const [keys, digits] = await Promise.all([api.listPasskeys(), api.appPinDigits()]);
+    fresh = { pin: digits, passkeys: keys.length };
+    cacheMethods(localStorage, uid, fresh);
+  } catch { /* offline: use what we know */ }
+  if (!locked || session?.user?.id !== uid) return;
   // The lock is on but nothing is left to unlock with (the PIN was wiped
   // after 5 wrong tries and there's no passkey): don't leave a dead end,
   // turn it off and offer to set it up again.
-  if (known && !keys.length && !pin) {
-    setLockPrefs(localStorage, session.user.id, { on: false });
+  if (fresh && !fresh.passkeys && !fresh.pin) {
+    setLockPrefs(localStorage, uid, { on: false });
     locked = false;
+    lockDrawnFor = null;
     toast('Nothing to unlock with is set up any more, so the lock is off. Set it up again.', 'alert');
     return recovering ? route() : go('#/lock-setup');
   }
-  const usePasskey = api.passkeysSupported() && (keys.length > 0 || !navigator.onLine);
-  const unlock = () => {
-    locked = false;
-    route();
-  };
-  const pinInput = h('input', { type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 6, autocomplete: 'off',
-    class: 'mono big', 'aria-label': 'PIN' });
-  const pinBtn = h('button', { class: 'btn primary', type: 'submit' }, 'Unlock');
-  const pinForm = pin ? h('form', { class: 'stack', onsubmit: (e) => {
-    e.preventDefault();
-    busy(pinBtn, async () => {
-      if (!isPin(pinInput.value)) throw new Error('The PIN is 6 digits.');
+  const m = fresh ?? cached ?? { pin: 0, passkeys: 0 };
+  if (!cached || m.pin !== cached.pin || m.passkeys !== cached.passkeys) drawLock(m);
+}
+
+function unlockNow() {
+  locked = false;
+  lockDrawnFor = null;
+  route();
+}
+
+function lockShell(...kids) {
+  root.replaceChildren(h('header', { class: 'top' }, h('span', { class: 'wordmark' }, brand())),
+    h('main', { class: 'wrap', 'data-lock': '' }, ...kids));
+}
+
+function drawLock(m) {
+  lockDrawnFor = session.user.id;
+  const usePasskey = api.passkeysSupported() && (m.passkeys > 0 || !navigator.onLine);
+  const pad = m.pin ? pinPad({
+    digits: m.pin,
+    label: m.pin === 6 ? 'Enter your 6-digit PIN' : 'Enter your PIN',
+    onComplete: async (pin) => {
       try {
-        await api.verifyAppPin(pinInput.value);
+        await api.verifyAppPin(pin);
       } catch (err) {
-        pinInput.value = '';
         if (/sign in again/i.test(err.message)) {
           toast(err.message, 'alert');
           await api.signOut();
@@ -1005,25 +1045,56 @@ async function lockPage() {
         }
         throw err;
       }
-      unlock();
-    });
-  } }, field('PIN', pinInput), pinBtn) : null;
-  const passkeyBtn = usePasskey ? h('button', { class: `btn ${pin ? '' : 'primary'}`, onclick: (e) => busy(e.currentTarget, async () => {
+      // S15b: a PIN from before is 6 digits: swap it for 4 now.
+      if (m.pin === 6) return newPinAfterUnlock(pin);
+      unlockNow();
+    },
+  }) : null;
+  const passkeyBtn = usePasskey ? h('button', { class: `btn ${pad ? '' : 'primary'}`, onclick: (e) => busy(e.currentTarget, async () => {
     // Online: checked by the server (also confirms it's you for 5 min).
     if (navigator.onLine) await api.stepupWithPasskey();
     else await api.localPasskeyCheck();
-    unlock();
-  }) }, 'Unlock with Face ID / fingerprint') : null;
-  root.replaceChildren(h('header', { class: 'top' }, h('span', { class: 'wordmark' }, brand())),
-    h('main', { class: 'wrap' },
-      h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Locked'), h('h1', {}, 'Unlock')),
-      h('div', { class: 'panel' },
-        passkeyBtn, pinForm,
-        !passkeyBtn && !pinForm ? h('p', { class: 'note' }, navigator.onLine
-          ? 'No way to unlock is set up on this phone. Sign out and sign in again.'
-          : "You're offline. Unlocking with a PIN needs a connection.") : null,
-        h('p', { class: 'links' }, h('button', { class: 'link', onclick: () => api.signOut() }, 'Sign out')))));
-  pinInput.focus();
+    unlockNow();
+  }) }, 'Use Face ID / fingerprint') : null;
+  lockShell(
+    h('section', { class: 'hero small lock-hero' }, h('p', { class: 'eyebrow' }, 'Locked'), h('h1', {}, 'Unlock')),
+    h('div', { class: 'panel lock-panel' },
+      pad?.el, passkeyBtn,
+      !passkeyBtn && !pad ? h('p', { class: 'note' }, navigator.onLine
+        ? 'No way to unlock is set up on this phone. Sign out and sign in again.'
+        : "You're offline. Unlocking with a PIN needs a connection.") : null,
+      h('p', { class: 'links' }, h('button', { class: 'link', onclick: () => api.signOut() }, 'Sign out'))));
+  pad?.focus();
+}
+
+// S15b: after unlocking with an old 6-digit PIN, pick a 4-digit one (the old
+// PIN is the proof, so no extra check). "Later" asks again next time.
+function newPinAfterUnlock(oldPin) {
+  let first = null;
+  const pad = pinPad({
+    digits: PIN_DIGITS,
+    label: 'Choose a new 4-digit PIN',
+    onComplete: async (pin) => {
+      if (!first) {
+        if (weakPin(pin)) throw new Error('Pick a PIN that is harder to guess.');
+        first = pin;
+        pad.reset('', 'Enter it again');
+        return;
+      }
+      if (pin !== first) { first = null; pad.reset(); pad.fail("They didn't match. Start again."); return; }
+      await api.setAppPin(pin, oldPin);
+      cacheMethods(localStorage, session.user.id, { pin: PIN_DIGITS, passkeys: cachedMethods(localStorage, session.user.id)?.passkeys ?? 0 });
+      toast('New PIN set.');
+      unlockNow();
+    },
+  });
+  lockShell(
+    h('section', { class: 'hero small lock-hero' }, h('p', { class: 'eyebrow' }, 'Unlocked'), h('h1', {}, 'New PIN')),
+    h('div', { class: 'panel lock-panel' },
+      h('p', { class: 'muted small' }, 'PINs are 4 digits now, and checked as soon as you type the last one.'),
+      pad.el,
+      h('p', { class: 'links' }, h('button', { class: 'link', onclick: unlockNow }, 'Later'))));
+  pad.focus();
 }
 
 function lockNow() {
@@ -1037,8 +1108,11 @@ function lockNow() {
 async function lockSetupPage() {
   page(h('p', { class: 'muted' }, 'Loading…'));
   let keys = [];
-  let pin = false;
-  try { [keys, pin] = await Promise.all([api.listPasskeys(), api.hasAppPin()]); } catch { /* offline */ }
+  let pin = 0;
+  try {
+    [keys, pin] = await Promise.all([api.listPasskeys(), api.appPinDigits()]);
+    cacheMethods(localStorage, session.user.id, { pin, passkeys: keys.length });
+  } catch { /* offline */ }
   const done = (on) => {
     setLockPrefs(localStorage, session.user.id, { on });
     go(nextHash());
@@ -1058,22 +1132,36 @@ async function lockSetupPage() {
     pushSection());
 }
 
-function pinSetup(onDone) {
-  const a = h('input', { type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 6, autocomplete: 'off', class: 'mono' });
-  const b = h('input', { type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 6, autocomplete: 'off', class: 'mono' });
-  const btn = h('button', { class: 'btn small', type: 'submit' }, 'Set PIN');
-  return h('form', { class: 'stack', onsubmit: (e) => {
-    e.preventDefault();
-    busy(btn, () => guarded(async () => {
-      if (!isPin(a.value)) throw new Error('The PIN is 6 digits.');
-      if (weakPin(a.value)) throw new Error('Pick a PIN that is harder to guess.');
-      if (a.value !== b.value) throw new Error("The two PINs don't match.");
-      await api.setAppPin(a.value);
-      a.value = b.value = '';
+// Set (or change) the 4-digit PIN: type it, type it again. Needs a fresh
+// check ("Confirm it's you"); checked and stored by our server only.
+function pinSetup(onDone, label = 'Set a 4-digit PIN') {
+  let first = null;
+  const pad = pinPad({
+    digits: PIN_DIGITS,
+    label,
+    onComplete: async (pin) => {
+      if (!first) {
+        if (!isPin(pin)) throw new Error('The PIN is 4 digits.');
+        if (weakPin(pin)) throw new Error('Pick a PIN that is harder to guess.');
+        first = pin;
+        pad.reset('', 'Enter it again');
+        return;
+      }
+      if (pin !== first) { first = null; pad.reset('', label); pad.fail("They didn't match. Start again."); return; }
+      try {
+        await guarded(() => api.setAppPin(pin));
+      } catch (e) {
+        first = null;
+        pad.reset('', label);
+        throw e;
+      }
+      cacheMethods(localStorage, session.user.id, { pin: PIN_DIGITS, passkeys: cachedMethods(localStorage, session.user.id)?.passkeys ?? 0 });
       toast('PIN set.');
       onDone();
-    }));
-  } }, field('New 6-digit PIN', a, 'Checked by our server; 5 wrong tries sign you out.'), field('PIN again', b), btn);
+    },
+  });
+  return h('div', { class: 'stack' }, pad.el,
+    h('p', { class: 'muted small center' }, 'Checked by our server; 5 wrong tries sign you out.'));
 }
 
 function lockSection() {
@@ -1082,8 +1170,11 @@ function lockSection() {
   const el = section('App lock', h('p', { class: 'muted small' }, 'Loading…'));
   (async () => {
     let keys = [];
-    let pin = false;
-    try { [keys, pin] = await Promise.all([api.listPasskeys(), api.hasAppPin()]); } catch { /* offline */ }
+    let pin = 0;
+    try {
+      [keys, pin] = await Promise.all([api.listPasskeys(), api.appPinDigits()]);
+      cacheMethods(localStorage, uid, { pin, passkeys: keys.length });
+    } catch { /* offline */ }
     const canLock = (keys.length && api.passkeysSupported()) || pin;
     el.replaceChildren(h('h3', {}, 'App lock'),
       h('p', { class: 'muted small' }, 'Asks for Face ID, your fingerprint or your PIN when the app opens or comes back after 5 minutes. On this phone only.'),
@@ -1092,13 +1183,14 @@ function lockSection() {
         toast(e.currentTarget.checked ? 'App lock on.' : 'App lock off.');
       } }), ' Lock this app') : h('p', { class: 'note' }, 'Add a passkey above or set a PIN first.'),
       pin ? h('div', { class: 'row wrap-gap' },
-        h('span', { class: 'tag ok' }, 'PIN set'),
+        h('span', { class: 'tag ok' }, pin === 6 ? 'Old 6-digit PIN set' : 'PIN set'),
         h('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
           await api.clearAppPin();
+          cacheMethods(localStorage, uid, { pin: 0, passkeys: keys.length });
           toast('PIN removed.');
           route();
         }) }, 'Remove PIN')) : null,
-      pinSetup(() => route()));
+      pinSetup(() => route(), pin ? 'Change to a new 4-digit PIN' : 'Set a 4-digit PIN'));
   })();
   return el;
 }
@@ -1189,9 +1281,8 @@ async function afterSignIn() {
       return go('#/role');
     }
   }
-  try {
-    if (!(await api.hasRecoveryCode())) return go('#/recovery-code');
-  } catch { /* offline: carry on */ }
+  // S15b: checked in the background (it used to hold up every launch).
+  api.hasRecoveryCode().then((has) => { if (!has && !locked) go('#/recovery-code'); }, () => { /* offline */ });
   if (!lockPrefs(localStorage, session.user.id).asked) return go('#/lock-setup');
   if (peekPending()) return go('#/pair');
   if (/^#\/(signin|signup|forgot|recover)?$/.test(location.hash) || !location.hash) go('#/');
@@ -1212,6 +1303,10 @@ async function boot() {
     }
     if (event === 'SIGNED_OUT') {
       locked = false;
+      lockDrawnFor = null;
+      try {
+        for (const k of Object.keys(localStorage)) if (k.startsWith('blockit.home.')) localStorage.removeItem(k);
+      } catch { /* private mode */ }
       channel?.unsubscribe();
       return setTimeout(() => go('#/signin'), 0);
     }
@@ -1219,10 +1314,23 @@ async function boot() {
     if (event === 'SIGNED_IN') api.stepupFromSignin().catch(() => {});
     if (event === 'SIGNED_IN' && !was && booted) setTimeout(afterSignIn, 0);
   });
+  // S15b: draw at once from what this phone remembers (lock screen, or the
+  // last People list), before any network: the real session is checked
+  // right after and replaces this.
+  const emailLink = /token_hash=|access_token=|[?&]code=/.test(location.href);
+  const hint = emailLink ? null : api.peekUser();
+  if (hint) {
+    session = { user: hint, provisional: true };
+    if (lockOn()) { locked = true; lockPage(); } else if (onHome()) {
+      const c = cachedHome();
+      if (c) drawHome(c); // the fresh list is fetched once the session is checked
+    }
+  }
   // A link from one of our emails (confirm, reset, …): check it first.
   await api.takeEmailLink().catch(() =>
     setTimeout(() => toast('That email link has run out or was already used. Ask for a new one.', 'alert'), 0));
   const { data } = await api.sb.auth.getSession();
+  if (hint && data.session?.user?.id !== hint.id) { locked = false; lockDrawnFor = null; }
   session = data.session;
   window.addEventListener('hashchange', () => {
     if (!location.hash.startsWith('#/d/')) { channel?.unsubscribe(); channel = null; }
@@ -1237,7 +1345,11 @@ async function boot() {
   // App lock: on open, and after 5 minutes in the background.
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') lockTimer.hidden();
-    else if (lockTimer.visible()) lockNow();
+    else {
+      if (lockTimer.visible()) lockNow();
+      // An installed app can stay open for days: look for a new version.
+      navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});
+    }
   });
   if (session && lockOn() && !recovering) locked = true;
   booted = true;

@@ -15,6 +15,21 @@ export const sb = createClient(SITE.supabaseUrl, SITE.supabasePublishableKey, {
 
 const appUrl = () => `${location.origin}/app/`;
 
+// S15b: the stored session's user, read straight from storage (no network,
+// no token refresh), so the lock screen or the last screen can show at once
+// on launch. Only a hint for drawing: every request still uses the real,
+// checked session.
+export function peekUser() {
+  try {
+    const ref = new URL(SITE.supabaseUrl).hostname.split('.')[0];
+    const v = JSON.parse(localStorage.getItem(`sb-${ref}-auth-token`) ?? 'null');
+    const u = v?.user ?? v?.currentSession?.user;
+    return u && typeof u.id === 'string' ? u : null;
+  } catch {
+    return null;
+  }
+}
+
 function check({ data, error }) {
   if (error) throw error;
   return data;
@@ -179,8 +194,13 @@ export const hasPasswordLogin = (user) =>
 export async function hasAppPin() {
   return check(await sb.rpc('has_app_pin'));
 }
-export async function setAppPin(pin) {
-  return authExtra('pin-set', { pin }, true);
+// S15b: how many digits the PIN has (0 = none; 6 = set before S15b).
+export async function appPinDigits() {
+  return Number(check(await sb.rpc('app_pin_digits')) ?? 0);
+}
+// A new 4-digit PIN: after a fresh check, or with the current PIN as proof.
+export async function setAppPin(pin, oldPin) {
+  return authExtra('pin-set', oldPin === undefined ? { pin } : { pin, old_pin: oldPin }, true);
 }
 export async function verifyAppPin(pin) {
   return authExtra('pin-verify', { pin }, true);

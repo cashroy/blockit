@@ -107,6 +107,53 @@ function png(size, { pad = 0.18 } = {}) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr),
     chunk('IDAT', deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
 }
+// S15b: iOS launch screens (white with the red dot) for the installed app,
+// so opening it shows no blank flash before the page's own splash.
+function splashPng(w, h) {
+  const row = w * 4 + 1;
+  const raw = Buffer.alloc(row * h, 255);
+  const r = w * 0.045;
+  const cx = w / 2;
+  const cy = h / 2;
+  for (let y = Math.floor(cy - r - 2); y <= Math.ceil(cy + r + 2); y++) {
+    for (let x = Math.floor(cx - r - 2); x <= Math.ceil(cx + r + 2); x++) {
+      const a = Math.max(0, Math.min(1, r - Math.hypot(x + 0.5 - cx, y + 0.5 - cy) + 0.5));
+      const o = y * row + 1 + x * 4;
+      raw[o] = Math.round(255 + (0xe1 - 255) * a);
+      raw[o + 1] = Math.round(255 + (0x06 - 255) * a);
+      raw[o + 2] = Math.round(255 * (1 - a));
+    }
+  }
+  for (let y = 0; y < h; y++) raw[y * row] = 0;
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(td) >>> 0);
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; ihdr[9] = 6;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
+}
+// [CSS width, CSS height, pixel ratio] of iPhones (portrait).
+const IPHONES = [[440, 956, 3], [402, 874, 3], [430, 932, 3], [393, 852, 3], [428, 926, 3], [390, 844, 3],
+  [375, 812, 3], [414, 896, 3], [414, 896, 2], [414, 736, 3], [375, 667, 2], [320, 568, 2]];
+mkdirSync(path.join(dist, 'splash'), { recursive: true });
+const startup = IPHONES.map(([w, h, r]) => {
+  const f = `/splash/${w * r}x${h * r}.png`;
+  writeFileSync(path.join(dist, f), splashPng(w * r, h * r));
+  return `<link rel="apple-touch-startup-image" href="${f}" media="(device-width: ${w}px) and (device-height: ${h}px) and (-webkit-device-pixel-ratio: ${r}) and (orientation: portrait)">`;
+});
+{
+  const f = path.join(dist, 'app', 'index.html');
+  writeFileSync(f, readFileSync(f, 'utf8').replace('<!-- STARTUP-IMAGES -->', startup.join('\n  ')));
+}
+
 mkdirSync(path.join(dist, 'icons'), { recursive: true });
 for (const s of [180, 192, 512]) writeFileSync(path.join(dist, 'icons', `icon-${s}.png`), png(s));
 writeFileSync(path.join(dist, 'icons', 'icon-512-maskable.png'), png(512, { pad: 0.28 }));

@@ -146,3 +146,27 @@ main.wrap > .card ul { padding-left: 20px; }
 .list.pack { max-height: 60vh; overflow-y: auto; }
 .list.pack li.off > span:first-child { color: var(--soft, #6b6b6b); }
 .list.pack .pill { flex: none; }
+
+/* S15b: launch splash (same as the iOS startup image: white + wordmark). */
+.splash { position: fixed; inset: 0; display: grid; place-items: center; background: var(--paper, #fff); }
+.splash .brand { font-size: 44px; animation: splash-in .4s ease both .25s; }
+@keyframes splash-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* S15b: PIN pad (4 dots, big keys, shake on a wrong PIN). */
+.pin { display: flex; flex-direction: column; align-items: center; gap: 14px; outline: none; padding: 8px 0; }
+.pin-label { margin: 0; font-weight: 800; font-size: 18px; }
+.pin-dots { display: flex; gap: 18px; height: 18px; }
+.pin-dot { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--ink); transition: background .15s; }
+.pin-dot.on { background: var(--ink); }
+.pin-dots.shake { animation: pin-shake .4s; }
+.pin-dots.shake .pin-dot { border-color: var(--red); }
+@keyframes pin-shake { 0%, 100% { transform: none; } 20%, 60% { transform: translateX(-10px); } 40%, 80% { transform: translateX(10px); } }
+.pin-msg { margin: 0; min-height: 1.4em; color: var(--red); font-weight: 700; font-size: 15px; text-align: center; }
+.pin-pad { display: grid; grid-template-columns: repeat(3, 76px); gap: 14px 22px; }
+.pin-pad.busy { opacity: .5; pointer-events: none; }
+.pin-key { width: 76px; height: 76px; border-radius: 50%; border: 1.5px solid var(--ink); background: var(--paper); color: var(--ink);
+  font: inherit; font-size: 30px; font-weight: 800; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.pin-key:active { background: var(--ink); color: var(--paper); }
+.pin-key.blank { border: 0; pointer-events: none; }
+.pin-key[aria-label="Delete"] { border-color: transparent; font-size: 26px; }
+@media (prefers-reduced-motion: reduce) { .pin-dots.shake { animation: none; } }

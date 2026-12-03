@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "blockit-agent"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blockit-capture",
  "blockit-core",
@@ -207,7 +207,7 @@ dependencies = [
 
 [[package]]
 name = "blockit-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blockit-cloud",
  "blockit-core",
@@ -221,7 +221,7 @@ dependencies = [
 
 [[package]]
 name = "blockit-capture"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blockit-core",
  "windows",
@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "blockit-cloud"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blockit-core",
  "ed25519-dalek",
@@ -242,7 +242,7 @@ dependencies = [
 
 [[package]]
 name = "blockit-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "miniz_oxide 0.8.9",
@@ -256,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "blockit-detect"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blockit-core",
  "ort",
@@ -265,7 +265,7 @@ dependencies = [
 
 [[package]]
 name = "blockit-eval"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blockit-capture",
  "blockit-core",
@@ -278,14 +278,14 @@ dependencies = [
 
 [[package]]
 name = "blockit-msica"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "blockit-service"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blockit-cloud",
  "blockit-core",

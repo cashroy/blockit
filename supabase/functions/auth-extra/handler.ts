@@ -403,11 +403,35 @@ function sameText(a: string, b: string): boolean {
   return d === 0;
 }
 
-const isPin = (p: unknown): p is string => typeof p === 'string' && /^[0-9]{6}$/.test(p);
+// S15b: new PINs are 4 digits; PINs set before then are 6 and still
+// unlock until they're replaced.
+export const PIN_DIGITS = 4;
+const isNewPin = (p: unknown): p is string => typeof p === 'string' && /^[0-9]{4}$/.test(p);
+const isAnyPin = (p: unknown): p is string => typeof p === 'string' && /^[0-9]{4}([0-9]{2})?$/.test(p);
 
-// Same rule as the website (apps/partner-web/src/lock.js).
+// Same rule as the website (apps/partner-web/src/lock.js): all one digit,
+// or a run up or down (1234, 9876, 0123, 7890).
 export function weakPin(pin: string): boolean {
-  return /^(\d)\1{5}$/.test(pin) || '01234567890'.includes(pin) || '98765432109'.includes(pin);
+  return /^(\d)\1+$/.test(pin) || '01234567890'.includes(pin) || '98765432109'.includes(pin);
+}
+
+// The current PIN, checked; a wrong one counts towards the 5-try lockout.
+// Returns its length (4, or 6 for a PIN set before S15b).
+async function checkPin(ctx: Ctx, user: User, pin: unknown): Promise<number> {
+  const rows = await ctx.deps.rpc('svc_pin_get', { p_user: user.id });
+  const row = Array.isArray(rows) && rows.length ? rows[0] : null;
+  if (!row) throw new HttpError(423, 'No PIN is set. Sign in again.');
+  const digits = Number(row.digits ?? 6);
+  const ok = isAnyPin(pin) && pin.length === digits
+    && sameText(await pinHash(pin, fromB64url(row.salt), Number(row.iterations)), row.hash);
+  if (!ok) {
+    const left = Number(await ctx.deps.rpc('svc_pin_failed', { p_user: user.id }));
+    await ctx.deps.rpc('svc_auth_failed', { p_key: ctx.ipKey });
+    if (left <= 0) throw new HttpError(423, 'Too many wrong PINs. Sign in again.');
+    throw new HttpError(401, `Wrong PIN. ${left} ${left === 1 ? 'try' : 'tries'} left.`);
+  }
+  await ctx.deps.rpc('svc_pin_ok', { p_user: user.id });
+  return digits;
 }
 
 async function needStepup(ctx: Ctx, user: User) {
@@ -416,36 +440,32 @@ async function needStepup(ctx: Ctx, user: User) {
   }
 }
 
+// Set a new 4-digit PIN: after a fresh check, or (S15b: replacing an old
+// 6-digit PIN right at unlock) with the current PIN as the proof.
 async function pinSet(ctx: Ctx) {
   const user = await signedInPartner(ctx);
-  await needStepup(ctx, user);
   const pin = ctx.body.pin;
-  if (!isPin(pin)) throw new HttpError(400, 'The PIN is 6 digits.');
+  if (!isNewPin(pin)) throw new HttpError(400, `The PIN is ${PIN_DIGITS} digits.`);
   if (weakPin(pin)) throw new HttpError(400, 'Pick a PIN that is harder to guess.');
+  if (ctx.body.old_pin !== undefined) {
+    await guardIp(ctx);
+    await checkPin(ctx, user, ctx.body.old_pin);
+  } else {
+    await needStepup(ctx, user);
+  }
   const salt = crypto.getRandomValues(new Uint8Array(16));
   await ctx.deps.rpc('svc_pin_set', {
     p_user: user.id, p_hash: await pinHash(pin, salt, PIN_ITERATIONS), p_salt: b64url(salt),
-    p_iterations: PIN_ITERATIONS,
+    p_iterations: PIN_ITERATIONS, p_digits: PIN_DIGITS,
   });
-  return { ok: true };
+  return { ok: true, digits: PIN_DIGITS };
 }
 
 async function pinVerify(ctx: Ctx) {
   const user = await signedInPartner(ctx);
   await guardIp(ctx);
-  const rows = await ctx.deps.rpc('svc_pin_get', { p_user: user.id });
-  const row = Array.isArray(rows) && rows.length ? rows[0] : null;
-  if (!row) throw new HttpError(423, 'No PIN is set. Sign in again.');
-  const pin = ctx.body.pin;
-  const ok = isPin(pin) && sameText(await pinHash(pin, fromB64url(row.salt), Number(row.iterations)), row.hash);
-  if (!ok) {
-    const left = Number(await ctx.deps.rpc('svc_pin_failed', { p_user: user.id }));
-    await ctx.deps.rpc('svc_auth_failed', { p_key: ctx.ipKey });
-    if (left <= 0) throw new HttpError(423, 'Too many wrong PINs. Sign in again.');
-    throw new HttpError(401, `Wrong PIN. ${left} ${left === 1 ? 'try' : 'tries'} left.`);
-  }
-  await ctx.deps.rpc('svc_pin_ok', { p_user: user.id });
-  return { ok: true };
+  const digits = await checkPin(ctx, user, ctx.body.pin);
+  return { ok: true, digits };
 }
 
 // Self-serve account deletion. The partner retypes their email and has

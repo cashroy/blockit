@@ -134,3 +134,62 @@ export function askText({ title, value = '', ok = 'Save', max = 40 }) {
     setTimeout(() => input.focus(), 20);
   });
 }
+
+// S15b: a PIN pad like a phone's: dots, a big 3×4 keypad, the hardware
+// keyboard too. `onComplete(pin)` runs as soon as the last digit is typed;
+// if it throws, the dots shake, clear, and its message shows.
+export function pinPad({ digits = 4, label = 'Enter your PIN', onComplete }) {
+  let value = '';
+  let busyNow = false;
+  const dots = h('div', { class: 'pin-dots', 'aria-hidden': 'true' });
+  const live = h('p', { class: 'pin-msg', role: 'status', 'aria-live': 'polite' });
+  const title = h('p', { class: 'pin-label' }, label);
+  const paint = () => dots.replaceChildren(...Array.from({ length: digits }, (_, i) =>
+    h('span', { class: `pin-dot${i < value.length ? ' on' : ''}` })));
+  const fail = (msg) => {
+    dots.classList.remove('shake');
+    void dots.offsetWidth; // restart the animation
+    dots.classList.add('shake');
+    navigator.vibrate?.(120);
+    value = '';
+    paint();
+    live.textContent = msg || '';
+  };
+  const press = async (d) => {
+    if (busyNow) return;
+    if (d === 'del') { value = value.slice(0, -1); paint(); return; }
+    if (value.length >= digits) return;
+    value += d;
+    live.textContent = '';
+    paint();
+    if (value.length < digits) return;
+    busyNow = true;
+    pad.classList.add('busy');
+    const pin = value;
+    try {
+      await onComplete(pin);
+    } catch (e) {
+      fail(e?.message || String(e));
+    } finally {
+      busyNow = false;
+      pad.classList.remove('busy');
+    }
+  };
+  const key = (d, text = d, aria = `Digit ${d}`) => h('button', { type: 'button', class: 'pin-key', 'aria-label': aria, onclick: () => press(d) }, text);
+  const pad = h('div', { class: 'pin-pad' },
+    ...['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => key(d)),
+    h('span', { class: 'pin-key blank' }), key('0'),
+    key('del', '⌫', 'Delete'));
+  const el = h('div', { class: 'pin', tabindex: '-1' }, title, dots, live, pad);
+  el.addEventListener('keydown', (e) => {
+    if (/^[0-9]$/.test(e.key)) { e.preventDefault(); press(e.key); }
+    else if (e.key === 'Backspace') { e.preventDefault(); press('del'); }
+  });
+  paint();
+  return {
+    el,
+    focus: () => el.focus({ preventScroll: true }),
+    reset(msg = '', newLabel = null) { value = ''; paint(); live.textContent = msg; if (newLabel) title.textContent = newLabel; },
+    fail,
+  };
+}

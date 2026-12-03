@@ -10,7 +10,7 @@ import { randomUUID, generateKeyPairSync, createHash, sign } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import * as webauthn from '@simplewebauthn/server';
-import { handle, normaliseCode, sha256Hex } from '../functions/auth-extra/handler.ts';
+import { handle, normaliseCode, sha256Hex, pinHash, b64url } from '../functions/auth-extra/handler.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ORIGIN = 'https://blockit.example';
@@ -366,33 +366,57 @@ test('S14b step-up: only the account\'s own passkey opens the 5-minute window', 
   assert.equal(noUv.status, 401);
 });
 
-test('S14b PIN: needs a fresh check to set, verified server-side, 5 wrong tries delete it', async () => {
+test('S14b/S15b PIN: 4 digits, fresh check to set, verified server-side, 5 wrong tries delete it', async () => {
   const p = await partner();
   const phone = makeAuthenticator();
   await addPasskey(p, phone);
   await closeStepup(p);
   const jwt = `jwt-${p.id}`;
-  assert.equal((await call({ action: 'pin-set', pin: '482913' }, { jwt })).status, 403, 'fresh check first');
+  assert.equal((await call({ action: 'pin-set', pin: '4829' }, { jwt })).status, 403, 'fresh check first');
   await stepup(p, phone);
-  for (const bad of ['12345', '1234567', 'abcdef', 123456, '111111', '123456', '987654']) {
+  for (const bad of ['482', '48291', '482913', 'abcd', 4829, '1111', '1234', '9876', '0123', '7890']) {
     assert.equal((await call({ action: 'pin-set', pin: bad }, { jwt })).status, 400, `rejects ${bad}`);
   }
-  assert.equal((await call({ action: 'pin-set', pin: '482913' }, { jwt })).status, 200);
-  const stored = (await lite.query('select hash, salt, iterations from private.app_pins where user_id = $1', [p.id])).rows[0];
-  assert.notEqual(stored.hash, '482913');
+  assert.equal((await call({ action: 'pin-set', pin: '4829' }, { jwt })).status, 200);
+  const stored = (await lite.query('select hash, iterations, digits from private.app_pins where user_id = $1', [p.id])).rows[0];
+  assert.notEqual(stored.hash, '4829');
   assert.equal(stored.iterations, 300000);
+  assert.equal(stored.digits, 4);
 
   const ip = '198.51.100.20';
-  assert.equal((await call({ action: 'pin-verify', pin: '482913' }, { jwt, ip })).status, 200);
-  assert.equal((await call({ action: 'pin-verify', pin: '482913' })).status, 401, 'signed in only');
-  for (let left = 4; left >= 1; left--) {
-    const r = await call({ action: 'pin-verify', pin: '000001' }, { jwt, ip });
+  const ok = await call({ action: 'pin-verify', pin: '4829' }, { jwt, ip });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.digits, 4);
+  assert.equal((await call({ action: 'pin-verify', pin: '4829' })).status, 401, 'signed in only');
+  assert.equal((await call({ action: 'pin-verify', pin: '482900' }, { jwt, ip })).status, 401, 'wrong length is a wrong PIN');
+  for (let left = 3; left >= 1; left--) {
+    const r = await call({ action: 'pin-verify', pin: '0001' }, { jwt, ip });
     assert.equal(r.status, 401);
     assert.match(r.body.error, new RegExp(`${left} tr`));
   }
-  const last = await call({ action: 'pin-verify', pin: '000001' }, { jwt, ip });
+  const last = await call({ action: 'pin-verify', pin: '0001' }, { jwt, ip });
   assert.equal(last.status, 423);
-  assert.equal((await call({ action: 'pin-verify', pin: '482913' }, { jwt, ip })).status, 423, 'deleted: sign in again');
+  assert.equal((await call({ action: 'pin-verify', pin: '4829' }, { jwt, ip })).status, 423, 'deleted: sign in again');
+});
+
+test('S15b old 6-digit PINs still unlock and can be swapped for 4 digits with the old PIN as proof', async () => {
+  const p = await partner();
+  const jwt = `jwt-${p.id}`;
+  const ip = '198.51.100.21';
+  // A PIN from before S15b (6 digits; the migration's default).
+  const salt = new Uint8Array(16).fill(7);
+  await lite.query('insert into private.app_pins (user_id, hash, salt, iterations) values ($1, $2, $3, 300000)',
+    [p.id, await pinHash('482913', salt, 300000), b64url(salt)]);
+  const v = await call({ action: 'pin-verify', pin: '482913' }, { jwt, ip });
+  assert.equal(v.status, 200);
+  assert.equal(v.body.digits, 6);
+  assert.equal((await call({ action: 'pin-set', pin: '5837', old_pin: '000000' }, { jwt, ip })).status, 401, 'wrong old PIN');
+  assert.equal((await call({ action: 'pin-set', pin: '5837' }, { jwt, ip })).status, 403, 'no proof: fresh check needed');
+  assert.equal((await call({ action: 'pin-set', pin: '5837', old_pin: '482913' }, { jwt, ip })).status, 200);
+  assert.equal((await call({ action: 'pin-verify', pin: '482913' }, { jwt, ip })).status, 401, 'the old one is gone');
+  const r = await call({ action: 'pin-verify', pin: '5837' }, { jwt, ip });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.digits, 4);
 });
 
 test('S14b delete my account: retype the email + a fresh check; data cascades', async () => {

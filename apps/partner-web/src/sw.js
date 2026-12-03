@@ -27,7 +27,16 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
   if (req.mode === 'navigate') {
-    // Network first so a new version shows at once; the cached shell offline.
+    // S15b: the installed app opens from the cached shell at once (no wait
+    // on the network). A new version arrives with the new worker, which
+    // reloads the page once (see app.js). Other pages: network first.
+    if (url.pathname === '/app/' || url.pathname === '/app/index.html') {
+      e.respondWith((async () => {
+        const c = await caches.open(VERSION);
+        return (await c.match('/app/')) ?? fetch(req);
+      })());
+      return;
+    }
     e.respondWith(fetch(req).catch(async () => {
       const c = await caches.open(VERSION);
       return (await c.match(url.pathname.startsWith('/app') ? '/app/' : '/')) ?? Response.error();

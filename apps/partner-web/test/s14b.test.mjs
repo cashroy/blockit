@@ -44,13 +44,27 @@ test('lock prefs are per account', () => {
   assert.deepEqual(lockPrefs(st, 'b'), { on: false, asked: false });
 });
 
-test('PIN rules match the server', () => {
-  for (const p of ['000000', '111111', '123456', '234567', '987654', '654321', '482913', '190283']) {
+test('PIN rules match the server (S15b: 4 digits)', () => {
+  for (const p of ['0000', '1111', '1234', '2345', '9876', '6543', '0123', '7890', '4829', '1902', '482913', '123456']) {
     assert.equal(weakPin(p), serverWeakPin(p), p);
   }
-  assert.equal(weakPin('482913'), false);
-  assert.equal(weakPin('123456'), true);
-  assert.ok(isPin('012345') && !isPin('12345') && !isPin('12345a'));
+  assert.equal(weakPin('4829'), false);
+  assert.equal(weakPin('1234'), true);
+  assert.equal(weakPin('7777'), true);
+  assert.ok(isPin('0123') && !isPin('012345') && !isPin('123') && !isPin('12a4'));
+});
+
+test('S15b unlock methods are cached per account and checked', async () => {
+  const { cachedMethods, cacheMethods } = await import('../src/lock.js');
+  const st = memoryStorage();
+  assert.equal(cachedMethods(st, 'a'), null);
+  cacheMethods(st, 'a', { pin: 6, passkeys: 2 });
+  assert.deepEqual(cachedMethods(st, 'a'), { pin: 6, passkeys: 2 });
+  cacheMethods(st, 'a', { pin: 5, passkeys: 0 });
+  assert.deepEqual(cachedMethods(st, 'a'), { pin: 0, passkeys: 0 });
+  assert.equal(cachedMethods(st, 'b'), null);
+  st.setItem('blockit.unlock.c', '{"pin":"x"}');
+  assert.equal(cachedMethods(st, 'c'), null);
 });
 
 test('loosening commands are sensitive (match private.command_is_sensitive)', () => {
