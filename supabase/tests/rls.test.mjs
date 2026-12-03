@@ -192,7 +192,7 @@ scenario('anon (not signed in) can read and call nothing', async (s) => {
   await s.pair(a, p);
   await s.as(null);
   for (const t of ['devices', 'partnerships', 'pairing_codes', 'quotes', 'verse_picks', 'bible_books',
-    'commands', 'device_events', 'unblock_requests']) {
+    'commands', 'device_events', 'unblock_requests', 'people', 'content_nudges']) {
     await s.fails(`select * from public.${t}`, [], /permission denied/);
   }
   await s.fails("select public.register_device('x', 'windows', 'self', $1)", [KEY('A')], /permission denied/);
@@ -1220,4 +1220,265 @@ scenario('S15 device_set_mode: roles follow the mode, partners see the change', 
   await s.rows("select public.device_set_mode('self')");
   await s.as(p);
   assert.equal((await s.one('select role from public.partnerships')).role, 'accountability');
+});
+
+// ------------------------------------------------------------------ S15b
+
+const personOf = async (s, dev) => {
+  await s.as('postgres');
+  return (await s.one('select person_id from public.devices where id = $1', [dev.deviceId])).person_id;
+};
+const QINS = 'insert into public.quotes (person_id, partner_id, text, author) values ($1, $2, $3, $4) returning id';
+
+scenario('S15b every device gets its own person; devices and partners see only theirs', async (s) => {
+  const a = await s.device('Sam PC');
+  const b = await s.device('Other');
+  const p = await s.partner();
+  const q = await s.partner();
+  await s.pair(a, p, 'Mum');
+  const pa = await personOf(s, a);
+  const pb = await personOf(s, b);
+  assert.notEqual(pa, pb);
+  assert.equal((await s.one('select name from public.people where id = $1', [pa])).name, 'Sam PC');
+  await s.as(a);
+  assert.deepEqual((await s.rows('select id from public.people')).map((r) => r.id), [pa]);
+  await s.fails("update public.people set name = 'x'", [], /permission denied/);
+  await s.fails("insert into public.people (name) values ('x')", [], /permission denied/);
+  await s.fails('delete from public.people', [], /permission denied/);
+  await s.as(p);
+  assert.deepEqual((await s.rows('select id from public.people')).map((r) => r.id), [pa]);
+  await s.as(q);
+  assert.equal((await s.rows('select id from public.people')).length, 0);
+  await s.fails('select public.set_person_name($1, $2)', [pa, 'Sam'], /not one of your people/);
+  await s.as(p);
+  await s.rows('select public.set_person_name($1, $2)', [pa, ' Sam ']);
+  await s.fails('select public.set_person_name($1, $2)', [pa, 'x'.repeat(41)], /check/);
+  await s.fails('select public.set_person_name($1, $2)', [pb, 'Nope'], /not one of your people/);
+  await s.as(a);
+  assert.equal((await s.one('select name from public.people')).name, 'Sam');
+  await s.fails('select public.set_person_name($1, $2)', [pa, 'x'], /not one of your people/);
+});
+
+scenario('S15b pairing a second PC to an existing person: all partners, all content, one name', async (s) => {
+  const pc1 = await s.device('Sam desktop', 'parent');
+  const pc2 = await s.device('Sam laptop', 'self');
+  const mum = await s.partner();
+  const dad = await s.partner();
+  await s.pair(pc1, mum, 'Mum');
+  await s.pair(pc1, dad, 'Dad');
+  const sam = await personOf(s, pc1);
+  await s.as(mum);
+  await s.one(QINS, [sam, mum.id, 'You are loved.', 'Mum']);
+
+  // Mum pairs the laptop to Sam (her typed name is ignored: one name per account).
+  await s.as(pc2);
+  const { code } = await s.one('select * from public.create_pairing_code()');
+  const { content_rev: before } = (await s.one("select public.device_checkin('0.15.1') as c")).c;
+  await s.as(mum);
+  const { claim_pairing_code: got } = await s.one('select public.claim_pairing_code($1, $2, $3)', [code, 'Mother', sam]);
+  assert.equal(got, pc2.deviceId);
+  assert.equal(await personOf(s, pc2), sam);
+  await s.as('postgres');
+  assert.equal((await s.one('select count(*)::int as n from public.people where id <> $1 and name = $2', [sam, 'Sam laptop'])).n, 0, 'the empty person is gone');
+  const rows = await s.rows('select partner_id, role, display_name from public.partnerships where device_id = $1 order by display_name', [pc2.deviceId]);
+  assert.deepEqual(rows.map((r) => [r.display_name, r.role]), [['Dad', 'accountability'], ['Mum', 'accountability']], 'roles from the laptop\'s mode');
+
+  // The laptop sees Sam's quotes and its nudge moved on.
+  await s.as(pc2);
+  assert.deepEqual((await s.rows('select text from public.quotes')).map((r) => r.text), ['You are loved.']);
+  const c = (await s.one("select public.device_checkin('0.15.1') as c")).c;
+  assert.equal(c.person_id, sam);
+  assert.ok(Number(c.content_rev) > Number(before));
+  assert.equal(c.partners.length, 2);
+  // Dad sees the laptop too.
+  await s.as(dad);
+  assert.equal((await s.rows('select id from public.devices')).length, 2);
+});
+
+scenario('S15b a PC that already has partners stays with its person; strangers\' people are refused', async (s) => {
+  const pc = await s.device('Shared');
+  const other = await s.device('Other');
+  const p1 = await s.partner();
+  const p2 = await s.partner();
+  await s.pair(pc, p1, 'Coach');
+  await s.pair(other, p2, 'Friend');
+  const mine = await personOf(s, pc);
+  const theirs = await personOf(s, other);
+  // p2 tries to pull the already-paired PC into their own person: it stays put.
+  await s.as(pc);
+  let { code } = await s.one('select * from public.create_pairing_code()');
+  await s.as(p2);
+  await s.one('select public.claim_pairing_code($1, $2, $3)', [code, 'Friend', theirs]);
+  assert.equal(await personOf(s, pc), mine);
+  // A fresh PC can't be put into a person you don't manage.
+  const fresh = await s.device('Fresh');
+  const p3 = await s.partner();
+  await s.as(fresh);
+  ({ code } = await s.one('select * from public.create_pairing_code()'));
+  await s.as(p3);
+  await s.fails('select public.claim_pairing_code($1, $2, $3)', [code, 'Friend', mine], /not one of your people/);
+  // A new person can be named at pairing.
+  await s.one('select public.claim_pairing_code($1, $2, null, $3)', [code, 'Friend', 'Alex']);
+  await s.as('postgres');
+  assert.equal((await s.one('select p.name from public.people p join public.devices d on d.person_id = p.id where d.id = $1', [fresh.deviceId])).name, 'Alex');
+});
+
+scenario('S15b 5 partners per person, counted across devices', async (s) => {
+  const pc1 = await s.device('One');
+  const ps = [];
+  for (let i = 0; i < 5; i++) { ps.push(await s.partner()); await s.pair(pc1, ps[i], `P${i}`); }
+  const pc2 = await s.device('Two');
+  await s.as(pc2);
+  const { code } = await s.one('select * from public.create_pairing_code()');
+  const one = await personOf(s, pc1);
+  await s.as(ps[0]);
+  await s.one('select public.claim_pairing_code($1, $2, $3)', [code, 'x', one]);
+  await s.as(pc2);
+  const { code: c2 } = await s.one('select * from public.create_pairing_code()');
+  const sixth = await s.partner();
+  await s.as(sixth);
+  await s.fails('select public.claim_pairing_code($1, $2)', [c2, 'Six'], /5 partners/);
+});
+
+scenario('S15b leaving or being removed from one PC leaves the person; quotes go, one partner_left', async (s) => {
+  const pc1 = await s.device('One');
+  const pc2 = await s.device('Two');
+  const p = await s.partner();
+  const other = await s.partner();
+  await s.pair(pc1, p, 'Mum');
+  await s.pair(pc1, other, 'Dad');
+  const sam = await personOf(s, pc1);
+  await s.as(pc2);
+  let { code } = await s.one('select * from public.create_pairing_code()');
+  await s.as(p);
+  await s.one('select public.claim_pairing_code($1, $2, $3)', [code, 'Mum', sam]);
+  await s.one(QINS, [sam, p.id, 'Hi', 'Mum']);
+  // Leave from pc2 only: gone from both, quotes too, one partner_left.
+  await s.rows('delete from public.partnerships where device_id = $1', [pc2.deviceId]);
+  await s.as('postgres');
+  assert.equal((await s.one('select count(*)::int as n from public.partnerships where partner_id = $1', [p.id])).n, 0);
+  assert.equal((await s.one('select count(*)::int as n from public.quotes where partner_id = $1', [p.id])).n, 0);
+  assert.equal((await s.one("select count(*)::int as n from public.device_events where kind = 'partner_left'")).n, 1);
+  // The PC removing Dad removes him from the laptop as well.
+  await s.as(pc1);
+  await s.rows('select public.device_remove_partner($1)', [other.id]);
+  await s.as('postgres');
+  assert.equal((await s.one('select count(*)::int as n from public.partnerships where partner_id = $1', [other.id])).n, 0);
+  assert.equal((await s.one("select count(*)::int as n from public.device_events where kind = 'partner_left'")).n, 1, 'no extra partner_left');
+  // A deleted device keeps the person (and partners) for the other one.
+  await s.pair(pc1, p, 'Mum');
+  await s.as('postgres');
+  await s.rows('delete from auth.users where id = $1', [pc1.id]);
+  assert.equal(await personOf(s, pc2), sam);
+  assert.equal((await s.one('select count(*)::int as n from public.partnerships where device_id = $1', [pc2.deviceId])).n, 1);
+  await s.rows('delete from auth.users where id = $1', [pc2.id]);
+  assert.equal((await s.one('select count(*)::int as n from public.people where id = $1', [sam])).n, 0, 'last device gone: person gone');
+});
+
+scenario('S15b quotes + verse picks belong to the person: write for your people only', async (s) => {
+  const pc1 = await s.device('One');
+  const pc2 = await s.device('Two');
+  const stranger = await s.device('Else');
+  const p = await s.partner();
+  const p2 = await s.partner();
+  await s.pair(pc1, p, 'Mum');
+  await s.pair(stranger, p2, 'X');
+  const sam = await personOf(s, pc1);
+  await s.as(pc2);
+  const { code } = await s.one('select * from public.create_pairing_code()');
+  await s.as(p);
+  await s.one('select public.claim_pairing_code($1, $2, $3)', [code, 'Mum', sam]);
+  const strangerPerson = await personOf(s, stranger);
+  await s.as(p);
+  await s.one(QINS, [sam, p.id, 'Hold on.', 'Mum']);
+  await s.fails(QINS, [strangerPerson, p.id, 'x', 'Mum'], /row-level security/);
+  await s.as(p);
+  await s.fails(QINS, [sam, p2.id, 'pretend', 'X'], /row-level security/);
+  await s.fails('update public.quotes set person_id = $1', [sam], /permission denied/);
+  // An older dashboard that still sends device_id lands on the person.
+  await s.rows('insert into public.quotes (device_id, partner_id, text, author) values ($1, $2, $3, $4)', [pc2.deviceId, p.id, 'Old site', 'Mum']);
+  // Verses: allowed once any of the person's PCs has them on.
+  const vins = 'insert into public.verse_picks (person_id, partner_id, book, chapter, verse_start) values ($1, $2, $3, $4, $5)';
+  await s.fails(vins, [sam, p.id, '1CO', 10, 13], /row-level security/);
+  await s.as(pc2);
+  await s.rows('update public.devices set verses_enabled = true');
+  await s.as(p);
+  await s.rows(vins, [sam, p.id, '1CO', 10, 13]);
+  await s.fails(vins, [sam, p.id, '1CO', 10, 13], /unique|duplicate/);
+  for (const dev of [pc1, pc2]) {
+    await s.as(dev);
+    assert.equal((await s.rows('select * from public.quotes')).length, 2);
+    assert.equal((await s.rows('select * from public.verse_picks')).length, 1);
+    assert.equal((await s.rows('select * from public.quotes where device_id is not null')).length, 0);
+  }
+  await s.as(stranger);
+  assert.equal((await s.rows('select * from public.quotes')).length, 0);
+  assert.equal((await s.rows('select * from public.verse_picks')).length, 0);
+  await s.as(p2);
+  assert.equal((await s.rows('select * from public.quotes')).length, 0);
+});
+
+scenario('S15b pack choice: partner or device sets it, keys checked, devices nudged', async (s) => {
+  const pc = await s.device('One');
+  const p = await s.partner();
+  const q = await s.partner();
+  await s.pair(pc, p, 'Mum');
+  const sam = await personOf(s, pc);
+  await s.as(pc);
+  const rev0 = Number((await s.one('select content_rev from public.content_nudges')).content_rev);
+  await s.as(p);
+  await s.rows('select public.set_person_pack($1, false, $2)', [sam, ['0a1b2c3d', '0a1b2c3d', 'ffffffff']]);
+  await s.fails('select public.set_person_pack($1, false, $2)', [sam, ['NOTAKEY!']], /check/);
+  await s.fails('select public.set_person_pack($1, false, $2)', [sam, Array.from({ length: 1001 }, (_, i) => i.toString(16).padStart(8, '0'))], /check/);
+  await s.as(q);
+  await s.fails('select public.set_person_pack($1, true, $2)', [sam, []], /not one of your people/);
+  await s.fails('select public.device_set_pack(true, $1)', [[]], /not a device/);
+  await s.as(pc);
+  const row = await s.one('select pack_off, pack_hidden from public.people');
+  assert.deepEqual([row.pack_off, row.pack_hidden], [false, ['0a1b2c3d', 'ffffffff']]);
+  assert.ok(Number((await s.one('select content_rev from public.content_nudges')).content_rev) > rev0);
+  await s.rows('select public.device_set_pack(true, $1)', [[]]);
+  await s.as(p);
+  assert.equal((await s.one('select pack_off from public.people')).pack_off, true);
+  // Nudges: a device sees only its own row; nobody writes them directly.
+  await s.fails('update public.content_nudges set content_rev = 0', [], /permission denied/);
+  assert.equal((await s.rows('select * from public.content_nudges')).length, 0);
+});
+
+scenario('S15b one partner name per account (set_my_name), used for new pairings', async (s) => {
+  const a = await s.device('A');
+  const b = await s.device('B');
+  const p = await s.partner();
+  await s.pair(a, p, 'Mum');
+  await s.as(p);
+  await s.rows('select public.set_my_name($1)', ['  Mother ']);
+  await s.fails('select public.set_my_name($1)', [''], /1 to 40/);
+  await s.fails('select public.set_my_name($1)', ['x'.repeat(41)], /1 to 40/);
+  await s.as(b);
+  const { code } = await s.one('select * from public.create_pairing_code()');
+  await s.as(p);
+  await s.one('select public.claim_pairing_code($1, $2)', [code, 'Typed something else']);
+  const names = await s.rows('select distinct display_name from public.partnerships');
+  assert.deepEqual(names.map((r) => r.display_name), ['Mother']);
+  const anonU = await s.user({ anon: true });
+  await s.as(anonU);
+  await s.fails('select public.set_my_name($1)', ['x'], /sign in/);
+});
+
+scenario('S15b co-parent invite reaches all devices of the person', async (s) => {
+  const pc1 = await s.device('One', 'parent');
+  const pc2 = await s.device('Two', 'parent');
+  const mum = await s.partner();
+  const dad = await s.partner();
+  await s.pair(pc1, mum, 'Mum');
+  await s.as(pc2);
+  const { code } = await s.one('select * from public.create_pairing_code()');
+  const one = await personOf(s, pc1);
+  await s.as(mum);
+  await s.one('select public.claim_pairing_code($1, $2, $3)', [code, 'Mum', one]);
+  await s.as(mum);
+  const { code: inv } = await s.one('select * from public.create_partner_invite($1)', [[pc1.deviceId]]);
+  await s.as(dad);
+  await s.one('select public.claim_pairing_code($1, $2)', [inv, 'Dad']);
+  assert.equal((await s.rows('select device_id from public.partnerships')).length, 2);
 });
