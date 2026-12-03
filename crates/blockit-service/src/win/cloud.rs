@@ -13,8 +13,11 @@
 //!   as the service stops (so `uninstall_started` gets out before the
 //!   uninstaller deletes the data folder).
 //!
-//! - **Content** (S15): partner quotes and verse picks every 30 min (and
-//!   when the Quotes page opens), cached in the sealed config; the verse
+//! - **Content** (S15, S15b): the person's partner quotes, verse picks and
+//!   built-in pack choice, re-read when the check-in's `content_rev` moves
+//!   (Realtime nudges a check-in at once), at least hourly, and when the
+//!   Quotes page asks (works locked, at most every 15 s); cached in the
+//!   sealed config. A pack choice made on this PC is sent first. The verse
 //!   switch and the mode are pushed when they change; the weekly summary
 //!   (counts only) goes out once a week.
 //!
@@ -58,8 +61,12 @@ const RT_RETRY_MIN: Duration = Duration::from_secs(30);
 const RT_RETRY_MAX: Duration = Duration::from_secs(600);
 /// A UI request waits this long for the cloud thread.
 const UI_TIMEOUT: Duration = Duration::from_secs(30);
-/// Partner quotes and verse picks are read this often (S15).
-const CONTENT_EVERY: Duration = Duration::from_secs(30 * 60);
+/// Partner content is re-read at least this often (S15b: hourly; changes
+/// normally arrive sooner through `content_rev`).
+const CONTENT_EVERY: Duration = Duration::from_secs(60 * 60);
+/// The app's "check for new ones" (works locked) reaches the server at most
+/// this often.
+const REFRESH_MIN: Duration = Duration::from_secs(15);
 
 struct Job {
     req: UiToService,
@@ -157,6 +164,8 @@ struct Rt {
     alive: AtomicBool,
     joined: AtomicBool,
     change: AtomicBool,
+    /// S15b: the person's content changed (check in now).
+    content_change: AtomicBool,
     last_rx_ms: AtomicI64,
     refs: AtomicU64,
 }
@@ -204,6 +213,10 @@ struct Worker {
     decided: HashMap<Uuid, (&'static str, String)>,
     /// S15: next partner-content read.
     next_content: Instant,
+    /// S15b: the `content_rev` last read (None: read at the next check-in).
+    content_rev: Option<i64>,
+    /// S15b: last content read the app asked for.
+    last_refresh: Option<Instant>,
     /// S15: a failed settings push (verses, mode, summary) waits until then.
     next_push: Instant,
 }
@@ -239,6 +252,8 @@ pub fn run(ctx: Arc<Ctx>) {
         rt_next_hb: now,
         decided: HashMap::new(),
         next_content: now,
+        content_rev: None,
+        last_refresh: None,
         next_push: now,
     };
     loop {
@@ -349,6 +364,9 @@ impl Worker {
         if self.rt.change.swap(false, Ordering::Relaxed) {
             self.next_poll = now;
         }
+        if self.rt.content_change.swap(false, Ordering::Relaxed) {
+            self.next_checkin = now;
+        }
         if now >= self.next_checkin {
             self.checkin();
         }
@@ -387,8 +405,10 @@ impl Worker {
                 }
                 self.next_checkin = now + if pairing { PAIRING_CHECKIN } else { heartbeat };
                 self.upload_if_due(true);
-                if changed || now >= self.next_content {
-                    let _ = self.sync_content();
+                let moved = c.content_rev.is_some() && c.content_rev != self.content_rev;
+                let dirty = self.ctx.config().content.pack_dirty;
+                if (changed || moved || dirty || now >= self.next_content) && self.sync_content().is_ok() {
+                    self.content_rev = c.content_rev;
                 }
                 if now >= self.next_push {
                     self.push_settings();
@@ -434,10 +454,38 @@ impl Worker {
         false
     }
 
-    /// S15: read partner quotes and verse picks into the config cache.
+    /// S15/S15b: send a pack choice made here, then read the person's
+    /// partner quotes, verse picks and pack choice into the config cache.
     fn sync_content(&mut self) -> Result<(), NetError> {
         self.next_content = Instant::now() + CONTENT_EVERY;
         let t = self.token()?;
+        let cfg = self.ctx.config();
+        if cfg.content.pack_dirty {
+            let (off, hidden) = (cfg.content.pack_off, cfg.content.pack_hidden.clone());
+            let r = self.client().rpc::<Value>(
+                &t,
+                "device_set_pack",
+                json!({ "p_off": off, "p_hidden": hidden }),
+            );
+            match r {
+                Ok(_) => {
+                    slog!("quote pack choice sent");
+                    // Only if it wasn't changed again meanwhile.
+                    if let Err(e) = self.ctx.update_config(|c| {
+                        if c.content.pack_off == off && c.content.pack_hidden == hidden {
+                            c.content.pack_dirty = false;
+                        }
+                    }) {
+                        slog!("couldn't store the pack choice: {e}");
+                    }
+                }
+                Err(e) => {
+                    slog!("couldn't send the quote pack choice: {e}");
+                    self.next_content = Instant::now() + Duration::from_secs(5 * 60);
+                    return Err(e);
+                }
+            }
+        }
         let res = self
             .client()
             .select::<logic::QuoteRow>(
@@ -453,8 +501,13 @@ impl Worker {
                         "select=partner_id,book,chapter,verse_start,verse_end&order=created_at.asc&limit=1000",
                     )
                     .map(|v| (q, v))
+            })
+            .and_then(|(q, v)| {
+                self.client()
+                    .select::<logic::PackRow>(&t, "people", "select=pack_off,pack_hidden&limit=1")
+                    .map(|p| (q, v, p.into_iter().next()))
             });
-        let (quotes, verses) = match res {
+        let (quotes, verses, pack) = match res {
             Ok(x) => x,
             Err(e) => {
                 slog!("couldn't read partner quotes: {e}");
@@ -464,11 +517,27 @@ impl Worker {
         };
         let cfg = self.ctx.config();
         let (q, v) = logic::content_from_rows(&quotes, &verses, &cfg.remote.partners);
-        if cfg.content.partner_quotes != q || cfg.content.partner_verses != v {
-            slog!("partner quotes: {}, verses: {}", q.len(), v.len());
+        let pack = pack.as_ref().and_then(logic::PackRow::clean);
+        let pack_new = pack
+            .as_ref()
+            .filter(|(off, h)| !cfg.content.pack_dirty && (*off != cfg.content.pack_off || *h != cfg.content.pack_hidden));
+        if cfg.content.partner_quotes != q || cfg.content.partner_verses != v || pack_new.is_some() {
+            slog!(
+                "partner quotes: {}, verses: {}{}",
+                q.len(),
+                v.len(),
+                if pack_new.is_some() { ", pack choice updated" } else { "" }
+            );
+            let pack_new = pack_new.cloned();
             if let Err(e) = self.ctx.update_config(|c| {
                 c.content.partner_quotes = q;
                 c.content.partner_verses = v;
+                if let Some((off, h)) = pack_new
+                    && !c.content.pack_dirty
+                {
+                    c.content.pack_off = off;
+                    c.content.pack_hidden = h;
+                }
             }) {
                 slog!("couldn't store partner quotes: {e}");
             }
@@ -782,10 +851,13 @@ impl Worker {
             }
             UiToService::GetRemote => ServiceToUi::Remote(view(&self.ctx)),
             UiToService::RefreshContent => {
-                if self.online()
-                    && let Err(e) = self.sync_content()
-                {
-                    return net_err(&e);
+                // Works locked (S15b), so at most one real read per 15 s.
+                let recent = self.last_refresh.is_some_and(|t| t.elapsed() < REFRESH_MIN);
+                if self.online() && !recent {
+                    self.last_refresh = Some(Instant::now());
+                    if let Err(e) = self.sync_content() {
+                        return net_err(&e);
+                    }
                 }
                 ServiceToUi::Content(Box::new(self.ctx.config().content))
             }
@@ -928,8 +1000,12 @@ fn realtime_reader(rt: &Rt, ctx: &Ctx, conn: &dyn WsConnect, url: &str, device: 
                     slog!("live updates: {why}");
                 }
             }
-            Incoming::Change => {
-                rt.change.store(true, Ordering::Relaxed);
+            Incoming::Change { content } => {
+                if content {
+                    rt.content_change.store(true, Ordering::Relaxed);
+                } else {
+                    rt.change.store(true, Ordering::Relaxed);
+                }
                 ctx.cloud_wake.set();
             }
             Incoming::Closed(_) => break,

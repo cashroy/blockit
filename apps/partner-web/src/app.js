@@ -6,6 +6,7 @@ import { h, brand, toast, field, busy, friendly, fmtDate, ask, askText, pillChoi
 import { wording, STRICTNESS, KINDS, kindMode } from './wording.js';
 import { describe, deviceStatus, pauseState, timeAgo } from './events.js';
 import { formatRef, versePicker } from './verses.js';
+import { loadPack, searchPack } from './pack.js';
 import { signinGuard } from './guard.js';
 import { redirectIfOldAddress } from './redirect.js';
 import { codeFromText, pairLink, qrSvg } from './qr.js';
@@ -31,7 +32,7 @@ function nav() {
   return h('header', { class: 'top' },
     h('a', { href: '#/', class: 'wordmark', 'aria-label': 'block it. home' }, brand()),
     session ? h('nav', {},
-      h('a', { href: '#/' }, 'Devices'),
+      h('a', { href: '#/' }, 'People'),
       h('a', { href: '#/account' }, 'Account')) : null,
     !navigator.onLine ? h('span', { class: 'tag offline' }, 'Offline') : null,
     queued ? h('span', { class: 'tag queued', title: 'Sent when you are back online' }, `${queued} waiting`) : null);
@@ -69,6 +70,7 @@ function route() {
   if (path === 'account') return accountPage();
   if (path === 'invite') return invitePage();
   if (path === 'd' && rest[0]) return devicePage(rest[0]);
+  if (path === 'p' && rest[0]) return personPage(rest[0]);
   return homePage();
 }
 
@@ -286,46 +288,62 @@ async function recoveryCodePage(isNew) {
 
 // ------------------------------------------------------------- devices
 
+// S15b: people, each with their devices.
 async function homePage() {
   page(h('p', { class: 'muted' }, 'Loading…'));
-  let pairs, notes, latest;
+  let people, notes, latest;
   try {
-    [pairs, notes] = await Promise.all([api.myDevices(session.user.id), api.notices()]);
-    latest = await api.latestEvents(pairs.map((p) => p.device_id));
+    [people, notes] = await Promise.all([api.myPeople(session.user.id), api.notices()]);
+    latest = await api.latestEvents(people.flatMap((x) => x.pairs.map((p) => p.device_id)));
   } catch (e) {
     return page(h('p', { class: 'note alert' }, friendly(e)), h('button', { class: 'btn', onclick: route }, 'Try again'));
   }
-  const cards = pairs.map((p) => {
-    const d = p.device;
-    const w = wording(d.mode);
-    const st = deviceStatus(d);
-    const alert = latest.find((e) => e.device_id === d.id && describe(e).tone === 'alert');
-    return h('a', { class: 'panel device', href: `#/d/${d.id}` },
-      h('div', { class: 'row' }, h('h3', {}, d.name), h('span', { class: `tag ${st.online ? 'ok' : ''}` }, st.text)),
-      h('p', { class: 'muted small' }, `${w.tag} · you're "${p.display_name}"`),
-      alert ? h('p', { class: 'alert-line' }, `${describe(alert).text} · ${timeAgo(Date.now() - new Date(alert.occurred_at))}`) : null);
+  const cards = people.map((person) => {
+    const w = wording(person.pairs[0].device.mode);
+    return h('div', { class: 'panel person' },
+      h('a', { class: 'row person-head', href: `#/p/${person.id}` },
+        h('h3', {}, person.name), h('span', { class: 'link' }, 'Quotes & more')),
+      h('p', { class: 'muted small' }, `${w.tag} · ${person.pairs.length === 1 ? '1 device' : `${person.pairs.length} devices`}`),
+      h('ul', { class: 'list devices' }, person.pairs.map((p) => {
+        const d = p.device;
+        const st = deviceStatus(d);
+        const alert = latest.find((e) => e.device_id === d.id && describe(e).tone === 'alert');
+        return h('li', {},
+          h('a', { href: `#/d/${d.id}`, class: 'device-link' }, h('strong', {}, d.name),
+            alert ? h('span', { class: 'alert-line' }, ` ${describe(alert).text} · ${timeAgo(Date.now() - new Date(alert.occurred_at))}`) : null),
+          h('span', { class: `tag ${st.online ? 'ok' : ''}` }, st.text));
+      })));
   });
   page(
-    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Dashboard'), h('h1', {}, 'Devices')),
+    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Dashboard'), h('h1', {}, 'People')),
     notes.map((n) => h('div', { class: 'note alert' },
       `"${n.device_name}" removed you from it (${fmtDate(n.created_at)}).`,
       h('button', { class: 'link', onclick: async () => { await api.dismissNotice(n.id); route(); } }, 'OK'))),
     cards.length ? h('div', { class: 'grid' }, cards)
-      : h('div', { class: 'panel' }, h('p', {}, `No devices yet. ${myWords().pairHint}`)),
+      : h('div', { class: 'panel' }, h('p', {}, `Nobody yet. ${myWords().pairHint}`)),
     h('div', { class: 'row wrap-gap' },
       h('a', { class: 'btn primary', href: '#/pair' }, myKind() === 'parent' ? "Add a child's PC" : 'Add a device'),
-      myKind() === 'parent' && pairs.some((p) => p.device.mode === 'parent')
+      myKind() === 'parent' && people.some((x) => x.pairs.some((p) => p.device.mode === 'parent'))
         ? h('a', { class: 'btn', href: '#/invite' }, 'Add a parent') : null));
 }
 
-function pairPage(prefill = null) {
+async function pairPage(prefill = null) {
   const code = h('input', { type: 'text', class: 'mono big', placeholder: 'XXXX-XXXX', maxlength: 12, autocomplete: 'off',
     autocapitalize: 'characters', spellcheck: 'false', required: true, value: prefill ?? '' });
-  // Your own name (shown with your quotes and verses), not the PC's or the
-  // child's: pre-filled from the account so it's rarely typed at all.
+  // S15b: one name per account (shown with your quotes and verses), never
+  // the PC's or the child's. Your existing name, else the account's.
+  let people = [];
+  try { people = await api.myPeople(session.user.id); } catch { /* offline: a new person */ }
   const meta = session?.user?.user_metadata || {};
-  const known = String(meta.full_name || meta.name || '').trim().slice(0, 40);
+  const mine = people[0]?.pairs[0]?.display_name;
+  const known = String(mine || meta.full_name || meta.name || '').trim().slice(0, 40);
   const name = h('input', { type: 'text', maxlength: 40, required: true, placeholder: 'e.g. Mum, Dad, Sam', value: known });
+  // Who the PC is for: one of my people, or someone new (named here).
+  let who = people.length ? null : 'new';
+  const newName = h('input', { type: 'text', maxlength: 40, placeholder: myKind() === 'parent' ? "Your child's name, e.g. Sam" : 'Their name, e.g. Sam' });
+  const newBox = h('div', { hidden: who !== 'new' }, field('Their name', newName, 'Only you and their other parents/partners see it. You can change it later.'));
+  const whoPick = people.length ? pillChoice([...people.map((x) => [x.id, x.name]), ['new', 'Someone new']], null, 'Who is this PC for?',
+    (v) => { who = v; newBox.hidden = v !== 'new'; }) : null;
   const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Pair');
   const scan = canScan() ? h('button', { class: 'btn', type: 'button', onclick: async () => {
     const text = await scanQr();
@@ -339,18 +357,28 @@ function pairPage(prefill = null) {
     h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, myKind() === 'parent' ? "Add a child's PC" : 'Add a device'),
       h('h1', {}, prefill ? 'Almost there' : 'Scan or type the code')),
     h('div', { class: 'panel' },
-      prefill ? h('p', {}, 'Code from the QR: ', h('strong', { class: 'mono' }, prefill), '. Add your name and tap Pair.')
+      prefill ? h('p', {}, 'Code from the QR: ', h('strong', { class: 'mono' }, prefill), '. Check the details and tap Pair.')
         : h('p', { class: 'muted' }, `${myWords().pairHint} Online features must be on. Scan the QR code it shows, or type the code. It works once, for 10 minutes.`),
       prefill ? null : scan,
       h('form', { class: 'stack', onsubmit: (e) => {
         e.preventDefault();
         busy(submit, async () => {
-          const id = await api.claimCode(code.value, name.value.trim());
+          if (!who) throw new Error('Pick who this PC is for.');
+          const typed = name.value.trim();
+          if (mine && typed && typed !== mine) await api.setMyName(typed);
+          const id = await api.claimCode(code.value, typed, who === 'new' ? null : who,
+            who === 'new' ? newName.value.trim() || null : null);
           if (!id) throw new Error("That code didn't work. Check it, or show a new one on the PC.");
           toast('Paired.');
           go(`#/d/${id}`);
         });
-      } }, field('Pairing code', code), field('Your name (not theirs)', name, 'Shown with your quotes and verses, e.g. “— Mum”.'), submit)));
+      } },
+        field('Pairing code', code),
+        whoPick ? h('div', { class: 'stack' }, h('p', { class: 'label' }, 'Who is this PC for?'), whoPick.el,
+          h('p', { class: 'muted small' }, "Their quotes and verses reach every PC of theirs. A PC that already has a partner stays with its person.")) : null,
+        newBox,
+        field('Your name (not theirs)', name, 'Shown with your quotes and verses, e.g. “— Mum”. One name for all your people.'),
+        submit)));
 }
 
 // Parent: invite another parent to co-manage Parent-mode devices.
@@ -359,6 +387,10 @@ async function invitePage() {
   let pairs = [];
   try {
     pairs = (await api.myDevices(session.user.id)).filter((p) => p.device.mode === 'parent' && p.role === 'parent');
+    // S15b: invite to people (all of their Parent-mode PCs).
+    const ppl = await api.myPeople(session.user.id);
+    pairs = ppl.map((x) => ({ person: x, ids: x.pairs.filter((p) => pairs.some((q) => q.device_id === p.device_id)).map((p) => p.device_id) }))
+      .filter((x) => x.ids.length);
   } catch (e) {
     return page(h('p', { class: 'note alert' }, friendly(e)));
   }
@@ -367,11 +399,11 @@ async function invitePage() {
       h('a', { class: 'btn', href: '#/' }, 'Back'));
   }
   const boxes = pairs.map((p) => h('label', { class: 'check' },
-    h('input', { type: 'checkbox', value: p.device_id, checked: true }), ` ${p.device.name}`));
+    h('input', { type: 'checkbox', value: p.ids.join(','), checked: true }), ` ${p.person.name}`));
   const out = h('div', { class: 'stack' });
   const make = h('button', { class: 'btn primary', onclick: () => busy(make, async () => {
-    const ids = boxes.map((b) => b.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
-    if (!ids.length) throw new Error('Pick at least one PC.');
+    const ids = boxes.map((b) => b.querySelector('input')).filter((i) => i.checked).flatMap((i) => i.value.split(','));
+    if (!ids.length) throw new Error('Pick at least one person.');
     const { code, expires_at } = await api.createInvite(ids);
     const link = pairLink(code);
     out.replaceChildren(
@@ -388,8 +420,8 @@ async function invitePage() {
   page(
     h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Parent mode'), h('h1', {}, 'Add a parent')),
     h('div', { class: 'panel' },
-      h('p', { class: 'muted' }, 'Another parent or carer gets the same controls and alerts for the PCs you pick.'),
-      h('fieldset', { class: 'choices' }, h('legend', { class: 'label' }, 'PCs to share'), boxes),
+      h('p', { class: 'muted' }, 'Another parent or carer gets the same controls and alerts for the children you pick, on all their PCs.'),
+      h('fieldset', { class: 'choices' }, h('legend', { class: 'label' }, 'Children to share'), boxes),
       make, out));
 }
 
@@ -414,20 +446,20 @@ async function devicePage(id) {
 
   const sections = {
     status: h('div'), requests: h('div'), controls: h('div'), commands: h('div'),
-    summary: h('div'), events: h('div'), quotes: h('div'), verses: h('div'), me: h('div'),
+    summary: h('div'), events: h('div'), me: h('div'),
   };
   page(
     h('section', { class: 'hero small' },
       h('p', { class: 'eyebrow' }, w.tag),
       h('h1', {}, d.name),
-      h('p', { class: 'muted' }, `${w.Their} ${d.platform === 'macos' ? 'Mac' : 'PC'}`)),
+      h('p', { class: 'muted' }, `${w.Their} ${d.platform === 'macos' ? 'Mac' : 'PC'} · `,
+        h('a', { href: `#/p/${d.person_id}` }, 'Quotes, verses and their other devices'))),
     Object.values(sections));
 
   const refresh = async () => {
     try {
-      const [ev, req, cmds, qs, vs, sums] = await Promise.all([
-        api.events(id), api.unblockRequests(id), api.myCommands(id), api.quotes(id),
-        d.verses_enabled ? api.versePicks(id) : Promise.resolve([]),
+      const [ev, req, cmds, sums] = await Promise.all([
+        api.events(id), api.unblockRequests(id), api.myCommands(id),
         api.weeklySummaries(id).catch(() => []),
       ]);
       const fresh = (await api.myDevices(session.user.id)).find((p) => p.device_id === id)?.device ?? d;
@@ -436,14 +468,12 @@ async function devicePage(id) {
       renderCommands(sections.commands, cmds);
       renderSummaries(sections.summary, sums, w);
       renderEvents(sections.events, ev);
-      renderQuotes(sections.quotes, qs, d, refresh);
-      renderVerses(sections.verses, vs, fresh, refresh);
     } catch (e) {
       toast(friendly(e), 'alert');
     }
   };
   renderControls(sections.controls, d, w, refresh);
-  renderMe(sections.me, pair, w);
+  renderDevicePartners(sections.me, pair, w);
   await refresh();
 
   // Live updates while this page is open (RLS applies to Realtime).
@@ -606,7 +636,7 @@ function renderEvents(el, ev) {
     h('p', { class: 'muted small' }, 'Counts and app names only. Never screenshots or screen text.')));
 }
 
-function renderQuotes(el, qs, d, refresh) {
+function renderQuotes(el, qs, person, refresh) {
   const text = h('textarea', { maxlength: 200, rows: 3, placeholder: 'Something short and kind they will see when something is blocked.' });
   const author = h('input', { type: 'text', maxlength: 60, placeholder: 'Author (e.g. your name)' });
   let editing = null;
@@ -621,9 +651,9 @@ function renderQuotes(el, qs, d, refresh) {
       if (!t || !a) throw new Error('Add the quote and who said it.');
       const op = editing
         ? { t: 'quote_edit', id: editing, text: t, author: a }
-        : { t: 'quote_add', device: d.id, partner: session.user.id, text: t, author: a };
+        : { t: 'quote_add', person: person.id, partner: session.user.id, text: t, author: a };
       const s = await api.act(op, editing ? 'Edit quote' : 'Add quote');
-      toast(s === 'queued' ? 'Saved. It will be sent when you are online.' : 'Saved. It syncs to the PC.');
+      toast(s === 'queued' ? 'Saved. It will be sent when you are online.' : 'Saved. It reaches their PCs in a moment.');
       refresh();
     });
   } }, field('Quote', text), left, field('Author', author), save);
@@ -646,10 +676,10 @@ function renderQuotes(el, qs, d, refresh) {
     form));
 }
 
-function renderVerses(el, picks, d, refresh) {
-  if (!d.verses_enabled) {
+function renderVerses(el, picks, person, refresh) {
+  if (!person.pairs.some((p) => p.device.verses_enabled)) {
     return el.replaceChildren(section('Bible verses',
-      h('p', { class: 'muted small' }, 'Verses are off on this PC. They can be turned on in block it. on the PC (Quotes page, no password needed).')));
+      h('p', { class: 'muted small' }, 'Verses are off on their PCs. They can be turned on in block it. on the PC (Quotes page, no password needed).')));
   }
   // Keep the picker (and its place) across refreshes; only its lists repaint.
   el.replaceChildren(section('Bible verses',
@@ -657,7 +687,7 @@ function renderVerses(el, picks, d, refresh) {
     versePicker({
       picked: picks,
       add: (v, btn) => busy(btn, async () => {
-        const s = await api.act({ t: 'verse_add', device: d.id, partner: session.user.id, ...v }, `Verse ${formatRef(v)}`);
+        const s = await api.act({ t: 'verse_add', person: person.id, partner: session.user.id, ...v }, `Verse ${formatRef(v)}`);
         toast(s === 'queued' ? 'Saved. It will be sent when you are online.' : `Added ${formatRef(v)}.`);
         refresh();
       }),
@@ -668,29 +698,138 @@ function renderVerses(el, picks, d, refresh) {
     })));
 }
 
-async function renderMe(el, pair, w) {
-  const name = h('input', { type: 'text', maxlength: 40, value: pair.display_name });
+// Parent mode: who else manages this PC (co-parents see each other).
+async function renderDevicePartners(el, pair, w) {
+  if (pair.device.mode !== 'parent') return el.replaceChildren();
   let others = [];
   try { others = await api.devicePartners(pair.device_id); } catch { /* offline */ }
-  const parent = pair.device.mode === 'parent';
-  el.replaceChildren(section(parent ? 'Parents on this PC' : 'You on this device',
-    parent ? h('ul', { class: 'list' }, others.map((o) => h('li', {},
+  el.replaceChildren(section('Parents on this PC',
+    h('ul', { class: 'list' }, others.map((o) => h('li', {},
       h('span', {}, o.display_name, o.is_me ? h('span', { class: 'muted small' }, ' (you)') : null),
-      h('span', { class: 'muted small' }, `since ${fmtDate(o.paired_at)}`)))) : null,
-    parent ? h('p', { class: 'muted small' }, 'To remove someone, use block it. on the PC (Partner page), or they can leave here.') : null,
-    parent && pair.role === 'parent' ? h('a', { class: 'btn small', href: '#/invite' }, 'Add a parent') : null,
-    field('Your name on their screen', name, w.displayHint),
-    h('div', { class: 'row wrap-gap' },
-      h('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
-        await api.renameMe(pair.device_id, session.user.id, name.value.trim());
-        toast('Saved.');
-      }) }, 'Save name'),
-      h('button', { class: 'btn small danger', onclick: (e) => busy(e.currentTarget, async () => {
-        if (!(await ask({ title: 'Leave this device', body: `Stop being a ${w.you} for ${pair.device.name}? Your quotes and verses for it are removed too.`, ok: 'Leave', danger: true }))) return;
-        await api.leaveDevice(pair.device_id, session.user.id);
-        toast('Done.');
-        go('#/');
-      }) }, 'Leave this device'))));
+      h('span', { class: 'muted small' }, `since ${fmtDate(o.paired_at)}`)))),
+    h('p', { class: 'muted small' }, 'To remove someone, use block it. on the PC (Partner page), or they can leave on the person\'s page.'),
+    pair.role === 'parent' ? h('a', { class: 'btn small', href: '#/invite' }, 'Add a parent') : null));
+}
+
+// S15b: a person: their devices, quotes, verse picks, built-in pack choice.
+async function personPage(id) {
+  page(h('p', { class: 'muted' }, 'Loading…'));
+  let person;
+  try {
+    person = (await api.myPeople(session.user.id)).find((x) => x.id === id);
+  } catch (e) {
+    return page(h('p', { class: 'note alert' }, friendly(e)));
+  }
+  if (!person) return page(h('p', { class: 'note' }, "You don't look after this person."), h('a', { class: 'btn', href: '#/' }, 'Back'));
+  const w = wording(person.pairs[0].device.mode);
+  const title = h('h1', {}, person.name);
+  const sections = { devices: h('div'), quotes: h('div'), verses: h('div'), pack: h('div'), me: h('div') };
+  page(
+    h('section', { class: 'hero small' },
+      h('p', { class: 'eyebrow' }, w.tag),
+      title,
+      h('button', { class: 'link', onclick: async () => {
+        const n = await askText({ title: 'Their name', value: person.name, max: 40 });
+        if (!n || n === person.name) return;
+        try { await api.setPersonName(person.id, n); person.name = n; title.textContent = n; toast('Saved.'); } catch (e) { toast(friendly(e), 'alert'); }
+      } }, 'Rename')),
+    Object.values(sections));
+
+  sections.devices.replaceChildren(section(person.pairs.length === 1 ? 'Device' : 'Devices',
+    h('ul', { class: 'list devices' }, person.pairs.map((p) => {
+      const st = deviceStatus(p.device);
+      return h('li', {}, h('a', { href: `#/d/${p.device_id}`, class: 'device-link' }, h('strong', {}, p.device.name)),
+        h('span', { class: `tag ${st.online ? 'ok' : ''}` }, st.text));
+    })),
+    h('p', { class: 'muted small' }, 'To add another PC of theirs, tap "Add a device" on the People page and pick them.')));
+
+  const refresh = async () => {
+    try {
+      const fresh = (await api.myPeople(session.user.id)).find((x) => x.id === id) ?? person;
+      const [qs, vs] = await Promise.all([
+        api.quotes(id),
+        fresh.pairs.some((p) => p.device.verses_enabled) ? api.versePicks(id) : Promise.resolve([]),
+      ]);
+      renderQuotes(sections.quotes, qs, fresh, refresh);
+      renderVerses(sections.verses, vs, fresh, refresh);
+    } catch (e) {
+      toast(friendly(e), 'alert');
+    }
+  };
+  renderPack(sections.pack, person);
+  renderMe(sections.me, person, w);
+  await refresh();
+}
+
+// S15b: the built-in quote pack: on/off and single quotes hidden. Saved at
+// once; their PCs pick it up within seconds (or at the latest in an hour).
+async function renderPack(el, person) {
+  let off = !!person.pack_off;
+  let hidden = new Set(person.pack_hidden || []);
+  let list = [];
+  let query = '';
+  const rows = h('ul', { class: 'list pack' });
+  const count = h('p', { class: 'muted small' });
+  const search = h('input', { type: 'text', placeholder: 'Search the quotes', 'aria-label': 'Search the built-in quotes', spellcheck: 'false',
+    oninput: () => { query = search.value; paintRows(); } });
+  const save = async () => {
+    await api.setPersonPack(person.id, off, [...hidden].sort());
+    person.pack_off = off;
+    person.pack_hidden = [...hidden];
+  };
+  const showAll = h('button', { class: 'btn small', type: 'button', onclick: (e) => busy(e.currentTarget, async () => {
+    const before = hidden;
+    hidden = new Set();
+    try { await save(); } catch (x) { hidden = before; throw x; }
+    paintRows();
+  }) }, 'Show all again');
+  const paintRows = () => {
+    const n = list.filter((q) => hidden.has(q.key)).length;
+    count.textContent = `${list.length - n} of ${list.length} shown.`;
+    showAll.hidden = n === 0;
+    const found = searchPack(list, query);
+    rows.replaceChildren(...(found.length ? found.map((q) => {
+      const shown = !hidden.has(q.key);
+      const pill = h('button', { type: 'button', class: 'pill', 'aria-pressed': String(shown),
+        'aria-label': shown ? 'Shown. Hide this quote' : 'Hidden. Show this quote' }, shown ? 'Shown' : 'Hidden');
+      pill.addEventListener('click', () => busy(pill, async () => {
+        if (shown) hidden.add(q.key); else hidden.delete(q.key);
+        try { await save(); } catch (x) { if (shown) hidden.delete(q.key); else hidden.add(q.key); throw x; }
+        paintRows();
+      }));
+      return h('li', { class: shown ? '' : 'off' },
+        h('span', {}, `"${q.text}"`, q.author ? h('span', { class: 'muted small' }, ` — ${q.author}`) : null), pill);
+    }) : [h('li', {}, h('span', { class: 'muted' }, 'No quote matches that.'))]));
+  };
+  const paint = () => {
+    const toggle = pillChoice([['on', 'Use them'], ['off', 'Turn off']], off ? 'off' : 'on', 'Built-in quotes', (v) => {
+      const was = off;
+      off = v === 'off';
+      save().then(() => { toast(off ? 'Built-in quotes are off.' : 'Built-in quotes are on.'); paint(); },
+        (x) => { off = was; toast(friendly(x), 'alert'); paint(); });
+    });
+    el.replaceChildren(section('Built-in quotes',
+      h('p', { class: 'muted small' }, off
+        ? 'Off: their cards show only their own quotes and yours (and Suggested verses while verses are on).'
+        : `block it. has ${list.length || 'a few hundred'} built-in quotes. Tap one to hide it. Your quotes still get half of all cards.`),
+      toggle.el,
+      off ? null : h('div', { class: 'stack' }, search, h('div', { class: 'row wrap-gap' }, count, showAll), rows)));
+    if (!off) paintRows();
+  };
+  try { list = await loadPack(); } catch (e) { return el.replaceChildren(section('Built-in quotes', h('p', { class: 'note alert' }, friendly(e)))); }
+  paint();
+}
+
+// You and this person: leave (your quotes and verses for them go too).
+function renderMe(el, person, w) {
+  el.replaceChildren(section('You',
+    h('p', { class: 'muted small' }, `You show as "${person.pairs[0].display_name}" on their cards. Change it on the Account page (one name for everyone you look after).`),
+    h('button', { class: 'btn small danger', onclick: (e) => busy(e.currentTarget, async () => {
+      if (!(await ask({ title: `Stop looking after ${person.name}`, body: `You stop being a ${w.you} on all their devices. Your quotes and verses for them are removed too.`, ok: 'Leave', danger: true }))) return;
+      await api.leavePerson(person, session.user.id);
+      toast('Done.');
+      go('#/');
+    }) }, `Leave ${person.name}`)));
 }
 
 // -------------------------------------------------------------- account
@@ -698,11 +837,24 @@ async function renderMe(el, pair, w) {
 async function accountPage() {
   page(h('p', { class: 'muted' }, 'Loading…'));
   let keys = [];
+  let myName = '';
   try {
-    keys = await api.listPasskeys();
+    const [k, pairs] = await Promise.all([api.listPasskeys(), api.myDevices(session.user.id)]);
+    keys = k;
+    myName = pairs[0]?.display_name ?? '';
   } catch (e) {
     toast(friendly(e), 'alert');
   }
+  // S15b: one name for everyone you look after.
+  const nameIn = h('input', { type: 'text', maxlength: 40, value: myName, placeholder: 'e.g. Mum, Dad, Sam' });
+  const nameSection = myName ? section('Your name',
+    field('Shown with your quotes and verses', nameIn, 'The same for everyone you look after, e.g. “— Mum”.'),
+    h('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
+      const n = nameIn.value.trim();
+      if (!n) throw new Error('Type your name.');
+      await api.setMyName(n);
+      toast('Saved.');
+    }) }, 'Save name')) : null;
   const keyName = h('input', { type: 'text', maxlength: 40, placeholder: 'e.g. My iPhone' });
   const pw = h('input', { type: 'password', autocomplete: 'new-password', minlength: 10 });
   const passkeys = section('Passkeys',
@@ -741,6 +893,7 @@ async function accountPage() {
         onclick: (e) => busy(e.currentTarget, async () => { await api.setKind(k.value); toast('Saved.'); route(); }),
       }, k.label))),
       h('p', { class: 'muted small' }, "This only sets the wording before a device is paired. Each device's own mode (Self or Parent) decides its page.")),
+    nameSection,
     passkeys,
     section('Recovery code',
       h('p', { class: 'muted small' }, 'A one-time code that resets your password if email fails. Making a new one cancels the old one.'),

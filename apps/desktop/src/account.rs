@@ -12,9 +12,11 @@
 use blockit_cloud::client::{Client, Tokens};
 use blockit_cloud::http::NetError;
 use blockit_cloud::winhttp::WinHttp;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -43,13 +45,38 @@ fn words(e: &NetError) -> String {
     }
 }
 
-/// Claim `code` with this session, then end the session either way.
-fn claim_and_sign_out(c: &Client<'_>, t: &Tokens, code: &str) -> Result<String, String> {
+/// S15b: a person the signed-in parent already manages.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PersonChoice {
+    id: String,
+    name: String,
+}
+
+/// What signing in led to: paired (`name` = how the PC will show them), or
+/// a choice of `people` to make first ("Who is this PC for?").
+#[derive(Debug, Serialize)]
+pub struct PairOutcome {
+    name: Option<String>,
+    people: Vec<PersonChoice>,
+}
+
+/// A sign-in waiting for "Who is this PC for?" (S15b): memory only, at
+/// most 5 minutes, signed out when used, cancelled or replaced.
+static HELD: Mutex<Option<(Tokens, Instant)>> = Mutex::new(None);
+const HOLD_FOR: Duration = Duration::from_secs(5 * 60);
+
+fn take_held() -> Option<(Tokens, Instant)> {
+    HELD.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// Claim `code` with this session (into `person` when given), then end the
+/// session either way.
+fn claim_and_sign_out(c: &Client<'_>, t: &Tokens, code: &str, person: Option<&str>) -> Result<String, String> {
     let name = t.user.display_name();
     let r = c.rpc::<Value>(
         &t.access_token,
         "claim_pairing_code",
-        json!({ "p_code": code, "p_display_name": name }),
+        json!({ "p_code": code, "p_display_name": name, "p_person": person }),
     );
     if let Err(e) = c.sign_out(&t.access_token) {
         eprintln!("blockit: sign-out after pairing failed: {e}");
@@ -61,6 +88,54 @@ fn claim_and_sign_out(c: &Client<'_>, t: &Tokens, code: &str) -> Result<String, 
     }
 }
 
+/// After a sign-in: pair at once when they manage nobody yet, else hold
+/// the session and ask who this PC is for.
+fn pair_or_ask(c: &Client<'_>, t: Tokens, code: &str) -> Result<PairOutcome, String> {
+    let people: Vec<PersonChoice> = c
+        .select(&t.access_token, "people", "select=id,name&order=created_at.asc&limit=50")
+        .unwrap_or_default();
+    if people.is_empty() {
+        let name = claim_and_sign_out(c, &t, code, None)?;
+        return Ok(PairOutcome { name: Some(name), people });
+    }
+    if let Some((old, _)) = HELD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .replace((t, Instant::now()))
+    {
+        let _ = c.sign_out(&old.access_token);
+    }
+    Ok(PairOutcome { name: None, people })
+}
+
+/// S15b: finish pairing a held sign-in: `person` = one of theirs, or none
+/// for a new person.
+#[tauri::command(async)]
+pub fn account_pair_finish(code: String, person: Option<String>) -> Result<String, String> {
+    let h = http()?;
+    let p = blockit_cloud::project();
+    let c = Client { http: &h, project: &p };
+    match take_held() {
+        Some((t, at)) if at.elapsed() < HOLD_FOR => claim_and_sign_out(&c, &t, &code, person.as_deref()),
+        Some((t, _)) => {
+            let _ = c.sign_out(&t.access_token);
+            Err("That took a while, so you were signed out. Sign in again.".into())
+        }
+        None => Err("Sign in again.".into()),
+    }
+}
+
+/// S15b: drop a held sign-in ("Back").
+#[tauri::command(async)]
+pub fn account_pair_cancel() {
+    if let Some((t, _)) = take_held()
+        && let Ok(h) = http()
+    {
+        let p = blockit_cloud::project();
+        let _ = Client { http: &h, project: &p }.sign_out(&t.access_token);
+    }
+}
+
 fn http() -> Result<WinHttp, String> {
     WinHttp::new().map_err(|e| format!("Couldn't start a connection: {e}"))
 }
@@ -68,7 +143,7 @@ fn http() -> Result<WinHttp, String> {
 /// Sign in with email + password and pair this PC to that account.
 /// Returns the name the PC will show for them.
 #[tauri::command(async)]
-pub fn account_pair(email: String, password: String, code: String) -> Result<String, String> {
+pub fn account_pair(email: String, password: String, code: String) -> Result<PairOutcome, String> {
     let password = Zeroizing::new(password);
     let h = http()?;
     let p = blockit_cloud::project();
@@ -76,7 +151,7 @@ pub fn account_pair(email: String, password: String, code: String) -> Result<Str
     let t = c
         .sign_in_password(email.trim(), &password)
         .map_err(|e| words(&e))?;
-    claim_and_sign_out(&c, &t, &code)
+    pair_or_ask(&c, t, &code)
 }
 
 /// Make a new parent account. Supabase emails a confirmation link (it opens
@@ -228,7 +303,7 @@ fn wait_for_callback(l: &TcpListener, deadline: Instant) -> Result<String, Strin
 
 /// "Continue with Google": sign in in the system browser, pair, sign out.
 #[tauri::command(async)]
-pub fn google_pair(code: String) -> Result<String, String> {
+pub fn google_pair(code: String) -> Result<PairOutcome, String> {
     let l = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
     let port = l.local_addr().map_err(|e| e.to_string())?.port();
     let verifier = b64url(&random_bytes::<32>()?[..]);
@@ -251,7 +326,7 @@ pub fn google_pair(code: String) -> Result<String, String> {
     let p = blockit_cloud::project();
     let c = Client { http: &h, project: &p };
     let t = c.exchange_pkce(&auth_code, &verifier).map_err(|e| words(&e))?;
-    claim_and_sign_out(&c, &t, &code)
+    pair_or_ask(&c, t, &code)
 }
 
 /// This PC's name (the default name partners see).

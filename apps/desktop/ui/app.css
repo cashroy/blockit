@@ -214,6 +214,8 @@ h4 { margin: 6px 0 0; font-size: 15px; font-weight: 800; letter-spacing: .02em; 
 .vtext .by { font-weight: 700; font-size: 14px; color: var(--soft); }
 .vrow .btn, .vrow .tag { flex: none; }
 .vrow.long .vtext p { color: var(--soft); }
+.row-between { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.gate-card .vlist { max-height: 46vh; }
 
 /* Streak + stats */
 .streak-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }

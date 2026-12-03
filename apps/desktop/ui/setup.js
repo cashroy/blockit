@@ -96,9 +96,9 @@ function setupConnect() {
     if (!setup.pairing) return (msg.textContent = "Still getting this PC online. Try again in a moment.");
     setBusy(true, "Signing in…");
     try {
-      const name = await invoke("account_pair", { email: em, password: pw.value, code: setup.pairing.code });
+      const out = await invoke("account_pair", { email: em, password: pw.value, code: setup.pairing.code });
       pw.value = "";
-      paired("account", name);
+      signedIn(out);
     } catch (err) {
       pw.value = "";
       setBusy(false, String(err));
@@ -113,12 +113,42 @@ function setupConnect() {
     if (!setup.pairing) return (msg.textContent = "Still getting this PC online. Try again in a moment.");
     setBusy(true, "Finish signing in in your web browser…");
     try {
-      const name = await invoke("google_pair", { code: setup.pairing.code });
-      paired("account", name);
+      signedIn(await invoke("google_pair", { code: setup.pairing.code }));
     } catch (err) {
       setBusy(false, String(err));
     }
   });
+
+  // S15b: paired at once, or "Who is this PC for?" when the account already
+  // looks after someone (one of their people, or someone new).
+  function signedIn(out) {
+    if (out.name) return paired("account", out.name);
+    const err = h("p", { class: "error", role: "alert" });
+    const pick = (person) => async (e) => {
+      if (setup.busy) return;
+      setup.busy = true;
+      e.currentTarget.disabled = true;
+      err.textContent = "";
+      try {
+        paired("account", await invoke("account_pair_finish", { code: setup.pairing.code, person }));
+      } catch (x) {
+        setup.busy = false;
+        e.currentTarget.disabled = false;
+        err.textContent = String(x);
+      }
+    };
+    form.replaceChildren(
+      h("h2", {}, "Who is this PC for?"),
+      h("p", { class: "hint" }, "Their quotes and verses will show here too."),
+      ...out.people.map((p) => h("button", { class: "btn ghost wide", type: "button", onclick: pick(p.id) }, p.name)),
+      h("button", { class: "btn ghost wide", type: "button", onclick: pick(null) }, "Someone new"),
+      err,
+      h("button", { class: "textlink", type: "button", onclick: async () => {
+        await invoke("account_pair_cancel").catch(() => {});
+        showSetup("connect");
+      } }, "Back"));
+    setup.busy = false;
+  }
 
   // Live code: online features on, a fresh code, refreshed before it ends.
   async function freshCode() {

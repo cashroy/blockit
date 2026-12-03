@@ -209,3 +209,15 @@ test('QR pairing: deep link round-trips through a real QR encode + decode', () =
   }));
   assert.equal(jsQR(px, n, n)?.data, link);
 });
+
+test('S15b pack keys match the PC (FNV-1a 32 of UTF-8) and the pack parses like the PC', async () => {
+  const { packKey, parsePack, searchPack } = await import('../src/pack.js');
+  assert.equal(packKey(''), '811c9dc5');
+  assert.equal(packKey('a'), 'e40c292c');
+  assert.equal(packKey('é'), packKey('\u00e9'));
+  const pack = parsePack(readFileSync(path.join(repo, 'crates', 'blockit-core', 'data', 'quotes.txt'), 'utf8'));
+  assert.ok(pack.length >= 200);
+  assert.equal(new Set(pack.map((q) => packKey(q.text))).size, pack.length, 'keys are unique');
+  assert.deepEqual(parsePack('# c\nHi|Me\n\nNo bar\nOurs|\n'), [{ text: 'Hi', author: 'Me' }, { text: 'Ours', author: '' }]);
+  assert.equal(searchPack([{ text: 'Be kind', author: 'X' }, { text: 'Rest', author: 'Kindred' }], 'kind').length, 2);
+});

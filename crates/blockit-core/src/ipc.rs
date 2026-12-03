@@ -212,8 +212,17 @@ pub enum UiToService {
     /// S15 (works while locked): the content a partner synced, now (the
     /// Quotes page asks when it opens). Answered with the config's content.
     GetContent,
-    /// S15, unlocked: fetch partner quotes and verse picks from the server now.
+    /// S15 (S15b: works while locked, rate limited): fetch partner quotes,
+    /// verse picks and the pack choice from the server now.
     RefreshContent,
+    /// S15b (works while locked): the built-in quote pack choice (off, or
+    /// these quotes hidden, by `quotes::key`). The person's own preference,
+    /// like the verse switch; synced to the person on the server.
+    SetPack {
+        off: bool,
+        #[serde(default)]
+        hidden: Vec<String>,
+    },
 }
 
 /// Online state for the settings app (S13).

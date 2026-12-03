@@ -39,7 +39,17 @@
         <button class="textlink" id="gate-struggling" type="button">I'm struggling</button>
         <!-- S15: verses can be switched without the password. -->
         <button class="textlink small" id="gate-verses" type="button" hidden></button>
+        <!-- S15b: quotes (pack choice + check for new ones) work locked too. -->
+        <button class="textlink small" id="gate-quotes-link" type="button">Quotes on the block card</button>
       </form>
+
+      <div id="gate-quotes" class="gate-view" hidden>
+        <span class="eyebrow">Block card</span>
+        <h1>Quotes<span class="red">.</span></h1>
+        <p class="muted">No password needed here. Your own quotes are on the Quotes page once unlocked.</p>
+        <div id="gate-quotes-body" class="stack"></div>
+        <button class="textlink" id="gate-quotes-back" type="button">Back</button>
+      </div>
 
       <form id="gate-token" class="gate-view" hidden autocomplete="off">
         <span class="eyebrow">Uninstall</span>

@@ -84,3 +84,24 @@ pub fn suggested_verses() -> Result<Vec<SuggestedVerse>, String> {
 pub fn verse_text(book: String, chapter: u16, start: u16, end: Option<u16>) -> Result<Option<String>, String> {
     Ok(pack()?.text(&book, chapter, start, end))
 }
+
+/// S15b: a built-in quote with its key, for the pack list.
+#[derive(Serialize, Clone)]
+pub struct PackQuote {
+    key: String,
+    text: &'static str,
+    author: &'static str,
+}
+
+/// The built-in quote pack (embedded; ~240 lines).
+#[tauri::command]
+pub fn quote_pack() -> Vec<PackQuote> {
+    blockit_core::quotes::builtin()
+        .iter()
+        .map(|b| PackQuote {
+            key: blockit_core::quotes::key(b.text),
+            text: b.text,
+            author: b.author,
+        })
+        .collect()
+}

@@ -34,8 +34,9 @@ self.addEventListener('fetch', (e) => {
     }));
     return;
   }
-  if (url.pathname.startsWith('/bible/')) {
+  if (url.pathname.startsWith('/bible/') || url.pathname.startsWith('/pack/')) {
     // S15: Bible books load one at a time; keep each one opened (offline).
+    // S15b: the built-in quote pack likewise.
     e.respondWith((async () => {
       const c = await caches.open(VERSION);
       const hit = await c.match(req);

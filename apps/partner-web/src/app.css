@@ -136,3 +136,13 @@ main.wrap > .card ul { padding-left: 20px; }
 @media (max-width: 560px) {
   .vrow { flex-direction: column; align-items: flex-start; gap: 8px; }
 }
+
+/* S15b: people with their devices, the built-in quote pack */
+.person-head { justify-content: space-between; text-decoration: none; color: inherit; }
+.person-head h3 { margin: 0; }
+.list.devices li { padding: 10px 0; }
+.device-link { flex: 1 1 200px; color: inherit; text-decoration: none; }
+.device-link .alert-line { display: block; margin: 2px 0 0; }
+.list.pack { max-height: 60vh; overflow-y: auto; }
+.list.pack li.off > span:first-child { color: var(--soft, #6b6b6b); }
+.list.pack .pill { flex: none; }

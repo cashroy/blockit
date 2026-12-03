@@ -1,6 +1,6 @@
 //! Supabase Realtime (Phoenix channels, JSON v1) messages. The device joins
-//! one channel listening for `INSERT` on its own `commands` rows; RLS
-//! applies to Realtime too. A change is only a **wake-up**: the commands
+//! one channel listening for `INSERT` on its own `commands` rows and (S15b)
+//! any change to its own `content_nudges` row; RLS applies to Realtime too. A change is only a **wake-up**: the commands
 //! themselves are always read through `device_pending_commands()`, so
 //! nothing that arrives on the socket is trusted as a command.
 
@@ -26,6 +26,11 @@ pub fn join(device: Uuid, access_token: &str, r: u64) -> String {
                     "event": "INSERT",
                     "schema": "public",
                     "table": "commands",
+                    "filter": format!("device_id=eq.{device}"),
+                }, {
+                    "event": "*",
+                    "schema": "public",
+                    "table": "content_nudges",
                     "filter": format!("device_id=eq.{device}"),
                 }],
                 "private": false,
@@ -59,8 +64,9 @@ pub fn access_token(device: Uuid, access_token: &str, r: u64) -> String {
 pub enum Incoming {
     /// Answer to one of our messages (`ref`): join, heartbeat, token.
     Reply { r: Option<u64>, ok: bool, why: String },
-    /// A row was inserted into our commands: poll now.
-    Change,
+    /// A row was inserted into our commands (poll now), or (`content`) the
+    /// person's quotes/verses/pack changed (check in now).
+    Change { content: bool },
     /// The server says the subscription works (`ok`) or failed.
     System { ok: bool, why: String },
     /// The channel was closed or errored: reconnect.
@@ -92,7 +98,9 @@ pub fn parse(text: &str) -> Incoming {
             ok: status_ok,
             why: why(),
         },
-        "postgres_changes" => Incoming::Change,
+        "postgres_changes" => Incoming::Change {
+            content: p.pointer("/data/table").and_then(Value::as_str) == Some("content_nudges"),
+        },
         "system" => Incoming::System {
             ok: status_ok,
             why: why(),
@@ -115,6 +123,11 @@ mod tests {
             j["payload"]["config"]["postgres_changes"][0]["filter"],
             format!("device_id=eq.{d}")
         );
+        assert_eq!(j["payload"]["config"]["postgres_changes"][1]["table"], "content_nudges");
+        assert_eq!(
+            j["payload"]["config"]["postgres_changes"][1]["filter"],
+            format!("device_id=eq.{d}")
+        );
         assert_eq!(j["payload"]["access_token"], "jwt");
     }
 
@@ -125,8 +138,12 @@ mod tests {
             Incoming::Reply { r: Some(3), ok: true, why: String::new() }
         );
         assert_eq!(
-            parse(r#"{"event":"postgres_changes","payload":{"data":{"type":"INSERT"}},"ref":null,"topic":"realtime:x"}"#),
-            Incoming::Change
+            parse(r#"{"event":"postgres_changes","payload":{"data":{"type":"INSERT","table":"commands"}},"ref":null,"topic":"realtime:x"}"#),
+            Incoming::Change { content: false }
+        );
+        assert_eq!(
+            parse(r#"{"event":"postgres_changes","payload":{"data":{"type":"UPDATE","table":"content_nudges"}},"ref":null,"topic":"realtime:x"}"#),
+            Incoming::Change { content: true }
         );
         assert!(matches!(
             parse(r#"{"event":"system","payload":{"status":"error","message":"no"},"topic":"realtime:x"}"#),

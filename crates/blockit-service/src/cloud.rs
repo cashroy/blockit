@@ -184,6 +184,26 @@ pub struct VerseRow {
     pub verse_end: Option<u16>,
 }
 
+/// S15b: the person's built-in pack choice (`people` row).
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct PackRow {
+    #[serde(default)]
+    pub pack_off: bool,
+    #[serde(default)]
+    pub pack_hidden: Vec<String>,
+}
+
+impl PackRow {
+    /// Sorted, de-duplicated and checked; `None` when the server's list
+    /// isn't valid (then the local choice stays).
+    pub fn clean(&self) -> Option<(bool, Vec<String>)> {
+        let mut h = self.pack_hidden.clone();
+        h.sort_unstable();
+        h.dedup();
+        blockit_core::config::valid_pack_hidden(&h).then_some((self.pack_off, h))
+    }
+}
+
 /// Partner content for the config cache: each item names its partner (by
 /// the name in the partner list). Items too long for the card, unknown
 /// books and rows from someone no longer paired are dropped.
@@ -432,6 +452,22 @@ mod tests {
         assert_eq!(to_event(&r, &c, Uuid::nil()).unwrap().kind, "struggling");
         c.content.struggling_notice = false;
         assert!(to_event(&r, &c, Uuid::nil()).is_none());
+    }
+
+    #[test]
+    fn pack_row_is_checked_s15b() {
+        let r = PackRow {
+            pack_off: true,
+            pack_hidden: vec!["0000000b".into(), "0000000a".into(), "0000000b".into()],
+        };
+        assert_eq!(r.clean(), Some((true, vec!["0000000a".into(), "0000000b".into()])));
+        let bad = PackRow {
+            pack_off: false,
+            pack_hidden: vec!["<script>".into()],
+        };
+        assert_eq!(bad.clean(), None);
+        let row: PackRow = serde_json::from_str(r#"{"pack_off":false,"pack_hidden":[]}"#).unwrap();
+        assert_eq!(row.clean(), Some((false, vec![])));
     }
 
     #[test]

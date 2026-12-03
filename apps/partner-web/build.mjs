@@ -64,6 +64,16 @@ await build({
     [book, ch, s, e, topics, verseText(pack, book, ch, s, e)])));
 }
 
+// ------------------------------------------------- quote pack (S15b)
+// The built-in quotes the PC embeds, with the same key (FNV-1a 32 of the
+// text), so a parent can hide some or turn the pack off from the phone.
+{
+  const { packKey, parsePack } = await import(pathToFileURL(path.join(here, 'src', 'pack.js')).href);
+  const pack = parsePack(readFileSync(path.join(repo, 'crates', 'blockit-core', 'data', 'quotes.txt'), 'utf8'));
+  mkdirSync(path.join(dist, 'pack'), { recursive: true });
+  writeFileSync(path.join(dist, 'pack', 'quotes.json'), JSON.stringify(pack.map((q) => [packKey(q.text), q.text, q.author])));
+}
+
 // ------------------------------------------------------------- icons
 // Placeholder until the owner supplies the icon: the red dot.
 function png(size, { pad = 0.18 } = {}) {

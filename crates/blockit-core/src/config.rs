@@ -498,6 +498,14 @@ pub struct Content {
     pub partner_verses: Vec<VerseRef>,
     /// Tell partners when "I'm struggling" is pressed (count and time only).
     pub struggling_notice: bool,
+    /// S15b: don't use the built-in quote pack at all (only own and
+    /// partners' quotes, plus Suggested verses while verses are on).
+    pub pack_off: bool,
+    /// S15b: built-in quotes not to show, by [`crate::quotes::key`].
+    pub pack_hidden: Vec<String>,
+    /// S15b: the pack choice was changed on this PC and not yet sent to the
+    /// person's record on the server (it wins over the server's copy once).
+    pub pack_dirty: bool,
 }
 
 impl Default for Content {
@@ -509,6 +517,9 @@ impl Default for Content {
             partner_quotes: Vec::new(),
             partner_verses: Vec::new(),
             struggling_notice: true,
+            pack_off: false,
+            pack_hidden: Vec::new(),
+            pack_dirty: false,
         }
     }
 }
@@ -537,8 +548,22 @@ impl Content {
                 return Err(ConfigError::Invalid(format!("not a verse: {}", v.key())));
             }
         }
+        if !valid_pack_hidden(&self.pack_hidden) {
+            return Err(ConfigError::Invalid("bad built-in quote list".into()));
+        }
         Ok(())
     }
+}
+
+/// At most this many hidden built-in quotes (the server allows 1000).
+pub const MAX_PACK_HIDDEN: usize = 1000;
+
+/// Hidden pack keys: at most [`MAX_PACK_HIDDEN`], each 8 lowercase hex.
+pub fn valid_pack_hidden(keys: &[String]) -> bool {
+    keys.len() <= MAX_PACK_HIDDEN
+        && keys
+            .iter()
+            .all(|k| k.len() == 8 && k.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
 
 /// A quote: `"text" — author`. `by` = the partner who added it.

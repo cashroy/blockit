@@ -304,17 +304,49 @@ export async function deleteAccount(typedEmail) {
 
 // ---------------------------------------------------------- dashboard
 
-export async function claimCode(code, displayName) {
-  return check(await sb.rpc('claim_pairing_code', { p_code: code, p_display_name: displayName }));
+// S15b: `person` = one of my people to put a not-yet-paired PC with, or
+// null for a new person (named `personName`). The server keeps my one name
+// if I have one already.
+export async function claimCode(code, displayName, person = null, personName = null) {
+  return check(await sb.rpc('claim_pairing_code', {
+    p_code: code, p_display_name: displayName, p_person: person, p_person_name: personName,
+  }));
 }
 
 export async function myDevices(userId) {
   const pairs = check(await sb.from('partnerships').select('device_id, role, display_name, paired_at').eq('partner_id', userId));
   if (!pairs.length) return [];
   const devices = check(await sb.from('devices')
-    .select('id, name, platform, mode, app_version, verses_enabled, created_at, last_seen_at, silent_flagged_at')
+    .select('id, person_id, name, platform, mode, app_version, verses_enabled, created_at, last_seen_at, silent_flagged_at')
     .in('id', pairs.map((p) => p.device_id)));
   return pairs.map((p) => ({ ...p, device: devices.find((d) => d.id === p.device_id) })).filter((p) => p.device);
+}
+
+// S15b: the people I look after, each with their devices (my pairings).
+export async function myPeople(userId) {
+  const pairs = await myDevices(userId);
+  if (!pairs.length) return [];
+  const people = check(await sb.from('people').select('id, name, pack_off, pack_hidden, created_at')
+    .in('id', [...new Set(pairs.map((p) => p.device.person_id))]).order('created_at'));
+  return people.map((person) => ({
+    ...person,
+    pairs: pairs.filter((p) => p.device.person_id === person.id)
+      .sort((a, b) => a.device.created_at.localeCompare(b.device.created_at)),
+  })).filter((x) => x.pairs.length);
+}
+export async function setMyName(name) {
+  return check(await sb.rpc('set_my_name', { p_name: name }));
+}
+export async function setPersonName(personId, name) {
+  return check(await sb.rpc('set_person_name', { p_person: personId, p_name: name }));
+}
+export async function setPersonPack(personId, off, hidden) {
+  return check(await sb.rpc('set_person_pack', { p_person: personId, p_off: off, p_hidden: hidden }));
+}
+// Leaving one device leaves the person (the server does the rest).
+export async function leavePerson(person, userId) {
+  return check(await sb.from('partnerships').delete().eq('partner_id', userId)
+    .in('device_id', person.pairs.map((p) => p.device_id)));
 }
 
 export async function events(deviceId, limit = 60) {
@@ -341,11 +373,12 @@ export async function weeklySummaries(deviceId) {
     .select('week_end, blocks, sites, images, text_blocks, pauses, struggling, streak_days, best_days')
     .eq('device_id', deviceId).order('week_end', { ascending: false }).limit(6));
 }
-export async function quotes(deviceId) {
-  return check(await sb.from('quotes').select('id, text, author, updated_at').eq('device_id', deviceId).order('created_at'));
+// S15b: quotes and verse picks belong to the person (I see my own).
+export async function quotes(personId) {
+  return check(await sb.from('quotes').select('id, text, author, updated_at').eq('person_id', personId).order('created_at'));
 }
-export async function versePicks(deviceId) {
-  return check(await sb.from('verse_picks').select('id, book, chapter, verse_start, verse_end').eq('device_id', deviceId)
+export async function versePicks(personId) {
+  return check(await sb.from('verse_picks').select('id, book, chapter, verse_start, verse_end').eq('person_id', personId)
     .order('created_at'));
 }
 export async function notices() {
@@ -364,9 +397,7 @@ export async function createInvite(deviceIds) {
 export async function leaveDevice(deviceId, userId) {
   return check(await sb.from('partnerships').delete().eq('device_id', deviceId).eq('partner_id', userId));
 }
-export async function renameMe(deviceId, userId, displayName) {
-  return check(await sb.from('partnerships').update({ display_name: displayName }).eq('device_id', deviceId).eq('partner_id', userId));
-}
+export const renameMe = (displayName) => setMyName(displayName);
 
 // ------------------------------------------- writes that may be queued
 
@@ -399,14 +430,17 @@ export async function runOp(op) {
       }));
     }
     case 'quote_add':
-      return check(await sb.from('quotes').insert({ device_id: op.device, partner_id: op.partner, text: op.text, author: op.author }));
+      // Older queued ops name a device; the server maps it to its person.
+      return check(await sb.from('quotes').insert(op.person
+        ? { person_id: op.person, partner_id: op.partner, text: op.text, author: op.author }
+        : { device_id: op.device, partner_id: op.partner, text: op.text, author: op.author }));
     case 'quote_edit':
       return check(await sb.from('quotes').update({ text: op.text, author: op.author }).eq('id', op.id));
     case 'quote_del':
       return check(await sb.from('quotes').delete().eq('id', op.id));
     case 'verse_add':
       return check(await sb.from('verse_picks').insert({
-        device_id: op.device, partner_id: op.partner, book: op.book, chapter: op.chapter,
+        ...(op.person ? { person_id: op.person } : { device_id: op.device }), partner_id: op.partner, book: op.book, chapter: op.chapter,
         verse_start: op.verse_start, verse_end: op.verse_end ?? null,
       }));
     case 'verse_del':

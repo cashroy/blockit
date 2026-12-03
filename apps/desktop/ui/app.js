@@ -71,7 +71,7 @@ function showGate(view) {
   $("gate").hidden = false;
   $("setup").hidden = true;
   $("support").hidden = true;
-  for (const v of ["busy", "unlock", "token", "down", "remove"]) $("gate-" + v).hidden = v !== view;
+  for (const v of ["busy", "unlock", "token", "down", "remove", "quotes"]) $("gate-" + v).hidden = v !== view;
   clearInterval(statusTimer);
   const focus = { unlock: "unlock-pw", token: "token-input", remove: "remove-pw" }[view];
   if (focus) setTimeout(() => $(focus).focus(), 30);
@@ -92,6 +92,15 @@ async function paintGateVerses() {
     paintGateVerses();
   };
 }
+
+// S15b: quotes while locked: check for new ones + the built-in pack choice.
+$("gate-quotes-link").addEventListener("click", async () => {
+  showGate("quotes");
+  const c = await call({ type: "get_content" });
+  if (isErr(c)) return $("gate-quotes-body").replaceChildren(h("p", { class: "error" }, c.message));
+  $("gate-quotes-body").replaceChildren(partnerQuotesBox(strip(c), true), packBox(strip(c)));
+});
+$("gate-quotes-back").addEventListener("click", () => showGate("unlock"));
 
 async function start() {
   showGate("busy");
@@ -797,39 +806,116 @@ function quotes() {
   };
   paintVerses();
 
-  // From partners (read-only; synced from their phones).
+  return h("div", { class: "stack" },
+    head("Block card", "Quotes", "A short quote on every block card and on the “I'm struggling” screen."),
+    panel(null, h("p", { class: "muted" }, "block it. has a few hundred built-in quotes. When a partner adds quotes, half of the cards show one of theirs; your own get half of the rest. The last few are never repeated.")),
+    panel("Your own quotes", ownList,
+      h("label", { class: "field" }, h("span", {}, "Quote"), text), left,
+      h("label", { class: "field" }, h("span", {}, "Author"), author),
+      qerr,
+      h("div", {}, h("button", { class: "btn small primary", type: "button", onclick: addQuote }, "Add quote"))),
+    panel("From your partners", partnerQuotesBox(saved.content, status && status.paired)),
+    panel("Built-in quotes", packBox(saved.content)),
+    panel("Bible verses", versesBox));
+}
+
+// From partners (read-only; synced from their phones). "Check for new ones"
+// works locked too (the service asks the server at most every 15 s).
+function partnerQuotesBox(content, paired) {
   const theirs = h("div", { class: "vlist" });
-  const paintTheirs = () => {
-    const pq = saved.content.partner_quotes || [];
-    const pv = saved.content.verses ? saved.content.partner_verses || [] : [];
+  const paint = (cc) => {
+    const pq = cc.partner_quotes || [];
+    const pv = cc.verses ? cc.partner_verses || [] : [];
     theirs.replaceChildren(...(pq.length || pv.length ? [
       ...pq.map((q) => h("div", { class: "vrow" }, h("div", { class: "vtext" }, h("p", {}, `“${q.text}”`), h("strong", { class: "by" }, "— " + [q.author, q.by && q.by !== q.author ? q.by : null].filter(Boolean).join(" — "))))),
       ...pv.map((v) => h("div", { class: "vrow" }, h("div", { class: "vtext" }, h("strong", {}, verseRefPlain(v)), h("span", { class: "by" }, "— " + (v.by || ""))))),
-    ] : [h("p", { class: "empty" }, status && status.paired ? "Nothing from your partners yet. They add quotes on their phone." : "A paired partner can add quotes from their phone (see Partner).")]));
+    ] : [h("p", { class: "empty" }, paired ? "Nothing from your partners yet. They add quotes on their phone." : "A paired partner can add quotes from their phone (see Partner).")]));
   };
-  paintTheirs();
+  paint(content);
   const refresh = h("button", { class: "btn small ghost", type: "button", onclick: async () => {
     refresh.disabled = true;
     const r = await call({ type: "refresh_content" });
     refresh.disabled = false;
     if (isErr(r)) return toast(r.message, true);
     const cc = strip(r);
-    saved.content.partner_quotes = draft.content.partner_quotes = cc.partner_quotes;
-    saved.content.partner_verses = draft.content.partner_verses = cc.partner_verses;
-    paintTheirs();
+    for (const k of ["partner_quotes", "partner_verses", "pack_off", "pack_hidden"]) {
+      content[k] = cc[k];
+      if (saved && saved.content) saved.content[k] = cc[k];
+      if (draft && draft.content) draft.content[k] = cc[k];
+    }
+    paint(cc);
     toast("Up to date.");
   } }, "Check for new ones");
+  return h("div", { class: "stack" }, theirs, paired ? h("div", {}, refresh) : null);
+}
 
-  return h("div", { class: "stack" },
-    head("Block card", "Quotes", "A short quote on every block card and on the “I'm struggling” screen."),
-    panel(null, h("p", { class: "muted" }, "block it. has a few hundred built-in quotes. When you or your partners add your own, half of the cards show one of those. The last few are never repeated.")),
-    panel("Your own quotes", ownList,
-      h("label", { class: "field" }, h("span", {}, "Quote"), text), left,
-      h("label", { class: "field" }, h("span", {}, "Author"), author),
-      qerr,
-      h("div", {}, h("button", { class: "btn small primary", type: "button", onclick: addQuote }, "Add quote"))),
-    panel("From your partners", theirs, status && status.paired ? h("div", {}, refresh) : null),
-    panel("Bible verses", versesBox));
+// S15b: the built-in pack: turn it off, or hide single quotes. Saved at once
+// without the password (like the verse switch) and shared by every device of
+// this person; a parent/partner can change it from their phone too.
+let packQuotes = null;
+function packBox(content) {
+  const box = h("div", { class: "stack" });
+  let hidden = new Set(content.pack_hidden || []);
+  let off = !!content.pack_off;
+  let query = "";
+  const save = async () => {
+    const list = [...hidden].sort();
+    const r = await call({ type: "set_pack", off, hidden: list });
+    if (isErr(r)) { toast(r.message, true); return false; }
+    content.pack_off = off;
+    content.pack_hidden = list;
+    for (const c of [saved && saved.content, draft && draft.content]) if (c) { c.pack_off = off; c.pack_hidden = list; }
+    return true;
+  };
+  const list = h("div", { class: "vlist" });
+  const count = h("p", { class: "hint" });
+  const search = h("input", { type: "text", spellcheck: "false", placeholder: "Search the quotes", "aria-label": "Search the built-in quotes", oninput: () => { query = search.value.trim().toLowerCase(); paintList(); } });
+  const showAll = h("button", { class: "btn small ghost", type: "button", onclick: async () => {
+    const before = hidden;
+    hidden = new Set();
+    if (!(await save())) hidden = before;
+    paintList();
+  } }, "Show all again");
+  const paintList = () => {
+    const all = packQuotes || [];
+    count.textContent = `${all.length - all.filter((q) => hidden.has(q.key)).length} of ${all.length} shown.`;
+    showAll.hidden = hidden.size === 0;
+    const rows = all.filter((q) => !query || q.text.toLowerCase().includes(query) || q.author.toLowerCase().includes(query));
+    list.replaceChildren(...(rows.length ? rows.map((q) => {
+      const shown = !hidden.has(q.key);
+      const pill = h("button", { class: "pill", type: "button", "aria-pressed": String(shown), "aria-label": shown ? "Shown. Hide this quote" : "Hidden. Show this quote" }, shown ? "Shown" : "Hidden");
+      pill.addEventListener("click", async () => {
+        pill.disabled = true;
+        if (shown) hidden.add(q.key); else hidden.delete(q.key);
+        if (!(await save())) { if (shown) hidden.delete(q.key); else hidden.add(q.key); }
+        pill.disabled = false;
+        paintList();
+      });
+      return h("div", { class: "vrow" + (shown ? "" : " long") },
+        h("div", { class: "vtext" }, h("p", {}, `“${q.text}”`), q.author ? h("strong", { class: "by" }, "— " + q.author) : null),
+        pill);
+    }) : [h("p", { class: "empty" }, "No quote matches that.")]));
+  };
+  const paint = () => {
+    box.replaceChildren(
+      row("Use the built-in quotes", off ? "Off: cards show only your own and your partners' quotes (and Suggested verses while verses are on)." : "Tap a quote to hide it. Your partners' share stays the same.",
+        h("label", { class: "switch" },
+          h("input", { type: "checkbox", role: "switch", checked: !off, onchange: async (e) => {
+            off = !e.target.checked;
+            if (!(await save())) { off = !off; e.target.checked = !off; return; }
+            toast(off ? "Built-in quotes are off." : "Built-in quotes are on.");
+            paint();
+          } }),
+          h("span", { class: "track" }))),
+      off ? "" : h("div", { class: "stack" }, search, h("div", { class: "row-between" }, count, showAll), list));
+    if (!off) paintList();
+  };
+  if (packQuotes) paint();
+  else {
+    box.append(h("p", { class: "muted" }, "Loading the quotes…"));
+    window.__TAURI__.core.invoke("quote_pack").then((q) => { packQuotes = q; paint(); }, () => box.replaceChildren(h("p", { class: "error" }, "Couldn't load the built-in quotes.")));
+  }
+  return box;
 }
 
 // "1 Corinthians 10:13" before the picker's book list is loaded.

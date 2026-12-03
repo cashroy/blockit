@@ -344,6 +344,38 @@ pub fn handle(req: UiToService, conn: &mut UiConn, st: &mut UiState<'_>) -> Outc
                 ..Outcome::default()
             }
         }
+        UiToService::SetPack { off, hidden } => {
+            if st.config_unreadable {
+                return err(UiErrorCode::Internal, "The stored settings can't be read.");
+            }
+            let mut hidden = hidden;
+            hidden.sort_unstable();
+            hidden.dedup();
+            if !blockit_core::config::valid_pack_hidden(&hidden) {
+                return err(UiErrorCode::InvalidConfig, "That list of quotes isn't valid.");
+            }
+            if st.config.content.pack_off == off && st.config.content.pack_hidden == hidden {
+                return reply(ServiceToUi::Ok);
+            }
+            let mut c = st.config.clone();
+            c.content.pack_off = off;
+            c.content.pack_hidden = hidden;
+            c.content.pack_dirty = true;
+            Outcome {
+                reply: Some(ServiceToUi::Ok),
+                new_config: Some(Box::new(c)),
+                records: vec![Record::SettingsChanged {
+                    at_ms: st.now_ms,
+                    sections: vec!["quotes".into()],
+                }],
+                ..Outcome::default()
+            }
+        }
+        // S15b: works locked (the cloud thread rate-limits it).
+        UiToService::RefreshContent => Outcome {
+            remote: Some(Box::new(req)),
+            ..Outcome::default()
+        },
         // Everything below needs an unlocked connection, or a fresh
         // install with no password yet (first-run setup).
         _ if password_set && !conn.unlocked => err(UiErrorCode::Locked, "Settings are locked."),
@@ -356,6 +388,10 @@ pub fn handle(req: UiToService, conn: &mut UiConn, st: &mut UiState<'_>) -> Outc
             c.content.partner_quotes = st.config.content.partner_quotes.clone();
             c.content.partner_verses = st.config.content.partner_verses.clone();
             c.content.verses = st.config.content.verses;
+            // S15b: the pack choice has its own request too.
+            c.content.pack_off = st.config.content.pack_off;
+            c.content.pack_hidden = st.config.content.pack_hidden.clone();
+            c.content.pack_dirty = st.config.content.pack_dirty;
             c.normalize();
             if let Err(e) = c.validate() {
                 return err(UiErrorCode::InvalidConfig, e.to_string());
@@ -405,7 +441,6 @@ pub fn handle(req: UiToService, conn: &mut UiConn, st: &mut UiState<'_>) -> Outc
         UiToService::EnableRemote { .. }
         | UiToService::DisableRemote
         | UiToService::CreatePairingCode
-        | UiToService::RefreshContent
         | UiToService::RemovePartner { .. } => Outcome {
             remote: Some(Box::new(req)),
             ..Outcome::default()
@@ -551,6 +586,39 @@ mod tests {
         assert!(w.config.content.verses);
         // Settings stay locked for the other connection.
         assert_eq!(code(&w.run(&mut other, UiToService::GetConfig)), Some(UiErrorCode::Locked));
+    }
+
+    #[test]
+    fn pack_choice_and_refresh_work_locked_s15b() {
+        let mut w = World::new();
+        let mut c = setup(&mut w);
+        let mut other = UiConn::new(w.now);
+        let o = w.run(
+            &mut other,
+            UiToService::SetPack {
+                off: false,
+                hidden: vec!["0000000b".into(), "0000000a".into(), "0000000b".into()],
+            },
+        );
+        assert_eq!(o.reply, Some(ServiceToUi::Ok));
+        assert_eq!(w.config.content.pack_hidden, ["0000000a", "0000000b"]);
+        assert!(w.config.content.pack_dirty);
+        let o = w.run(
+            &mut other,
+            UiToService::SetPack {
+                off: true,
+                hidden: vec!["NOPE".into()],
+            },
+        );
+        assert_eq!(code(&o), Some(UiErrorCode::InvalidConfig));
+        assert!(w.run(&mut other, UiToService::RefreshContent).remote.is_some());
+        // SetConfig can't change the pack choice.
+        let mut cfg = w.config.without_secrets();
+        cfg.content.pack_off = true;
+        cfg.content.pack_hidden.clear();
+        w.run(&mut c, UiToService::SetConfig(Box::new(cfg)));
+        assert!(!w.config.content.pack_off);
+        assert_eq!(w.config.content.pack_hidden.len(), 2);
     }
 
     #[test]

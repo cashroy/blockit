@@ -162,12 +162,15 @@ fn main() {
             launched_for_uninstall,
             launched_for_struggling,
             account::account_pair,
+            account::account_pair_finish,
+            account::account_pair_cancel,
             account::account_sign_up,
             account::google_pair,
             account::computer_name,
             content::bible_books,
             content::bible_chapter,
             content::suggested_verses,
+            content::quote_pack,
             content::verse_text
         ])
         .run(tauri::generate_context!());

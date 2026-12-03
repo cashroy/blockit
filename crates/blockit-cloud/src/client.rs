@@ -272,6 +272,13 @@ pub struct Checkin {
     pub partners: Vec<PartnerRow>,
     #[serde(default)]
     pub pending: u32,
+    /// S15b: the person this device belongs to.
+    #[serde(default)]
+    pub person_id: Option<Uuid>,
+    /// S15b: bumped whenever the person's quotes, verse picks or pack choice
+    /// change (re-read them when it moves).
+    #[serde(default)]
+    pub content_rev: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]

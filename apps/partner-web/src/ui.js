@@ -104,12 +104,12 @@ export function ask({ title, body, ok = 'OK', cancel = 'Cancel', danger = false 
 
 // S15: a row of pill buttons, one chosen (instead of a <select>).
 // options: [[value, label], ...]. Returns { el, get value() }.
-export function pillChoice(options, initial, label) {
+export function pillChoice(options, initial, label, onChange = null) {
   let value = initial;
   const el = h('div', { class: 'pills', role: 'radiogroup', 'aria-label': label });
   const paint = () => el.replaceChildren(...options.map(([v, l]) => h('button', {
     type: 'button', class: 'pill', role: 'radio', 'aria-checked': String(v === value), 'aria-pressed': String(v === value),
-    onclick: () => { value = v; paint(); },
+    onclick: () => { value = v; paint(); onChange?.(v); },
   }, l)));
   paint();
   return { el, get value() { return value; } };

@@ -33,6 +33,18 @@ pub fn builtin() -> &'static [Builtin] {
     P.get_or_init(|| parse_pack(include_str!("../data/quotes.txt")))
 }
 
+/// A built-in quote's stable key: FNV-1a 32 of its text (UTF-8), 8
+/// lowercase hex. The website computes the same (`quotes.json`), and the
+/// server stores hidden keys only.
+pub fn key(text: &str) -> String {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in text.as_bytes() {
+        h ^= *b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    format!("{h:08x}")
+}
+
 fn parse_pack(s: &'static str) -> Vec<Builtin> {
     s.lines()
         .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
@@ -129,7 +141,17 @@ impl Picker {
         // that, when they have any) and the built-in pack.
         let mut partner: Vec<Pick> = (0..c.partner_quotes.len()).map(Pick::PartnerQuote).collect();
         let mut own: Vec<Pick> = (0..c.own_quotes.len()).map(Pick::OwnQuote).collect();
-        let mut general: Vec<Pick> = (0..builtin().len()).map(Pick::Builtin).collect();
+        // S15b: the person may turn the pack off or hide some of it.
+        let mut general: Vec<Pick> = if c.pack_off {
+            Vec::new()
+        } else {
+            builtin()
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| c.pack_hidden.is_empty() || !c.pack_hidden.contains(&key(b.text)))
+                .map(|(i, _)| Pick::Builtin(i))
+                .collect()
+        };
         if c.verses {
             partner.extend((0..c.partner_verses.len()).map(Pick::PartnerVerse));
             own.extend((0..c.own_verses.len()).map(Pick::OwnVerse));
@@ -252,6 +274,49 @@ mod tests {
         let n = texts.len();
         texts.dedup();
         assert_eq!(texts.len(), n, "duplicate quotes");
+    }
+
+    #[test]
+    fn pack_keys_are_stable_and_unique() {
+        assert_eq!(key(""), "811c9dc5");
+        assert_eq!(key("a"), "e40c292c");
+        assert_eq!(key("Hold on."), key("Hold on."));
+        let mut keys: Vec<String> = builtin().iter().map(|b| key(b.text)).collect();
+        keys.sort_unstable();
+        let n = keys.len();
+        keys.dedup();
+        assert_eq!(keys.len(), n, "two pack quotes share a key");
+    }
+
+    #[test]
+    fn pack_off_or_hidden_quotes_are_never_shown() {
+        let mut p = Picker::with_bible(None);
+        let hidden: Vec<String> = builtin().iter().skip(1).map(|b| key(b.text)).collect();
+        let c = Content {
+            pack_hidden: hidden,
+            ..Content::default()
+        };
+        for i in 0..50 {
+            let q = p.pick(&c, i * 7919).unwrap();
+            assert_eq!(q.text, builtin()[0].text);
+        }
+        let off = Content {
+            pack_off: true,
+            ..Content::default()
+        };
+        assert_eq!(p.pick(&off, 3), None, "nothing to show");
+        let mine = Content {
+            pack_off: true,
+            own_quotes: vec![Quote {
+                text: "Mine.".into(),
+                author: String::new(),
+                by: None,
+            }],
+            ..Content::default()
+        };
+        for i in 0..20 {
+            assert_eq!(p.pick(&mine, i).unwrap().text, "Mine.");
+        }
     }
 
     #[test]
