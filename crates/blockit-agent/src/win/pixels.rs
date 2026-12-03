@@ -528,7 +528,7 @@ impl<'a> Scan<'a> {
                 continue;
             }
             let t0 = Instant::now();
-            let t = Thresholds::for_strictness(self.shared.strictness());
+            let t = Thresholds::for_screen(self.shared.strictness());
             if let Some(game) = self.shared.game() {
                 // Game mode: no duplication at all between checks (the
                 // device and textures stay, so a check costs no new RAM).

@@ -195,6 +195,33 @@ impl Thresholds {
         }
     }
 
+    /// What the screen scan uses (S15, owner report 2026-12-02: too many
+    /// false positives in apps). Pixel scanning skips browsers (URL + text
+    /// cover them), so these only apply to apps like chat, the Claude app
+    /// or games. Until S16's own model: Standard needs a surer classifier
+    /// and a surer detector, and Strict no longer leans on "sexy" (that was
+    /// the main source of wrong blocks); text and site blocking are
+    /// unchanged.
+    pub const fn for_screen(s: Strictness) -> Self {
+        match s {
+            Strictness::Relaxed => Self::for_strictness(Strictness::Relaxed),
+            Strictness::Standard => Self {
+                flag: 0.4,
+                sure: 0.97,
+                detector: 0.5,
+                sexy_weight: 0.0,
+                tier: 1,
+            },
+            Strictness::Strict => Self {
+                flag: 0.35,
+                sure: 0.93,
+                detector: 0.4,
+                sexy_weight: 0.0,
+                tier: 2,
+            },
+        }
+    }
+
     pub fn score(&self, c: &ClassScores) -> f32 {
         c.explicit() + self.sexy_weight * c.sexy
     }
@@ -305,6 +332,19 @@ mod tests {
         let s = Thresholds::for_strictness(Strictness::Strict);
         assert_eq!(judge(&cs(0.0, 0.9), None, &s), CropVerdict::Weak);
         assert_eq!(judge(&cs(0.0, 0.9), None, &t), CropVerdict::Clean);
+    }
+
+    #[test]
+    fn screen_thresholds_are_never_stricter() {
+        for st in [Strictness::Relaxed, Strictness::Standard, Strictness::Strict] {
+            let (a, b) = (Thresholds::for_screen(st), Thresholds::for_strictness(st));
+            assert!(a.flag >= b.flag && a.sure >= b.sure && a.detector >= b.detector, "{st:?}");
+            assert!(a.sexy_weight <= b.sexy_weight && a.tier <= b.tier, "{st:?}");
+        }
+        // A strong classifier score alone no longer blocks at Standard.
+        let s = Thresholds::for_screen(Strictness::Standard);
+        assert_eq!(judge(&cs(0.95, 0.0), None, &s), CropVerdict::Weak);
+        assert_eq!(judge(&cs(0.6, 0.0), Some(0.8), &s), CropVerdict::Positive);
     }
 
     #[test]

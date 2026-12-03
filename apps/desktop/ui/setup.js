@@ -266,6 +266,9 @@ function setupPassword() {
     h("p", { class: "muted" }, setup.mode === "parent"
       ? "Needed to change settings, pause or uninstall. Keep it to yourself."
       : "Needed to change settings, pause or uninstall. A partner can reset it from their phone if you forget it."),
+    // Owner, 2026-12-02: signed in with Google, then thought the passkey was
+    // the password. Say it plainly.
+    h("p", { class: "hint" }, "This is separate from your Google or website sign-in: it only unlocks block it. on this PC."),
     h("label", { class: "field" }, h("span", {}, "Password"), a),
     h("label", { class: "field" }, h("span", {}, "Password again"), b),
     err,
