@@ -23,13 +23,17 @@ let toastTimer;
 export function toast(text, tone = 'info') {
   let t = document.getElementById('toast');
   if (!t) {
-    t = h('div', { id: 'toast', role: 'status', 'aria-live': 'polite' });
+    const msg = h('span', { class: 'toast-text' });
+    const close = h('button', { type: 'button', class: 'toast-close', 'aria-label': 'Close' }, '×');
+    t = h('div', { id: 'toast', role: 'status', 'aria-live': 'polite' }, msg, close);
+    close.onclick = () => { clearTimeout(toastTimer); t.classList.remove('show'); };
     document.body.append(t);
   }
   t.className = `toast show ${tone}`;
-  t.textContent = text;
+  t.querySelector('.toast-text').textContent = text;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 4200);
+  // Alerts stay longer: they usually say what to do next.
+  toastTimer = setTimeout(() => t.classList.remove('show'), tone === 'alert' ? 7000 : 4200);
 }
 
 export function field(label, input, hint) {
