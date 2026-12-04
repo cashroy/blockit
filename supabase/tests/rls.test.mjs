@@ -1482,3 +1482,36 @@ scenario('S15b co-parent invite reaches all devices of the person', async (s) =>
   await s.one('select public.claim_pairing_code($1, $2)', [inv, 'Dad']);
   assert.equal((await s.rows('select device_id from public.partnerships')).length, 2);
 });
+
+scenario('S15b rename a PC: only the partners and parents of its person; the PC hears the name', async (s) => {
+  const pc1 = await s.device('Desktop', 'parent');
+  const pc2 = await s.device('Laptop', 'parent');
+  const other = await s.device('Not yours', 'self');
+  const mum = await s.partner();
+  const stranger = await s.partner();
+  await s.pair(pc1, mum, 'Mum');
+  await s.pair(other, stranger, 'S');
+  // The laptop joins the same person: Mum may rename it too.
+  await s.as(pc2);
+  const { code } = await s.one('select * from public.create_pairing_code()');
+  const sam = await personOf(s, pc1);
+  await s.as(mum);
+  await s.one('select public.claim_pairing_code($1, $2, $3)', [code, 'Mum', sam]);
+  await s.rows('select public.set_device_name($1, $2)', [pc1.deviceId, '  Sam desktop ']);
+  await s.rows('select public.set_device_name($1, $2)', [pc2.deviceId, 'Sam laptop']);
+  await s.fails('select public.set_device_name($1, $2)', [other.deviceId, 'Mine now'], /not one of your devices/);
+  await s.fails('select public.set_device_name($1, $2)', [pc1.deviceId, '  '], /1 to 40/);
+  await s.fails('select public.set_device_name($1, $2)', [pc1.deviceId, 'x'.repeat(41)], /1 to 40/);
+  // Mum can't write the column directly (only the PC may).
+  await s.as(mum);
+  await s.rows('update public.devices set name = $1 where id = $2', ['Sneaky', pc1.deviceId]);
+  await s.as(stranger);
+  await s.fails('select public.set_device_name($1, $2)', [pc1.deviceId, 'Hi'], /not one of your devices/);
+  const anonU = await s.user({ anon: true });
+  await s.as(anonU);
+  await s.fails('select public.set_device_name($1, $2)', [pc1.deviceId, 'Hi'], /not one of your devices/);
+  await s.as(pc1);
+  assert.equal((await s.one("select public.device_checkin('0.1.1') as c")).c.name, 'Sam desktop');
+  await s.as(pc2);
+  assert.equal((await s.one("select public.device_checkin('0.1.1') as c")).c.name, 'Sam laptop');
+});

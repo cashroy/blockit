@@ -170,3 +170,11 @@ main.wrap > .card ul { padding-left: 20px; }
 .pin-key.blank { border: 0; pointer-events: none; }
 .pin-key[aria-label="Delete"] { border-color: transparent; font-size: 26px; }
 @media (prefers-reduced-motion: reduce) { .pin-dots.shake { animation: none; } }
+
+/* S15b: rename in place */
+.renameable { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.renameable h1 { margin: 0; }
+.pencil { border: 0; background: none; font: inherit; font-size: 1.1rem; color: var(--soft, #6b6b6b); cursor: pointer; padding: 4px 8px; border-radius: 999px; }
+.pencil:hover, .pencil:focus-visible { color: var(--red, #e10600); }
+.rename { display: inline-flex; gap: 8px; align-items: center; flex: 1 1 220px; }
+.rename-input { flex: 1; min-width: 0; font: inherit; padding: 8px 14px; border: 1.5px solid var(--ink, #0b0b0b); border-radius: 999px; }

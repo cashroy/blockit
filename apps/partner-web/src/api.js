@@ -360,6 +360,9 @@ export async function setMyName(name) {
 export async function setPersonName(personId, name) {
   return check(await sb.rpc('set_person_name', { p_person: personId, p_name: name }));
 }
+export async function setDeviceName(deviceId, name) {
+  return check(await sb.rpc('set_device_name', { p_device: deviceId, p_name: name }));
+}
 export async function setPersonPack(personId, off, hidden) {
   return check(await sb.rpc('set_person_pack', { p_person: personId, p_off: off, p_hidden: hidden }));
 }

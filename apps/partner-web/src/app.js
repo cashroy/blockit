@@ -12,6 +12,9 @@ import { redirectIfOldAddress } from './redirect.js';
 import { codeFromText, pairLink, qrSvg } from './qr.js';
 import { canScan, scanQr } from './scan.js';
 import { lockPrefs, setLockPrefs, createLockTimer, isPin, weakPin, PIN_DIGITS, cachedMethods, cacheMethods } from './lock.js';
+import { pinLocal } from './pinlocal.js';
+
+const localPin = pinLocal();
 
 redirectIfOldAddress();
 
@@ -291,6 +294,39 @@ async function recoveryCodePage(isNew) {
 // S15b: people, each with their devices. The last list is kept on this
 // phone (names, statuses: nothing from the screens) so the app opens on it at
 // once; it's redrawn when the fresh one differs.
+// S15b: rename in place. The pencil swaps the name for a field; Enter or
+// Save keeps it, Esc puts it back. Names are 1 to 40 characters.
+function renameButton(current, shown, save) {
+  const btn = h('button', { type: 'button', class: 'pencil', 'aria-label': 'Rename', title: 'Rename' }, '✎');
+  btn.onclick = () => {
+    const input = h('input', { class: 'rename-input', value: current, maxlength: '40', 'aria-label': 'New name' });
+    const ok = h('button', { type: 'button', class: 'btn small primary' }, 'Save');
+    const form = h('span', { class: 'rename' }, input, ok);
+    const back = () => { form.replaceWith(shown); btn.hidden = false; };
+    const commit = () => busy(ok, async () => {
+      const n = input.value.trim();
+      if (!n || n === current) return back();
+      if (n.length > 40) throw new Error('Up to 40 characters.');
+      await save(n);
+      current = n;
+      (shown.querySelector('strong') ?? shown).textContent = n;
+      back();
+      toast('Renamed.');
+    });
+    ok.onclick = commit;
+    input.onkeydown = (e) => { if (e.key === 'Enter') commit(); else if (e.key === 'Escape') back(); };
+    shown.replaceWith(form);
+    btn.hidden = true;
+    input.focus();
+    input.select();
+  };
+  return btn;
+}
+function renameable(name, tag, save) {
+  const shown = h(tag, {}, name);
+  return h('div', { class: 'renameable' }, shown, renameButton(name, shown, save));
+}
+
 const homeKey = () => `blockit.home.${session.user.id}`;
 function cachedHome() {
   try { return JSON.parse(localStorage.getItem(homeKey()) ?? 'null'); } catch { return null; }
@@ -470,7 +506,7 @@ async function devicePage(id) {
   page(
     h('section', { class: 'hero small' },
       h('p', { class: 'eyebrow' }, w.tag),
-      h('h1', {}, d.name),
+      renameable(d.name, 'h1', async (n) => { await api.setDeviceName(d.id, n); d.name = n; }),
       h('p', { class: 'muted' }, `${w.Their} ${d.platform === 'macos' ? 'Mac' : 'PC'} · `,
         h('a', { href: `#/p/${d.person_id}` }, 'Quotes, verses and their other devices'))),
     Object.values(sections));
@@ -757,7 +793,8 @@ async function personPage(id) {
   sections.devices.replaceChildren(section(person.pairs.length === 1 ? 'Device' : 'Devices',
     h('ul', { class: 'list devices' }, person.pairs.map((p) => {
       const st = deviceStatus(p.device);
-      return h('li', {}, h('a', { href: `#/d/${p.device_id}`, class: 'device-link' }, h('strong', {}, p.device.name)),
+      const link = h('a', { href: `#/d/${p.device_id}`, class: 'device-link' }, h('strong', {}, p.device.name));
+      return h('li', {}, link, renameButton(p.device.name, link, async (n) => { await api.setDeviceName(p.device_id, n); p.device.name = n; }),
         h('span', { class: `tag ${st.online ? 'ok' : ''}` }, st.text));
     })),
     h('p', { class: 'muted small' }, 'To add another PC of theirs, tap "Add a device" on the People page and pick them.')));
@@ -1017,6 +1054,26 @@ async function lockPage() {
   if (!cached || m.pin !== cached.pin || m.passkeys !== cached.passkeys) drawLock(m);
 }
 
+// The server's view, after an instant unlock: a PIN changed (or removed,
+// or locked out) on another phone wipes this phone's copy and locks again.
+function confirmPinLater(uid, pin) {
+  api.verifyAppPin(pin).catch(async (err) => {
+    const msg = String(err?.message ?? '');
+    if (!/wrong pin|no pin|too many|sign in again/i.test(msg)) return; // offline etc.
+    await localPin.wipe(uid);
+    if (session?.user?.id !== uid) return;
+    if (/too many|sign in again/i.test(msg)) {
+      toast(msg, 'alert');
+      await api.signOut();
+      return;
+    }
+    toast('Your PIN was changed on another device. Enter the new one.', 'alert');
+    cacheMethods(localStorage, uid, { pin: /no pin/i.test(msg) ? 0 : PIN_DIGITS, passkeys: cachedMethods(localStorage, uid)?.passkeys ?? 0 });
+    locked = false;
+    lockNow();
+  });
+}
+
 function unlockNow() {
   locked = false;
   lockDrawnFor = null;
@@ -1035,6 +1092,21 @@ function drawLock(m) {
     digits: m.pin,
     label: m.pin === 6 ? 'Enter your 6-digit PIN' : 'Enter your PIN',
     onComplete: async (pin) => {
+      const uid = session.user.id;
+      // S15b: checked on this phone first (instant), the server after.
+      const local = await localPin.check(uid, pin);
+      if (local.result === 'ok') {
+        unlockNow();
+        confirmPinLater(uid, pin);
+        return;
+      }
+      if (local.result === 'wrong') throw new Error(`Wrong PIN. ${local.left} ${local.left === 1 ? 'try' : 'tries'} left.`);
+      if (local.result === 'locked') {
+        toast('Too many wrong PINs. Sign in again.', 'alert');
+        await api.signOut();
+        return;
+      }
+      // Nothing on this phone yet: the server checks, then we remember it.
       try {
         await api.verifyAppPin(pin);
       } catch (err) {
@@ -1046,7 +1118,8 @@ function drawLock(m) {
         throw err;
       }
       // S15b: a PIN from before is 6 digits: swap it for 4 now.
-      if (m.pin === 6) return newPinAfterUnlock(pin);
+      if (pin.length === 6) return newPinAfterUnlock(pin);
+      await localPin.save(uid, pin).catch(() => {});
       unlockNow();
     },
   }) : null;
@@ -1083,6 +1156,7 @@ function newPinAfterUnlock(oldPin) {
       }
       if (pin !== first) { first = null; pad.reset(); pad.fail("They didn't match. Start again."); return; }
       await api.setAppPin(pin, oldPin);
+      await localPin.save(session.user.id, pin).catch(() => {});
       cacheMethods(localStorage, session.user.id, { pin: PIN_DIGITS, passkeys: cachedMethods(localStorage, session.user.id)?.passkeys ?? 0 });
       toast('New PIN set.');
       unlockNow();
@@ -1150,6 +1224,7 @@ function pinSetup(onDone, label = 'Set a 4-digit PIN') {
       if (pin !== first) { first = null; pad.reset('', label); pad.fail("They didn't match. Start again."); return; }
       try {
         await guarded(() => api.setAppPin(pin));
+        await localPin.save(session.user.id, pin).catch(() => {});
       } catch (e) {
         first = null;
         pad.reset('', label);
@@ -1186,6 +1261,7 @@ function lockSection() {
         h('span', { class: 'tag ok' }, pin === 6 ? 'Old 6-digit PIN set' : 'PIN set'),
         h('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
           await api.clearAppPin();
+          await localPin.wipe(uid);
           cacheMethods(localStorage, uid, { pin: 0, passkeys: keys.length });
           toast('PIN removed.');
           route();
@@ -1304,6 +1380,7 @@ async function boot() {
     if (event === 'SIGNED_OUT') {
       locked = false;
       lockDrawnFor = null;
+      localPin.wipeAll();
       try {
         for (const k of Object.keys(localStorage)) if (k.startsWith('blockit.home.')) localStorage.removeItem(k);
       } catch { /* private mode */ }
