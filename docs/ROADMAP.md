@@ -6,7 +6,7 @@ Status key: ☐ not started · ◐ in progress · ☑ done
 
 Full notes, measurements and old prompts for finished milestones are in `docs/HISTORY.md`. Don't read it up front: open it (or grep it) only when a task touches that area.
 
-## Done (S0–S15)
+## Done (S0–S15b)
 - ☑ **S0 Research + plan**: research, architecture, theme, workspace.
 - ☑ **S1 Toolchain + skeleton** (2026-11-24): Rust MSVC + VS 2022 Build Tools + Node, Cargo workspace, `blockit-core` config/IPC/Argon2id/OS traits.
 - ☑ **S2 Context + text detection** (2026-11-24): `blockit-detect` normalize/text/domain/context; agent's Windows `ContextSource` + event-driven watcher.
@@ -24,8 +24,9 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S14 Website + partner dashboard** (2026-11-30): `apps/partner-web` PWA for parents and partners, email/password + passkeys (`auth-extra`) + recovery code, QR pairing, co-parent invites, offline queue, site address in `config/site.json`; 46 + 13 tests.
 - ☑ **S14b Web app lock + push** (2026-12-01): signed commands (Ed25519 on the phone, PC requires them), "confirm it's you", app lock (passkey/PIN), Web Push, Delete my account, styled emails on our own links; live-tested on a phone.
 - ☑ **S15 Streaks, quotes, verses, support screen** (2026-12-04): stats + streaks, quote pack + whole-WEB verse picker, quotes and "I'm struggling" on the card, first-run sign-in + QR (+ Google), weekly summary + struggling push; live-tested with a phone.
+- ☑ **S15b People, not PCs + quote pack choice** (2026-12-04): people with several devices, per-person quotes/verses/pack choice, Realtime + hourly sync, locked refresh, PC rename, instant website launch + 4-digit on-phone PIN; live-tested.
 
-## Still open from S0–S15 (read this; details in HISTORY)
+## Still open from S0–S15b (read this; details in HISTORY)
 **Rules + conventions**
 - Deps are pinned exactly in root `[workspace.dependencies]` (add there first); cargo warns on unused deps, so add a dep only in the session that uses it. `windows` crate `=0.62.2` features live there too.
 - Logs never contain titles, URLs or screen text. Budget counts **working set**.
@@ -64,12 +65,18 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - Tamper alerts: a sleeping laptop whose `service_stop/sleep` upload didn't get out before the network dropped gets a `silent` flag (the late sleep event explains it), and now also a push.
 
 **After S15**
-- **Installed on this PC** (2026-12-04, S15 MSI, paired with "Charlie", Standard, verses on). Same-version MSIs don't upgrade: bump the workspace version before the next installer, or remove (needs "Allow an update") then install.
-- **Uninstall token on the PC lock screen: not live-tested** (owner's passkey was on another device). Signed pause, replay refusal (DB nonce index + device "bad signature") and the struggling push were.
-- **Google sign-in on the PC** (loopback `http://127.0.0.1:*/callback`, added in the dashboard): pairing worked; Google's consent screen names `…supabase.co` until **brand verification** (submitted 2026-12-02 in Google Cloud > Branding, project `block-it-516310`) passes. Check its status.
+- **Installed on this PC** (2026-12-04, upgraded in place to **0.1.1** in S15b; first installed as the S15 MSI, paired with "Charlie", Standard, verses on). Same-version MSIs don't upgrade: bump the workspace version before the next installer, or remove (needs "Allow an update") then install.
+- **Google sign-in on the PC** (loopback `http://127.0.0.1:*/callback`, added in the dashboard): pairing worked; Google's consent screen names `…supabase.co` until **brand verification** (submitted 2026-12-02 in Google Cloud > Branding, project `block-it-516310`) passes. **Still not checked** in S15b (the console needs the owner's Google sign-in).
 - **False positives in apps**: S15 raised the screen-scan thresholds for apps (`Thresholds::for_screen`: Standard needs classifier ≥ 0.97 alone or detector ≥ 0.5; Strict no longer weighs "sexy"). Not re-measured with `tools/eval`; S16's model is the real fix.
-- Partner quotes sync every 30 min (and on the app's refresh button, which needs the app unlocked); S15b adds hourly + Realtime and a locked-screen refresh.
 - The weekly summary push was not seen live (first one is due a week after pairing).
+
+**After S15b**
+- People: a person is deleted with their last device (its quotes/picks go too). Own quotes typed on a PC stay on that PC (only partner quotes and pack choice are per person).
+- Hosted RLS run not done for migrations 09–11 (PGlite only: 73 pass); the live test covered pairing to a person, people pages, quote sync and PIN unlock.
+- The PC hears its new name at check-in (`device_checkin.name`) but the PC app doesn't show its own name yet; push titles read it live.
+- Website PIN: checked on the phone (PBKDF2 200k in IndexedDB); a PIN changed on another phone still opens this one until the background server check (seconds when online) wipes it. The first unlock per phone goes to the server (~0.5–1.5 s on a phone: auth check + 3–4 DB calls + PBKDF2 300k; ~150 ms per call from NZ, ~350 ms cold).
+- Self mode device page says "Your friend's PC" (right for a partner; reads oddly when the owner pairs their own PC to themself). Owner to decide.
+- Toast fix (fade above the home bar, ×, alerts 7 s) not yet seen on the owner's iPhone.
 
 **Not verified (S13)**
 - The last upload as the service stops (shutdown/uninstall) and sleep/wake events were not tested live (no graceful stop of a background console process; needs the installed service: one UAC run). The disable path that uses the same upload code was.
@@ -89,12 +96,8 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 All done (S12–S14b, see Done above).
 
 ## Phase 4 — Polish & extras
-- ☐ **S15b People, not PCs + quote pack choice** (owner, 2026-12-02).
-  > _Prompt:_ "block it S15b: read CLAUDE.md, docs/ROADMAP.md (Still open incl. After S15, the S15b owner requests below) and docs/ARCHITECTURE.md (Accounts & remote, Streaks/quotes/verses (S15)). git pull first. Build S15b: (1) people, not PCs: a parent/partner manages a person with one or more devices; quotes and verse picks belong to the person and reach all their devices; the website lists people with their devices and pairing can join an existing person or make a new one; one partner name per account, changeable; migrate today's per-device quotes/picks and partnerships without losing any; RLS tests for every new table/RPC. (2) Quote sync: Realtime nudge when a person's quotes/verses change, at least hourly otherwise, and a refresh that works while the app is locked. (3) Built-in pack choice: browse the pack (app + website, list UI in our theme, no selects/confirm), untick quotes or turn the pack off, keeping the 50% parent/partner share. Bump the workspace version so the MSI upgrades in place, then (one UAC run) reinstall and, with me on my phone, live-test the uninstall token on the PC lock screen and a partner verse on a card. Check Google brand verification (Cloud console > Branding, project block-it-516310). Budgets and privacy rule as always."
-  > **Owner request (2026-12-02): manage a person, not a PC.** A parent/partner manages *people* (e.g. "Sam"), and each person can have several devices (PC now, macOS later). Quotes and verse picks belong to the person, so every one of their devices shows the same ones; adding a device to an existing person copies nothing by hand. The website lists people, each with their devices; the PC's pairing can attach to an existing person or create one. Partner names are per account (one "your name", changeable), never the PC's or the child's name. Keep RLS: a partner sees only the people they're paired with.
-  > **Quote sync:** the PC refreshes quotes/verses at least hourly (today every 30 min plus the manual refresh), and right away when Realtime says they changed.
-  > **Default pack choice:** the person (and their parent/partner, from the website) can browse the built-in quote pack and untick quotes they don't want, or turn the pack off and use only their own and their partners' quotes. The 50% partner share stays (parent/partner picks on half of all cards whenever there is one).
 - ☐ **S16 Own small model**: fine-tune MobileNetV4-small (teacher-labelled), eval vs v1, swap if better.
+  > _Prompt:_ "block it S16: read CLAUDE.md, docs/ROADMAP.md (Still open incl. After S15b and For S16) and docs/ARCHITECTURE.md (Accuracy target, image model). git pull first. Build S16: fine-tune MobileNetV4-small on teacher labels (current classifier + detector), evaluate against v1 with `tools/eval` on the provisional gate (FPR ≤ 1%, recall not claimed), aim first at false positives in apps (the owner sees them, e.g. the Claude app), and swap it in only if it's better and within budget (measure CPU/RAM while idle, scrolling and gaming). Then bump the version, build the MSI and upgrade this PC in one UAC run. Budgets and privacy rule as always."
 - ☐ **S17 Release** (only when you say so): make repo public, SignPath signing, auto-update, link from cashroy.github.io, docs.
 
 ## Phase 5 — macOS
