@@ -9,8 +9,8 @@ folders are NOT read, so keep calibration images separate from test images).
 Synthetic or unrepresentative calibration images give wrong activation ranges
 and lose accuracy, so always re-run tools/eval after quantizing.
 
-Writes models/nsfw_mobilenet_v2_140_224.int8.onnx and
-models/nudenet_320n.int8.onnx. Measured on a Ryzen 3300X: int8 cuts the
+Writes models/nsfw_mobilenet_v2_140_224.int8.onnx,
+models/nudenet_320n.int8.onnx and (S16) models/nsfw_checker.int8.onnx. Measured on a Ryzen 3300X: int8 cuts the
 agent's RAM (~10 MB classifier, ~6 MB detector) at about the same speed.
 """
 import argparse
@@ -30,6 +30,7 @@ JOBS = [
     # src, dst, input name, shape, layout, fit
     ("nsfw_mobilenet_v2_140_224.onnx", "nsfw_mobilenet_v2_140_224.int8.onnx", "input", [1, 224, 224, 3], "nhwc", "stretch"),
     ("nudenet_320n.onnx", "nudenet_320n.int8.onnx", "images", [1, 3, 320, 320], "nchw", "letterbox"),
+    ("nsfw_checker.onnx", "nsfw_checker.int8.onnx", "input", [1, 224, 224, 3], "nhwc", "stretch"),
 ]
 
 

@@ -7,7 +7,7 @@
 
 use crate::data::Label;
 use crate::screen::Placement;
-use blockit_detect::image::score::{ClassScores, CropVerdict, judge};
+use blockit_detect::image::score::{ClassScores, CropVerdict, apply_check, judge};
 use blockit_detect::image::{Thresholds, Voter};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -17,6 +17,9 @@ pub struct CropRec {
     pub explicit: f32,
     pub sexy: f32,
     pub det: Option<[f32; 3]>,
+    /// S16 checker score (absent in older trial files).
+    #[serde(default)]
+    pub check: Option<f32>,
 }
 
 /// One item shown in one placement: a scan per frame the gate passed.
@@ -37,7 +40,7 @@ fn verdict(scan: &[CropRec], t: &Thresholds) -> CropVerdict {
                 sexy: c.sexy,
                 ..Default::default()
             };
-            judge(&cs, c.det.map(|d| d[t.tier]), t)
+            apply_check(judge(&cs, c.det.map(|d| d[t.tier]), t), c.check, t)
         })
         .max()
         .unwrap_or_default()
@@ -239,6 +242,7 @@ mod tests {
             explicit,
             sexy: 0.0,
             det: Some([det; 3]),
+            check: None,
         }
     }
 

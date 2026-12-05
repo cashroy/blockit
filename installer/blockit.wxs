@@ -171,6 +171,7 @@
       <Component><File Source="$(var.Models)\DirectML.dll" /></Component>
       <Component><File Source="$(var.Models)\nsfw_mobilenet_v2_140_224.int8.onnx" /></Component>
       <Component><File Source="$(var.Models)\nudenet_320n.int8.onnx" /></Component>
+      <Component><File Source="$(var.Models)\nsfw_checker.int8.onnx" /></Component>
       <Component><File Source="$(var.Models)\MODELS.md" /></Component>
     </ComponentGroup>
 

@@ -112,6 +112,8 @@ DXGI frame (only if dirty rects) ─► GPU downscale ─► change gate (skip i
         │        leftovers on the next idle ticks; clean crops cached by content while scrolling)
         │        ├─ score ≥ sure ─► block
         │        └─ score ≥ flag ─► [G] detector 320² (lazy-loaded) ─► confirmed: block · else "weak" (2 of 3 scans block)
+        │        [H] checker (S16, OpenNSFW2 224², lazy-loaded): any crop that would block or vote "weak" is
+        │            cleared if the checker's NSFW score < 0.1 (a second, independent opinion; no file = no veto)
         └─► [E] OCR on changed regions (rate-limited; needs full-res pixels, not the 2× mip) ─► text scorer
                                                      │
                          decision engine (strictness, allowlist, schedule, hysteresis)
@@ -137,7 +139,8 @@ A single tiny model alone gets roughly 90–95%. We reach 99% without heavy mode
 2. **Multiple signals**: URL/domain, title, page text, OCR text and pixels each give a score; the decision engine fuses them. Explicit content almost always trips more than one.
 3. **Temporal voting**: video is checked over several frames, so one missed frame doesn't miss the incident.
 4. **Tiling**: small thumbnails in a feed are classified at their own scale, not lost in a whole-screen downscale.
-5. **Distillation**: train our ~1–3 MB model with a big accurate ViT as the teacher, so the small model inherits most of its accuracy. **S16:** the pipeline exists (`tools/train`: teacher labels, v1 fine-tune or MobileNetV4-small student, same I/O as v1), but without explicit training examples every candidate lost the recall proxy, so v1 ships; it needs a positive set first (ROADMAP "After S16").
+5. **Distillation**: train our ~1–3 MB model with a big accurate ViT as the teacher, so the small model inherits most of its accuracy. **S16:** the pipeline exists (`tools/train`: teacher labels, v1 fine-tune or MobileNetV4-small student, same I/O as v1), but without explicit training examples every candidate lost the recall proxy; it needs a positive set first (ROADMAP "After S16").
+7. **Independent second opinion (S16)**: a different pretrained model (OpenNSFW2) must agree before a flagged crop counts. Two models with different training data rarely make the same mistake on a normal photo: Standard FPR 0.45% → 0.14% with the smoke screens unchanged (models/MODELS.md).
 6. **Thresholds tuned on the eval set** for each strictness level (Strict leans toward recall, Relaxed leans toward precision).
 
 **Eval harness first** (`tools/eval`): before any model ships, it must pass recall ≥ 99% and FPR ≤ 1% within the CPU/RAM budget. Each model change reruns it. If a cheap stack can't hit 99%, we spend more GPU (DirectML) before we lower the bar.

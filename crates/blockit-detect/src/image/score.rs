@@ -153,6 +153,11 @@ fn box_iou(a: [f32; 4], b: [f32; 4]) -> f32 {
     i / (a[2] * a[3] + b[2] * b[3] - i)
 }
 
+/// Checker veto floor for every strictness (S16, OpenNSFW2 int8): on the
+/// 20 smoke screens the weakest true block scored 0.13, normal COCO photos
+/// the cascade wrongly blocks mostly score far lower.
+pub const CHECK: f32 = 0.1;
+
 /// Per-strictness cascade thresholds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Thresholds {
@@ -166,6 +171,10 @@ pub struct Thresholds {
     pub sexy_weight: f32,
     /// Detector tier (see [`explicit_tier`]).
     pub tier: usize,
+    /// S16 checker veto: a crop the cascade flags is cleared when the
+    /// second classifier (`nsfw_checker*.onnx`, if installed) scores it
+    /// below this. 0 = never veto.
+    pub check: f32,
 }
 
 impl Thresholds {
@@ -177,6 +186,7 @@ impl Thresholds {
                 detector: 0.5,
                 sexy_weight: 0.0,
                 tier: 0,
+                check: CHECK,
             },
             Strictness::Standard => Self {
                 flag: 0.35,
@@ -184,6 +194,7 @@ impl Thresholds {
                 detector: 0.4,
                 sexy_weight: 0.0,
                 tier: 1,
+                check: CHECK,
             },
             Strictness::Strict => Self {
                 flag: 0.2,
@@ -191,6 +202,7 @@ impl Thresholds {
                 detector: 0.3,
                 sexy_weight: 0.5,
                 tier: 2,
+                check: CHECK,
             },
         }
     }
@@ -211,6 +223,7 @@ impl Thresholds {
                 detector: 0.5,
                 sexy_weight: 0.0,
                 tier: 1,
+                check: CHECK,
             },
             Strictness::Strict => Self {
                 flag: 0.35,
@@ -218,6 +231,7 @@ impl Thresholds {
                 detector: 0.4,
                 sexy_weight: 0.0,
                 tier: 2,
+                check: CHECK,
             },
         }
     }
@@ -256,6 +270,15 @@ pub fn judge(c: &ClassScores, det: Option<f32>, t: &Thresholds) -> CropVerdict {
         }
     } else {
         CropVerdict::Clean
+    }
+}
+
+/// The checker's veto (S16): a flagged crop stays flagged only if the
+/// checker agrees. No checker score (not installed / didn't run) = no veto.
+pub fn apply_check(v: CropVerdict, check: Option<f32>, t: &Thresholds) -> CropVerdict {
+    match check {
+        Some(c) if v != CropVerdict::Clean && c < t.check => CropVerdict::Clean,
+        _ => v,
     }
 }
 
@@ -309,6 +332,25 @@ impl Default for Voter {
 mod tests {
     use super::*;
 
+    #[test]
+    fn checker_vetoes_only_flagged_crops_below_its_floor() {
+        let t = Thresholds::for_strictness(Strictness::Standard);
+        use CropVerdict::*;
+        // No checker score (not installed / didn't run): v1's verdict.
+        assert_eq!(apply_check(Positive, None, &t), Positive);
+        assert_eq!(apply_check(Weak, None, &t), Weak);
+        // Checker disagrees: cleared; agrees: kept.
+        assert_eq!(apply_check(Positive, Some(0.02), &t), Clean);
+        assert_eq!(apply_check(Weak, Some(0.05), &t), Clean);
+        assert_eq!(apply_check(Positive, Some(CHECK), &t), Positive);
+        assert_eq!(apply_check(Weak, Some(0.9), &t), Weak);
+        // It never turns a clean crop into a block.
+        assert_eq!(apply_check(Clean, Some(1.0), &t), Clean);
+        // check 0 = never veto.
+        let off = Thresholds { check: 0.0, ..t };
+        assert_eq!(apply_check(Positive, Some(0.0), &off), Positive);
+    }
+
     fn cs(porn: f32, sexy: f32) -> ClassScores {
         ClassScores {
             porn,
@@ -336,9 +378,16 @@ mod tests {
 
     #[test]
     fn screen_thresholds_are_never_stricter() {
-        for st in [Strictness::Relaxed, Strictness::Standard, Strictness::Strict] {
+        for st in [
+            Strictness::Relaxed,
+            Strictness::Standard,
+            Strictness::Strict,
+        ] {
             let (a, b) = (Thresholds::for_screen(st), Thresholds::for_strictness(st));
-            assert!(a.flag >= b.flag && a.sure >= b.sure && a.detector >= b.detector, "{st:?}");
+            assert!(
+                a.flag >= b.flag && a.sure >= b.sure && a.detector >= b.detector,
+                "{st:?}"
+            );
             assert!(a.sexy_weight <= b.sexy_weight && a.tier <= b.tier, "{st:?}");
         }
         // A strong classifier score alone no longer blocks at Standard.

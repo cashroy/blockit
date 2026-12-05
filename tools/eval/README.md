@@ -66,6 +66,8 @@ target/release/blockit-eval.exe run                 # fp32 classifier + detector
 target/release/blockit-eval.exe run --int8          # after tools/models/quantize.py
 target/release/blockit-eval.exe run --no-detector   # classifier only (no AGPL model)
 target/release/blockit-eval.exe run --int8 --classifier path/to/candidate.int8.onnx   # try a new classifier (tools/train)
+target/release/blockit-eval.exe run --int8 --no-checker      # v1's cascade without the S16 checker veto
+target/release/blockit-eval.exe run --int8 --checker FILE    # try another checker
 target/release/blockit-eval.exe bench --int8 --low-memory   # worst-case CPU/RAM
 ```
 

@@ -3,7 +3,7 @@
 //! ```text
 //! blockit-eval run     [--data DIR] [--models DIR] [--gpu] [--no-detector]
 //!                      [--int8] [--low-memory] [--threads N] [--max-crops N]
-//!                      [--classifier FILE]
+//!                      [--classifier FILE] [--checker FILE] [--no-checker]
 //!     Every item in DIR (default tools/eval/data) is shown on a synthetic
 //!     screen (full / window / thumb), downscaled like the DXGI readback, put
 //!     through the change gate, tiling, classifier and detector exactly as
@@ -98,6 +98,13 @@ fn load_pipeline(a: &Args) -> Pipeline {
     if let Some(c) = a.val("--classifier") {
         paths.classifier = PathBuf::from(c);
     }
+    // S16 checker veto: `--checker FILE` to try one, `--no-checker` for v1's cascade.
+    if let Some(c) = a.val("--checker") {
+        paths.checker = Some(PathBuf::from(c));
+    }
+    if a.flag("--no-checker") {
+        paths.checker = None;
+    }
     let dev = Device {
         gpu: a.flag("--gpu"),
         threads: a.num("--threads", 1),
@@ -136,6 +143,17 @@ fn load_pipeline(a: &Args) -> Pipeline {
         },
         t0.elapsed().as_secs_f64() * 1000.0
     );
+    println!(
+        "checker: {}",
+        match (&paths.checker, p.checker_loaded()) {
+            (Some(c), Some(_)) => c
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            _ => "off (v1 cascade)".into(),
+        }
+    );
     p
 }
 
@@ -163,6 +181,8 @@ struct Timing {
     classify_n: u64,
     detect_ms: f64,
     detect_n: u64,
+    check_ms: f64,
+    check_n: u64,
     later: u64,
     cached: u64,
 }
@@ -175,6 +195,8 @@ impl Timing {
         self.cached += r.cached as u64;
         self.detect_ms += r.detect_time.as_secs_f64() * 1000.0;
         self.detect_n += r.detector_runs as u64;
+        self.check_ms += r.check_time.as_secs_f64() * 1000.0;
+        self.check_n += r.checker_runs as u64;
     }
     /// Crops classified on a later tick (no new scan).
     fn add_crops(&mut self, r: &blockit_detect::image::ScanResult) {
@@ -182,6 +204,8 @@ impl Timing {
         self.classify_n += r.crops.len() as u64;
         self.detect_ms += r.detect_time.as_secs_f64() * 1000.0;
         self.detect_n += r.detector_runs as u64;
+        self.check_ms += r.check_time.as_secs_f64() * 1000.0;
+        self.check_n += r.checker_runs as u64;
         self.later += r.crops.len() as u64;
     }
     fn print(&mut self) {
@@ -203,6 +227,13 @@ impl Timing {
             self.detect_ms / self.detect_n.max(1) as f64,
             self.detect_n
         );
+        if self.check_n > 0 {
+            println!(
+                "checker {:.1} ms/run ({} runs)",
+                self.check_ms / self.check_n as f64,
+                self.check_n
+            );
+        }
         if self.cached > 0 {
             println!(
                 "  plus {} crops answered from the clean cache (no model run)",
@@ -225,6 +256,7 @@ fn record(r: &blockit_detect::image::ScanResult) -> Vec<CropRec> {
             explicit: c.scores.explicit(),
             sexy: c.scores.sexy,
             det: c.det,
+            check: c.check,
         })
         .collect()
 }

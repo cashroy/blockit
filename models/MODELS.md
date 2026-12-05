@@ -16,6 +16,8 @@ explicit set exists.
 | `nsfw_mobilenet_v2_140_224.int8.onnx` | `tools/models/quantize.py` (static QDQ, per-channel), calibrated on 300 COCO val2017 photos (normal only) | MIT | `a8aa9f64…cac715` (this calibration) | same | with detector, Standard: FPR **0.42%**, recall n/a · 17.4 ms/crop · **shipped default** |
 | `nudenet_320n.onnx` | NudeNet 3.4.2 wheel (PyPI) `nudenet/320n.onnx` (YOLOv8n, 18 classes) | ⚠ **AGPL-3.0** | `c15d8273adad2d0a92f014cc69ab2d6c311a06777a55545f2c4eb46f51911f0f` | `[1,3,320,320]` RGB 0..1, letterboxed top-left | see classifier row · 27.4 ms/run CPU |
 | `nudenet_320n.int8.onnx` | `tools/models/quantize.py`, same calibration | ⚠ AGPL-3.0 | `ded6bb09…c69950` (this calibration) | same | see classifier row · 32.7 ms/run · **shipped default** |
+| `nsfw_checker.onnx` | OpenNSFW2: Yahoo open_nsfw weights via bhky/opennsfw2 GitHub release v0.1.0 `open_nsfw_weights.h5` (SHA-256 `14ca261f48bdd88c1eecba96a761bd1579b523adae1b749b0a4ffd8b7ed8babe`), Keras model code from `opennsfw2==0.19.0`, converted by `tools/models/convert_opennsfw2.py` (tf2onnx, opset 17). S16 **checker** (veto after the cascade). | BSD-2-Clause (weights), MIT (port) | `d447080e…dfcc43` (this conversion) | `[1,224,224,3]` RGB 0..1, stretched → [0,0,1-p,p,0] | see S16 below · 23 ms/run |
+| `nsfw_checker.int8.onnx` | `tools/models/quantize.py`, same 300-photo calibration | same | `4ecef56a…30d2cf` (this calibration) | same | v1 + this checker, Standard: FPR **0.14%** (v1 alone 0.45%), smoke 15/20 kept · 22 ms/run · **shipped default (S16)** |
 | `onnxruntime.dll` | `onnxruntime-directml` 1.24.4 (PyPI, Microsoft) | MIT | `3345de4dc2bb7a71ed615e711db3bb47b532b1e1e3ca9b3aae4eb6e02e286dd2` | — | ORT API 24 (`ort` 2.0.0-rc.15, `load-dynamic`) |
 | `DirectML.dll` | same package | MIT (redistributable) | `9f7d19ab3bec5488bbcd572942c202c8ad2cd23d4f6ecf00000a2200e574b6c9` | — | loaded by full path before ORT |
 
@@ -137,10 +139,10 @@ game frame times in `docs/ROADMAP.md` S7.
   Untested idea: the CPU-only `onnxruntime` build instead of the DirectML
   one (GPU is off by default and slower here) may shrink the runtime's share.
 
-## Own model attempt (S16, 2026-12-06): not shipped
+## S16 (2026-12-06): own model not shipped; pretrained checker shipped
 
-Pipeline in `tools/train` (README there). No explicit training data, so both
-candidates lost the recall proxy; **v1 (rows above) stays the shipped model.**
+**Own model** (pipeline in `tools/train`, README there): no explicit training
+data, so both candidates lost the recall proxy.
 
 | Candidate (int8 unless noted) | coco600 Standard FPR | `_smoke` Standard (recall proxy, 20 screens) | ms/crop |
 |---|---|---|---|
@@ -150,3 +152,20 @@ candidates lost the recall proxy; **v1 (rows above) stays the shipped model.**
 
 v1 full run (int8, 14,135 trials): Standard 0.45%, **apps (`for_screen`) 0.21%**;
 Strict 1.13%, apps 0.45%. Candidate files stay local (`tools/train/out`, git-ignored).
+
+**Pretrained models** (owner decision: weights only, no explicit images
+downloaded). Drop-in (replacing v1) none came close; as a **veto** after v1's
+cascade (a flagged crop is cleared if the checker scores it < τ) OpenNSFW2 won:
+
+| Drop-in candidate | licence | `_smoke` Standard | ms/crop | as veto: smoke kept up to τ |
+|---|---|---|---|---|
+| Marqo/nsfw-image-detection-384 (ViT-tiny @384) | Apache-2.0 | 2/20 | 114 | 0.3 |
+| Falconsai/nsfw_image_detection (ViT-base) | Apache-2.0 | 6/20 | 345 (400 MB RAM: over budget) | < 0.02 (9/20) |
+| **OpenNSFW2** | BSD-2 / MIT | 7/20 | 23 | **0.1** |
+
+| v1 int8 → v1 + checker (τ 0.1), 14,135 trials | Relaxed | Standard | apps | Strict | apps (Strict) |
+|---|---|---|---|---|---|
+| FPR | 0.21% → 0.10% | **0.45% → 0.14%** | **0.21% → 0.10%** | 1.13% → 0.31% | 0.45% → 0.14% |
+
+Synthetic app screens: Standard 0.28% → 0.07%. `_smoke` 15/20 (unchanged; a
+proxy, **not** a recall number). Recall stays unmeasured (provisional gate).

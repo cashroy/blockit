@@ -1,5 +1,6 @@
 //! ONNX Runtime sessions for the classifier and detector, and the per-frame
-//! [`Pipeline`] (tiling → classifier → detector on flagged crops).
+//! [`Pipeline`] (tiling → classifier → detector on flagged crops → checker
+//! veto on what the cascade would block).
 //!
 //! ONNX Runtime is loaded at run time from our own `onnxruntime.dll` (the
 //! DirectML build), never the old copy Windows keeps in System32. The
@@ -9,8 +10,8 @@ use super::blocks::{BlockConfig, find as find_blocks};
 use super::plan::{PlanConfig, plan_all};
 use super::prep::{Fit, Layout, Placement, sample};
 use super::score::{
-    ClassScores, CropVerdict, DETECTOR_LABELS, Detection, Thresholds, explicit_by_tier,
-    explicit_tier, judge, parse_yolo,
+    ClassScores, CropVerdict, DETECTOR_LABELS, Detection, Thresholds, apply_check,
+    explicit_by_tier, explicit_tier, judge, parse_yolo,
 };
 use blockit_core::platform::{ImageView, PixelFormat, Rect};
 use ort::ep;
@@ -25,6 +26,9 @@ pub const CLASSIFIER_FILE: &str = "nsfw_mobilenet_v2_140_224.onnx";
 pub const CLASSIFIER_INT8_FILE: &str = "nsfw_mobilenet_v2_140_224.int8.onnx";
 pub const DETECTOR_FILE: &str = "nudenet_320n.onnx";
 pub const DETECTOR_INT8_FILE: &str = "nudenet_320n.int8.onnx";
+/// S16 second opinion (OpenNSFW2, same I/O as the classifier), optional.
+pub const CHECKER_FILE: &str = "nsfw_checker.onnx";
+pub const CHECKER_INT8_FILE: &str = "nsfw_checker.int8.onnx";
 #[cfg(windows)]
 pub const RUNTIME_FILE: &str = "onnxruntime.dll";
 #[cfg(not(windows))]
@@ -64,6 +68,8 @@ pub struct ModelPaths {
     pub classifier: PathBuf,
     /// Confirm stage; optional (AGPL-3.0, may not ship: see models/MODELS.md).
     pub detector: Option<PathBuf>,
+    /// Veto stage (S16); optional: without it the cascade is v1's.
+    pub checker: Option<PathBuf>,
 }
 
 impl ModelPaths {
@@ -78,6 +84,7 @@ impl ModelPaths {
             if runtime.is_file() && classifier.is_file() {
                 let some = |p: PathBuf| p.is_file().then_some(p);
                 let det_q = d.join(DETECTOR_INT8_FILE);
+                let chk_q = d.join(CHECKER_INT8_FILE);
                 return Ok(Self {
                     runtime,
                     directml: some(d.join("DirectML.dll")),
@@ -86,6 +93,11 @@ impl ModelPaths {
                         Some(det_q)
                     } else {
                         some(d.join(DETECTOR_FILE))
+                    },
+                    checker: if int8 && chk_q.is_file() {
+                        Some(chk_q)
+                    } else {
+                        some(d.join(CHECKER_FILE))
                     },
                 });
             }
@@ -217,7 +229,12 @@ pub struct Classifier {
 
 impl Classifier {
     pub fn load(paths: &ModelPaths, dev: Device) -> ModelResult<Self> {
-        let (session, on_gpu) = session(paths, &paths.classifier, dev, &[])?;
+        Self::load_file(paths, &paths.classifier, dev)
+    }
+
+    /// Another model with the same I/O (the S16 checker).
+    pub fn load_file(paths: &ModelPaths, model: &Path, dev: Device) -> ModelResult<Self> {
+        let (session, on_gpu) = session(paths, model, dev, &[])?;
         Ok(Self {
             session,
             buf: vec![0.0; (3 * CLASSIFIER_SIZE * CLASSIFIER_SIZE) as usize],
@@ -311,6 +328,8 @@ pub struct CropResult {
     pub det: Option<[f32; 3]>,
     /// Explicit detector boxes (frame px).
     pub boxes: Vec<Rect>,
+    /// Checker's explicit score, if it ran (only on crops the cascade flags).
+    pub check: Option<f32>,
     pub verdict: CropVerdict,
 }
 
@@ -322,6 +341,8 @@ pub struct ScanResult {
     pub classify_time: Duration,
     pub detect_time: Duration,
     pub detector_runs: u32,
+    pub check_time: Duration,
+    pub checker_runs: u32,
 }
 
 impl ScanResult {
@@ -354,6 +375,34 @@ impl DetectorSlot {
                 Ok(d) => self.loaded = Some(d),
                 Err(e) => {
                     eprintln!("blockit: detector unavailable: {e}");
+                    self.failed = true;
+                }
+            }
+        }
+        self.loaded.as_mut()
+    }
+}
+
+/// The checker runs only on crops the cascade would act on, so like the
+/// detector it is loaded on first use and freed when idle.
+#[derive(Debug)]
+struct CheckerSlot {
+    paths: ModelPaths,
+    model: PathBuf,
+    dev: Device,
+    loaded: Option<Classifier>,
+    last_used: Instant,
+    failed: bool,
+}
+
+impl CheckerSlot {
+    fn get(&mut self) -> Option<&mut Classifier> {
+        self.last_used = Instant::now();
+        if self.loaded.is_none() && !self.failed {
+            match Classifier::load_file(&self.paths, &self.model, self.dev) {
+                Ok(c) => self.loaded = Some(c),
+                Err(e) => {
+                    eprintln!("blockit: checker unavailable: {e}");
                     self.failed = true;
                 }
             }
@@ -422,6 +471,7 @@ pub struct Pipeline {
     cache: CleanCache,
     pub classifier: Classifier,
     detector: Option<DetectorSlot>,
+    checker: Option<CheckerSlot>,
     pub plan: PlanConfig,
     pub blocks: BlockConfig,
     /// Eval: run the detector on everything above [`RECORD_FLOOR`].
@@ -452,11 +502,23 @@ impl Pipeline {
         if eager && let Some(d) = detector.as_mut() {
             d.loaded = Some(Detector::load(paths, &d.model, dev)?);
         }
+        let mut checker = paths.checker.as_ref().map(|p| CheckerSlot {
+            paths: paths.clone(),
+            model: p.clone(),
+            dev,
+            loaded: None,
+            last_used: Instant::now(),
+            failed: false,
+        });
+        if eager && let Some(c) = checker.as_mut() {
+            c.loaded = Some(Classifier::load_file(paths, &c.model, dev)?);
+        }
         Ok(Self {
             pending: None,
             cache: CleanCache::default(),
             classifier,
             detector,
+            checker,
             plan: PlanConfig::default(),
             blocks: BlockConfig::default(),
             record: false,
@@ -473,16 +535,30 @@ impl Pipeline {
         self.detector.as_ref().and_then(|d| d.loaded.as_ref())
     }
 
-    /// Free the detector if unused for `idle`. True if it was freed.
+    /// Checker currently in memory.
+    pub fn checker_loaded(&self) -> Option<&Classifier> {
+        self.checker.as_ref().and_then(|c| c.loaded.as_ref())
+    }
+
+    /// Free the detector and checker if unused for `idle`. True if either
+    /// was freed.
     pub fn trim(&mut self, idle: Duration) -> bool {
+        let mut freed = false;
         if let Some(d) = self.detector.as_mut()
             && d.loaded.is_some()
             && d.last_used.elapsed() >= idle
         {
             d.loaded = None;
-            return true;
+            freed = true;
         }
-        false
+        if let Some(c) = self.checker.as_mut()
+            && c.loaded.is_some()
+            && c.last_used.elapsed() >= idle
+        {
+            c.loaded = None;
+            freed = true;
+        }
+        freed
     }
 
     /// Image-like boxes inside the big `regions` (or the whole frame on a
@@ -598,6 +674,7 @@ impl Pipeline {
                     scores,
                     det: None,
                     boxes: Vec::new(),
+                    check: None,
                     verdict: judge(&scores, None, t),
                 });
                 continue;
@@ -631,12 +708,30 @@ impl Pipeline {
                     .map(|(_, b)| *b)
                     .collect();
             }
-            let verdict = judge(&scores, det.map(|d| d[t.tier]), t);
+            let mut verdict = judge(&scores, det.map(|d| d[t.tier]), t);
+            // Checker: only where the cascade would act (record mode: on
+            // everything the detector saw, so eval can replay any threshold).
+            let want_check = if self.record {
+                want
+            } else {
+                verdict != CropVerdict::Clean
+            };
+            let mut check = None;
+            if want_check && let Some(c) = self.checker.as_mut().and_then(CheckerSlot::get) {
+                let t2 = Instant::now();
+                if let Some(cs) = c.classify(img, crop)? {
+                    check = Some(cs.explicit());
+                }
+                r.check_time += t2.elapsed();
+                r.checker_runs += 1;
+            }
+            verdict = apply_check(verdict, check, t);
             r.crops.push(CropResult {
                 crop,
                 scores,
                 det,
                 boxes,
+                check,
                 verdict,
             });
         }

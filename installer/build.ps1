@@ -32,7 +32,8 @@ $crt = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\*\VC
 if (-not $crt) { throw "VC++ redist folder (Microsoft.VC143.CRT) not found" }
 
 foreach ($f in 'data\bible\web.pack', 'models\onnxruntime.dll', 'models\DirectML.dll',
-               'models\nsfw_mobilenet_v2_140_224.int8.onnx', 'models\nudenet_320n.int8.onnx') {
+               'models\nsfw_mobilenet_v2_140_224.int8.onnx', 'models\nudenet_320n.int8.onnx',
+               'models\nsfw_checker.int8.onnx') {
     if (-not (Test-Path $f)) { throw "missing $f (run tools\models\setup.py)" }
 }
 

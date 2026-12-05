@@ -43,3 +43,14 @@ target/release/blockit-eval.exe run --int8 --classifier tools/train/out/ft1/clas
 - Nothing here can raise recall (no positives). A candidate ships only if it
   lowers FPR (COCO + screens, apps thresholds, synthetic UI) **and** keeps the
   `_smoke` screens (a recall proxy, not a recall number) at least as well as v1.
+
+## Pretrained models (S16 second half)
+
+- `pretrained.py marqo|falconsai OUT.onnx`: wraps a binary NSFW model (weights
+  from its official page in `tools/models/downloads/s16`) in v1's I/O.
+  OpenNSFW2 is converted by `tools/models/convert_opennsfw2.py` (TF venv).
+- Evaluate as a drop-in with `blockit-eval run --classifier`, and as a veto
+  offline: `veto.py V1_trials.json,CANDIDATE_trials.json` replays the cascade
+  with "clear the crop if the candidate scores < τ" for several τ (both runs
+  plan the same crops). Then confirm with `blockit-eval run --checker FILE`.
+- Result: OpenNSFW2 ships as the checker (models/MODELS.md "S16").

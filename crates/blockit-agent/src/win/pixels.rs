@@ -563,7 +563,7 @@ impl<'a> Scan<'a> {
                         .stats
                         .game_checks
                         .fetch_add(1, Ordering::Relaxed);
-                    let had_detector = self.pipeline.detector_loaded().is_some();
+                    let had_heavy = heavy_loaded(&self.pipeline);
                     let tc = Instant::now();
                     let r = self.game_check(sc.capture(), game, &t);
                     sc.capture().release();
@@ -574,7 +574,7 @@ impl<'a> Scan<'a> {
                             tc.elapsed().as_secs_f64() * 1000.0
                         );
                     }
-                    if !had_detector && self.pipeline.detector_loaded().is_some() {
+                    if heavy_loaded(&self.pipeline) > had_heavy {
                         super::trim_working_set();
                     }
                     match r {
@@ -654,7 +654,7 @@ impl<'a> Scan<'a> {
         let ocr_on = self.shared.ocr.load(Ordering::Relaxed) && !self.ocr_failed;
         let mut obs: Vec<PixelObs> = Vec::new();
         let mut failed = None;
-        let had_detector = self.pipeline.detector_loaded().is_some();
+        let had_heavy = heavy_loaded(&self.pipeline);
         let mut saw_pixels = false;
         let mut classified = false;
         // Split borrows for the poll callback.
@@ -763,7 +763,7 @@ impl<'a> Scan<'a> {
         for (s, map) in &scans {
             self.observe(s, *map, t, &mut obs);
         }
-        if !had_detector && self.pipeline.detector_loaded().is_some() {
+        if heavy_loaded(&self.pipeline) > had_heavy {
             // One heavy model at a time (see `HEAVY_YIELD`): an idle OCR
             // engine goes when the detector comes in; it reloads lazily.
             if self.ocr.is_some() && self.ocr_used.elapsed() >= HEAVY_YIELD {
@@ -1134,6 +1134,12 @@ impl<'a> Scan<'a> {
             self.cpu_at = (Instant::now(), cpu);
         }
     }
+}
+
+/// How many lazily loaded models (detector, S16 checker) are in memory; a
+/// rise means one just loaded and its load-time pages can be trimmed.
+fn heavy_loaded(p: &Pipeline) -> u8 {
+    p.detector_loaded().is_some() as u8 + p.checker_loaded().is_some() as u8
 }
 
 #[cfg(test)]
