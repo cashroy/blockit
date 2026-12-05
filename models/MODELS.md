@@ -136,3 +136,17 @@ game frame times in `docs/ROADMAP.md` S7.
   int8 detector +10. Capture (d3d11 + driver) ~18 MB / 30 MB private.
   Untested idea: the CPU-only `onnxruntime` build instead of the DirectML
   one (GPU is off by default and slower here) may shrink the runtime's share.
+
+## Own model attempt (S16, 2026-12-06): not shipped
+
+Pipeline in `tools/train` (README there). No explicit training data, so both
+candidates lost the recall proxy; **v1 (rows above) stays the shipped model.**
+
+| Candidate (int8 unless noted) | coco600 Standard FPR | `_smoke` Standard (recall proxy, 20 screens) | ms/crop |
+|---|---|---|---|
+| v1 (shipped) | 0.56% | **15/20** | ~17–23 |
+| ft1: v1 fine-tuned on corrected teacher labels | 0.00% | 2/20 (fp32 1/20) | same as v1 |
+| st1: MobileNetV4-conv-small (timm, Apache-2.0), KD | n/a | 0/20 (fp32 2/20) | 8.1 (fp32 5.0) |
+
+v1 full run (int8, 14,135 trials): Standard 0.45%, **apps (`for_screen`) 0.21%**;
+Strict 1.13%, apps 0.45%. Candidate files stay local (`tools/train/out`, git-ignored).

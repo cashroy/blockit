@@ -6,7 +6,7 @@ Status key: ☐ not started · ◐ in progress · ☑ done
 
 Full notes, measurements and old prompts for finished milestones are in `docs/HISTORY.md`. Don't read it up front: open it (or grep it) only when a task touches that area.
 
-## Done (S0–S15b)
+## Done (S0–S16)
 - ☑ **S0 Research + plan**: research, architecture, theme, workspace.
 - ☑ **S1 Toolchain + skeleton** (2026-11-24): Rust MSVC + VS 2022 Build Tools + Node, Cargo workspace, `blockit-core` config/IPC/Argon2id/OS traits.
 - ☑ **S2 Context + text detection** (2026-11-24): `blockit-detect` normalize/text/domain/context; agent's Windows `ContextSource` + event-driven watcher.
@@ -25,8 +25,9 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S14b Web app lock + push** (2026-12-01): signed commands (Ed25519 on the phone, PC requires them), "confirm it's you", app lock (passkey/PIN), Web Push, Delete my account, styled emails on our own links; live-tested on a phone.
 - ☑ **S15 Streaks, quotes, verses, support screen** (2026-12-04): stats + streaks, quote pack + whole-WEB verse picker, quotes and "I'm struggling" on the card, first-run sign-in + QR (+ Google), weekly summary + struggling push; live-tested with a phone.
 - ☑ **S15b People, not PCs + quote pack choice** (2026-12-04): people with several devices, per-person quotes/verses/pack choice, Realtime + hourly sync, locked refresh, PC rename, instant website launch + 4-digit on-phone PIN; live-tested.
+- ☑ **S16 Own small model** (2026-12-06): `tools/train` pipeline (teacher labels, fine-tune + MobileNetV4-small student); both lost the recall proxy without explicit training data, so **v1 stays** (no swap).
 
-## Still open from S0–S15b (read this; details in HISTORY)
+## Still open from S0–S16 (read this; details in HISTORY)
 **Rules + conventions**
 - Deps are pinned exactly in root `[workspace.dependencies]` (add there first); cargo warns on unused deps, so add a dep only in the session that uses it. `windows` crate `=0.62.2` features live there too.
 - Logs never contain titles, URLs or screen text. Budget counts **working set**.
@@ -67,7 +68,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 **After S15**
 - **Installed on this PC** (2026-12-04, upgraded in place to **0.1.1** in S15b; first installed as the S15 MSI, paired with "Charlie", Standard, verses on). Same-version MSIs don't upgrade: bump the workspace version before the next installer, or remove (needs "Allow an update") then install.
 - **Google sign-in on the PC** (loopback `http://127.0.0.1:*/callback`, added in the dashboard): pairing worked; Google's consent screen names `…supabase.co` until **brand verification** (submitted 2026-12-02 in Google Cloud > Branding, project `block-it-516310`) passes. **Checked 2026-12-04: not passed** (the only issue: home page `https://blockit.cashroy.uk` "not registered to you"). Fixed the same day with the owner: `cashroy.uk` verified in Search Console (Domain property, Cloudflare DNS, the owner's Google account); `blockit.dpdns.org` removed from the client's JS origins and the authorized domains; `blockit@cashroy.uk` added as project Owner. **Re-verified 2026-12-06: branding verified, not yet published.** Before publishing (owner's choice): accept the Google Cloud Owner invite for blockit@cashroy.uk (pending; that account sees "You need additional access"), then, signed in as it, pick it as the user support email (shown to users), save, and Publish on the Branding page. Or publish with the owner's Google account.
-- **False positives in apps**: S15 raised the screen-scan thresholds for apps (`Thresholds::for_screen`: Standard needs classifier ≥ 0.97 alone or detector ≥ 0.5; Strict no longer weighs "sexy"). Not re-measured with `tools/eval`; S16's model is the real fix.
+- **False positives in apps**: S15 raised the screen-scan thresholds for apps (`Thresholds::for_screen`: Standard needs classifier ≥ 0.97 alone or detector ≥ 0.5; Strict no longer weighs "sexy"). Measured in S16 (eval `apps` line): Standard 0.21%, Strict 0.45% (v1 int8, COCO + screens).
 - The weekly summary push was not seen live (first one is due a week after pairing).
 
 **After S15b**
@@ -82,9 +83,13 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - The last upload as the service stops (shutdown/uninstall) and sleep/wake events were not tested live (no graceful stop of a background console process; needs the installed service: one UAC run). The disable path that uses the same upload code was.
 - Final flush uses 3 s timeouts; Windows may give a stopping service less at shutdown.
 
-**For S16 (accuracy)**
-- **False positives are the main real-world problem** (~0.45% per image at Standard; a feed re-tests the same photo; the Claude app once scored 0.4). S16's own model is the fix; until then consider a higher pixel threshold for non-browser apps.
-- int8 was calibrated on normal images only (drops scores on explicit content). Recall is unmeasured (LSPD set: request via its authors, non-profit research only).
+**After S16 (accuracy)**
+- **Owner decision needed: where explicit training examples come from** (asked 2026-12-06, no answer yet): (A) none (today: no model can beat v1); (B) a research NSFW set downloaded for training only (scripts only, nobody views it, deleted after; not scraped Reddit URL lists); (C) LSPD access (request to its authors, non-profit research only). With B or C: train `tools/train` with real positives + the hard negatives, re-quantize with explicit images in calibration, run the full gate (recall measurable), then swap + bump version + MSI.
+- **False positives are still the main real-world problem**: v1 int8 at Standard is 0.45% per image with `for_strictness`, **0.21% with the app thresholds** (`for_screen`, eval's new `apps` line); a feed re-tests the same photo. Synthetic app screens: the errors were normal photos inside the UI, not UI chrome. Ideas that need no model: remember a cleared photo's hash for longer in a feed; a "false block" button that allowlists that image hash locally.
+- MobileNetV4-small runs 3–4× faster per crop than v1 (5 vs ~17–23 ms): worth it once it keeps recall.
+- Training data is local only: `tools/eval/data/_dl/train_sub` (30k COCO train, 4.8 GB) and `tools/train/out` (candidates, logs) are git-ignored; delete them if disk space matters.
+- int8 was calibrated on normal images only (drops scores on explicit content). Recall is unmeasured.
+- Agent private commit was 125 MB (working set 8.6 MB) after 5 h; the budget counts working set, but check it isn't growing.
 - Parent mode: anyone with the password can pause (hiding Pause from a child is open).
 
 **Not verified / not covered yet**
@@ -96,9 +101,8 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 All done (S12–S14b, see Done above).
 
 ## Phase 4 — Polish & extras
-- ☐ **S16 Own small model**: fine-tune MobileNetV4-small (teacher-labelled), eval vs v1, swap if better.
-  > _Prompt:_ "block it S16: read CLAUDE.md, docs/ROADMAP.md (Still open incl. After S15b and For S16) and docs/ARCHITECTURE.md (Accuracy target, image model). git pull first. Build S16: fine-tune MobileNetV4-small on teacher labels (current classifier + detector), evaluate against v1 with `tools/eval` on the provisional gate (FPR ≤ 1%, recall not claimed), aim first at false positives in apps (the owner sees them, e.g. the Claude app), and swap it in only if it's better and within budget (measure CPU/RAM while idle, scrolling and gaming). Then bump the version, build the MSI and upgrade this PC in one UAC run. Budgets and privacy rule as always."
 - ☐ **S17 Release** (only when you say so): make repo public, SignPath signing, auto-update, link from cashroy.github.io, docs.
+  > _Prompt:_ "block it S17: read CLAUDE.md, docs/ROADMAP.md (Still open incl. After S16) and docs/ARCHITECTURE.md (Processes, App). git pull first. Build the tray icon (owner request below) first; do the release steps (public repo, licence, SignPath, auto-update, links) only after I say so in this session, asking me before each. If I've answered the S16 training-data question (A/B/C in After S16), tell me what that unlocks. Bump the version, build the MSI and upgrade this PC in one UAC run; measure the tray's and agent's CPU/RAM idle, while gaming and while streaming. Budgets and privacy rule as always."
   > **Owner request (2026-12-04): a tray icon, especially when the window is closed.** Today the app has no tray and closing the window ends it (ARCHITECTURE "App"). Build: a small tray process in the user session, started at sign-in (the service runs in session 0 and can't own a tray); the red-dot placeholder icon showing the state (protected / paused / offline); menu: Open block it., Pause (asks for the password), I'm struggling, Quit tray (protection keeps running); closing the window hides it to the tray and destroys the WebView so RAM stays low. Budgets: measure the tray's idle CPU and RAM (target a few MB, no WebView), fine while gaming and streaming. Update ARCHITECTURE when built.
 
 ## Phase 5 — macOS

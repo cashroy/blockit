@@ -3,6 +3,7 @@
 //! ```text
 //! blockit-eval run     [--data DIR] [--models DIR] [--gpu] [--no-detector]
 //!                      [--int8] [--low-memory] [--threads N] [--max-crops N]
+//!                      [--classifier FILE]
 //!     Every item in DIR (default tools/eval/data) is shown on a synthetic
 //!     screen (full / window / thumb), downscaled like the DXGI readback, put
 //!     through the change gate, tiling, classifier and detector exactly as
@@ -89,10 +90,14 @@ fn load_pipeline(a: &Args) -> Pipeline {
             v
         }
     };
-    let paths = ModelPaths::find(&dirs, a.flag("--int8")).unwrap_or_else(|e| {
+    let mut paths = ModelPaths::find(&dirs, a.flag("--int8")).unwrap_or_else(|e| {
         eprintln!("blockit-eval: {e}\nSee models/MODELS.md for how to get the models.");
         std::process::exit(2);
     });
+    // S16: try another classifier (same I/O: [1,224,224,3] RGB 0..1 → 5 classes).
+    if let Some(c) = a.val("--classifier") {
+        paths.classifier = PathBuf::from(c);
+    }
     let dev = Device {
         gpu: a.flag("--gpu"),
         threads: a.num("--threads", 1),
@@ -389,6 +394,11 @@ fn run(a: &Args) {
             Some((t, tm)) => print_metrics("tuned", t, tm),
             None => println!("  tuned     nothing reaches FPR ≤ {}", pct(max_fpr)),
         }
+        // What the agent uses for apps (browsers aren't pixel-scanned).
+        let app_t = Thresholds::for_screen(s);
+        if app_t != base {
+            print_metrics("apps", &app_t, &sweep::evaluate(&trials, &app_t));
+        }
         if s == Strictness::Standard {
             let best = tuned.as_ref().map(|(_, m)| m).unwrap_or(&m);
             pass = (provisional || best.recall() >= RECALL_GATE) && best.fpr() <= FPR_GATE;
@@ -420,15 +430,29 @@ fn run(a: &Args) {
         serde_json::Value::Array(misses),
     );
     // Raw per-crop scores, so `compare` can check int8 against fp32.
-    let tag = format!(
-        "trials_{}{}.json",
-        if a.flag("--int8") { "int8" } else { "fp32" },
-        if a.flag("--no-detector") {
-            "_nodet"
-        } else {
-            ""
-        }
-    );
+    let tag = match a.val("--classifier") {
+        Some(c) => format!(
+            "trials_{}{}.json",
+            Path::new(c)
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy(),
+            if a.flag("--no-detector") {
+                "_nodet"
+            } else {
+                ""
+            }
+        ),
+        None => format!(
+            "trials_{}{}.json",
+            if a.flag("--int8") { "int8" } else { "fp32" },
+            if a.flag("--no-detector") {
+                "_nodet"
+            } else {
+                ""
+            }
+        ),
+    };
     if let Err(e) = std::fs::write(
         data.join(&tag),
         serde_json::to_string(&trials).unwrap_or_default(),

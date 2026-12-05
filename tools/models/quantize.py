@@ -66,11 +66,16 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--calib", required=True)
     ap.add_argument("--limit", type=int, default=300)
+    ap.add_argument("--classifier", nargs=2, metavar=("SRC", "DST"),
+                    help="quantize only this classifier file (S16 candidates)")
     a = ap.parse_args()
+    jobs = JOBS
+    if a.classifier:
+        jobs = [(os.path.abspath(a.classifier[0]), os.path.abspath(a.classifier[1])) + JOBS[0][2:]]
     files = images(a.calib, a.limit)
     if len(files) < 20:
         raise SystemExit(f"need at least 20 calibration images in {a.calib}, found {len(files)}")
-    for src, dst, name, shape, layout, fit in JOBS:
+    for src, dst, name, shape, layout, fit in jobs:
         src, dst = os.path.join(M, src), os.path.join(M, dst)
         if not os.path.isfile(src):
             print(f"skip {src} (missing)")

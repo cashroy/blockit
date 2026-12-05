@@ -13,6 +13,8 @@
 .idea/
 .claude/settings.local.json
 /tools/.venv/
+/tools/.venv-train/
+/tools/train/out/
 /models/*.dll
 /tools/models/downloads/
 # settings app: copies of design/ made by build.rs, Tauri's generated schemas

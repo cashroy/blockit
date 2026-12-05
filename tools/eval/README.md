@@ -65,13 +65,15 @@ cargo build --release -p blockit-eval
 target/release/blockit-eval.exe run                 # fp32 classifier + detector, CPU
 target/release/blockit-eval.exe run --int8          # after tools/models/quantize.py
 target/release/blockit-eval.exe run --no-detector   # classifier only (no AGPL model)
+target/release/blockit-eval.exe run --int8 --classifier path/to/candidate.int8.onnx   # try a new classifier (tools/train)
 target/release/blockit-eval.exe bench --int8 --low-memory   # worst-case CPU/RAM
 ```
 
 `run` prints, per strictness, recall / FPR with the built-in thresholds
 (`blockit_detect::image::Thresholds::for_strictness`) and the **tuned**
 thresholds (grid search: highest recall with FPR ≤ 0.5 % Relaxed, 1 % Standard,
-2 % Strict), recall/FPR per placement and per category, ms per scan and RAM.
+2 % Strict), an `apps` line with `Thresholds::for_screen` (what the agent uses
+for apps; browsers aren't pixel-scanned), recall/FPR per placement and per category, ms per scan and RAM.
 It exits 0 on PASS, 1 on FAIL. The full report, including which files were
 missed or wrongly blocked, goes to `data/last_report.json` (local only).
 
