@@ -113,9 +113,13 @@ const BLUR_SETTLE: Duration = Duration::from_millis(350);
 const BLUR_HOT: Duration = Duration::from_secs(4);
 /// S16b stream mode: box windows are visible to capture, so showing or
 /// hiding one is itself a screen change. Changes inside boxes that were
-/// toggled this recently (grown by a gate cell) are ours, not motion.
-const BLUR_SELF: Duration = Duration::from_millis(600);
-const BLUR_SELF_GROW: i32 = 24;
+/// toggled this recently are ours, not motion. Gate regions are whole
+/// cells (32 screen px at the usual 1/2 downscale), so a box's own change
+/// can stick out up to one cell past it on every side: grow by more than
+/// that (24 px was too little and made boxes flash in stream mode: our own
+/// box counted as motion, hid itself, came back, and so on).
+const BLUR_SELF: Duration = Duration::from_millis(700);
+const BLUR_SELF_GROW: i32 = 40;
 
 /// Messages to the watcher thread.
 #[derive(Debug)]

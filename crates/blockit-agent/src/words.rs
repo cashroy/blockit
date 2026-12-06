@@ -15,6 +15,15 @@ use std::collections::BTreeMap;
 pub const MAX_BOXES: usize = 64;
 /// Boxes are drawn this much bigger than the word on every side.
 pub const PAD: i32 = 3;
+/// A word found again this close to its box keeps the box where it is.
+pub const STILL: i32 = 2;
+
+fn near(a: Rect, b: Rect) -> bool {
+    (a.x - b.x).abs() <= STILL
+        && (a.y - b.y).abs() <= STILL
+        && (a.w as i32 - b.w as i32).abs() <= STILL
+        && (a.h as i32 - b.h as i32).abs() <= STILL
+}
 
 pub fn intersects(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.w as i32
@@ -62,8 +71,16 @@ impl WordBoxes {
         }
     }
 
-    /// Replace all of `w`'s boxes (a fresh browser locate).
+    /// Replace all of `w`'s boxes (a fresh browser locate). Boxes found
+    /// again within [`STILL`] px of where they are stay put (no redraw, no
+    /// flash for sub-pixel layout noise).
     pub fn set(&mut self, w: WindowId, boxes: Vec<Rect>) {
+        if let Some(old) = self.by_window.get(&w)
+            && old.len() == boxes.len()
+            && boxes.iter().all(|b| old.iter().any(|o| near(*o, *b)))
+        {
+            return;
+        }
         let old = self.by_window.remove(&w).unwrap_or_default();
         let was_dirty = self.dirty;
         self.put(w, boxes);
@@ -162,6 +179,11 @@ mod tests {
         assert!(b.take_dirty());
         b.set(A, vec![r(10, 10, 40, 12)]);
         assert!(!b.take_dirty(), "same boxes: no redraw");
+        b.set(A, vec![r(11, 9, 41, 12)]);
+        assert!(!b.take_dirty(), "1 px layout noise: no redraw");
+        assert_eq!(b.iter().next(), Some((A, r(10, 10, 40, 12))));
+        b.set(A, vec![r(30, 10, 40, 12)]);
+        assert!(b.take_dirty(), "moved: redraw");
         b.set(A, vec![]);
         assert!(b.take_dirty());
         assert!(b.is_empty());
