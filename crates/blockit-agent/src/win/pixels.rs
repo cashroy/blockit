@@ -37,9 +37,10 @@ use blockit_core::config::Strictness;
 use blockit_core::platform::{
     ImageView, PixelFormat, PlatformError, Rect, ScreenCapture, WindowId,
 };
+use blockit_detect::blur::{BlurList, TextDecision, decide};
 use blockit_detect::context::is_browser;
 use blockit_detect::image::{CropVerdict, Device, ModelPaths, Pipeline, ScanResult, Thresholds};
-use blockit_detect::text::{TermList, TextVerdict};
+use blockit_detect::text::TermList;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -102,12 +103,28 @@ const OCR_MAX_CANDIDATES: usize = 24;
 const THROTTLE_HIGH: f64 = 0.006;
 const THROTTLE_LOW: f64 = 0.003;
 const THROTTLE_WINDOW: Duration = Duration::from_secs(20);
+/// S16b: poll interval while word boxes are up, so a scroll hides them
+/// within ~one frame batch instead of half a second.
+pub const BLUR_POLL: Duration = Duration::from_millis(120);
+/// S16b: a region where boxes just went is OCR'd again once still this
+/// long (not [`OCR_SETTLE`]), so words come back quickly after a scroll.
+const BLUR_SETTLE: Duration = Duration::from_millis(350);
+/// S16b: "hot" (boxes just went) for this long after a change.
+const BLUR_HOT: Duration = Duration::from_secs(4);
+/// S16b stream mode: box windows are visible to capture, so showing or
+/// hiding one is itself a screen change. Changes inside boxes that were
+/// toggled this recently (grown by a gate cell) are ours, not motion.
+const BLUR_SELF: Duration = Duration::from_millis(600);
+const BLUR_SELF_GROW: i32 = 24;
 
 /// Messages to the watcher thread.
 #[derive(Debug)]
 pub enum ScanMsg {
     Pixels(Vec<PixelObs>),
     Text(Vec<TextObs>),
+    /// S16b: the screen changed in these regions (screen rects) under a word
+    /// box or in the watched browser window.
+    Moved(Vec<Rect>),
 }
 
 /// Counters for `--verbose` (cumulative).
@@ -143,6 +160,14 @@ pub struct Shared {
     pub ocr: AtomicBool,
     /// Windows covered because of OCR text (re-read to see it go).
     pub ocr_windows: Mutex<Vec<u64>>,
+    /// S16b: screen areas to report changes in ([`ScanMsg::Moved`]).
+    pub blur_watch: Mutex<Vec<Rect>>,
+    /// S16b: word boxes are up (poll every [`BLUR_POLL`]).
+    pub blur_on: AtomicBool,
+    /// S16b stream mode: box rects shown/hidden last, and when.
+    pub blur_toggled: Mutex<(Option<Instant>, Vec<Rect>)>,
+    /// Stream mode (our windows are visible to capture).
+    pub stream: AtomicBool,
     pub stats: ScanStats,
 }
 
@@ -357,6 +382,23 @@ fn union(a: Rect, b: Rect) -> Rect {
     }
 }
 
+/// `a` lies wholly inside `b`.
+fn inside(a: Rect, b: Rect) -> bool {
+    a.x >= b.x
+        && a.y >= b.y
+        && a.x + a.w as i32 <= b.x + b.w as i32
+        && a.y + a.h as i32 <= b.y + b.h as i32
+}
+
+fn grow(r: Rect, by: i32) -> Rect {
+    Rect {
+        x: r.x - by,
+        y: r.y - by,
+        w: r.w + 2 * by as u32,
+        h: r.h + 2 * by as u32,
+    }
+}
+
 /// Cut an OCR region (capped at `OCR_MAX_*`) into overlapping tiles.
 fn ocr_tiles(r: Rect) -> Vec<Rect> {
     let (w, h) = (r.w.min(OCR_MAX_W), r.h.min(OCR_MAX_H));
@@ -410,6 +452,9 @@ struct Deferred {
     map: Mapping,
 }
 
+/// One OCR pass, per window: exe, text, word boxes to blur, rects read.
+type WindowText = (WindowId, String, String, Vec<Rect>, Vec<Rect>);
+
 /// A changed screen region waiting to be still long enough for OCR.
 #[derive(Debug, Clone, Copy)]
 struct Candidate {
@@ -460,6 +505,9 @@ struct Scan<'a> {
     candidates: Vec<Candidate>,
     crop: FullCrop,
     terms: TermList,
+    blur: BlurList,
+    /// S16b: regions where boxes were just hidden by a change (re-read fast).
+    hot: Vec<(Rect, Instant)>,
     // Budget.
     throttle: u32,
     cpu_at: (Instant, Duration),
@@ -487,6 +535,8 @@ impl<'a> Scan<'a> {
             candidates: Vec::new(),
             crop: FullCrop::default(),
             terms: TermList::builtin(),
+            blur: BlurList::builtin(),
+            hot: Vec::new(),
             throttle: 0,
             cpu_at: (now, thread_cpu()),
             cores: std::thread::available_parallelism().map_or(4, |n| n.get()) as f64,
@@ -513,7 +563,12 @@ impl<'a> Scan<'a> {
 
     fn interval(&self) -> Duration {
         let battery = self.shared.battery.load(Ordering::Relaxed) as u32;
-        SCAN_EVERY * (1 << (battery + self.throttle))
+        let every = SCAN_EVERY * (1 << (battery + self.throttle));
+        if self.shared.blur_on.load(Ordering::Relaxed) {
+            every.min(BLUR_POLL * (1 << self.throttle))
+        } else {
+            every
+        }
     }
 
     fn run(mut self, mut scanner: Option<Scanner<DxgiCapture>>) {
@@ -669,10 +724,36 @@ impl<'a> Scan<'a> {
             ..
         } = self;
         let mut scans: Vec<(ScanResult, Mapping)> = Vec::new();
+        let watch = shared
+            .blur_watch
+            .lock()
+            .map(|v| v.clone())
+            .unwrap_or_default();
+        let fast = shared.blur_on.load(Ordering::Relaxed);
+        let own = if shared.stream.load(Ordering::Relaxed) {
+            shared
+                .blur_toggled
+                .lock()
+                .ok()
+                .filter(|t| t.0.is_some_and(|at| at.elapsed() < BLUR_SELF))
+                .map(|t| t.1.clone())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let mut moved: Vec<Rect> = Vec::new();
         sc.poll(Duration::ZERO, |frame, out| {
             if ocr_on {
                 for r in &out.regions {
                     add_candidate(candidates, r.screen, now);
+                }
+            }
+            for r in &out.regions {
+                let ours = own
+                    .iter()
+                    .any(|b| inside(r.screen, grow(*b, BLUR_SELF_GROW)));
+                if !ours && watch.iter().any(|w| intersects(*w, r.screen)) {
+                    moved.push(r.screen);
                 }
             }
             if !out.pass_pixels() {
@@ -686,7 +767,13 @@ impl<'a> Scan<'a> {
             };
             let moving = out.changed_fraction() >= MOTION_FRACTION;
             *streak = if moving { *streak + 1 } else { 0 };
-            if moving && *streak >= MOTION_STREAK && last_classify.elapsed() < MOTION_MAX_WAIT {
+            // Fast polling for word boxes must not classify faster than
+            // usual: a change within SCAN_EVERY of the last classification
+            // waits like motion does (its frame is classified whole later).
+            let early = fast && last_classify.elapsed() < SCAN_EVERY;
+            if early
+                || moving && *streak >= MOTION_STREAK && last_classify.elapsed() < MOTION_MAX_WAIT
+            {
                 // Keep the latest moving frame; classify it when motion pauses.
                 let d = deferred.get_or_insert_with(|| Deferred {
                     data: Vec::new(),
@@ -777,6 +864,17 @@ impl<'a> Scan<'a> {
         if !obs.is_empty() && !self.send(ScanMsg::Pixels(obs)) {
             return Ok(false);
         }
+        if !moved.is_empty() {
+            for r in &moved {
+                self.hot.retain(|(h, _)| !intersects(*h, *r));
+                self.hot.push((*r, now));
+            }
+            if !self.send(ScanMsg::Moved(moved)) {
+                return Ok(false);
+            }
+        }
+        self.hot
+            .retain(|(_, at)| now.duration_since(*at) < BLUR_HOT);
         if ocr_on {
             let text = self.ocr_tick(sc.capture(), now);
             if !text.is_empty() && !self.send(ScanMsg::Text(text)) {
@@ -920,11 +1018,24 @@ impl<'a> Scan<'a> {
         } else {
             Vec::new()
         };
-        let settled = now.duration_since(self.last_ocr) >= every
+        let hot = &self.hot;
+        let settle = |c: &Candidate| {
+            if hot.iter().any(|(h, _)| intersects(*h, c.screen)) {
+                BLUR_SETTLE
+            } else {
+                OCR_SETTLE
+            }
+        };
+        let hot_ready = self
+            .candidates
+            .iter()
+            .any(|c| settle(c) == BLUR_SETTLE && now.duration_since(c.changed) >= BLUR_SETTLE);
+        let settled = (now.duration_since(self.last_ocr) >= every
+            || hot_ready && now.duration_since(self.last_ocr) >= BLUR_SETTLE)
             && self
                 .candidates
                 .iter()
-                .any(|c| now.duration_since(c.changed) >= OCR_SETTLE);
+                .any(|c| now.duration_since(c.changed) >= settle(c));
         if !settled && rescan.is_empty() {
             return Vec::new();
         }
@@ -944,7 +1055,7 @@ impl<'a> Scan<'a> {
             self.last_ocr = now;
             let mut ready: Vec<Candidate> = Vec::new();
             self.candidates.retain(|c| {
-                if now.duration_since(c.changed) >= OCR_SETTLE {
+                if now.duration_since(c.changed) >= settle(c) {
                     ready.push(*c);
                     false
                 } else {
@@ -981,7 +1092,7 @@ impl<'a> Scan<'a> {
         now: Instant,
     ) -> Vec<TextObs> {
         let mut out = Vec::new();
-        let mut texts: Vec<(WindowId, String, String)> = Vec::new();
+        let mut texts: Vec<WindowText> = Vec::new();
         let mut regions = 0;
         let mut tiles_left = OCR_MAX_TILES;
         // The engine just loaded: drop its load-time pages after this pass.
@@ -1063,13 +1174,22 @@ impl<'a> Scan<'a> {
             let entry = match texts.iter_mut().position(|t| t.0 == id) {
                 Some(i) => &mut texts[i],
                 None => {
-                    texts.push((id, exe, String::new()));
+                    texts.push((id, exe, String::new(), Vec::new(), Vec::new()));
                     texts.last_mut().expect("just pushed")
                 }
             };
+            let origin = self.crop.screen;
+            entry.4.push(origin);
             for l in lines {
                 entry.2.push_str(&l.text);
                 entry.2.push('\n');
+                for w in l.words.iter().filter(|w| self.blur.is_blurred(&w.text)) {
+                    entry.3.push(Rect {
+                        x: origin.x + w.bounds.x,
+                        y: origin.y + w.bounds.y,
+                        ..w.bounds
+                    });
+                }
             }
         }
         if regions > 0 {
@@ -1080,14 +1200,20 @@ impl<'a> Scan<'a> {
                 .fetch_add(regions as u64, Ordering::Relaxed);
         }
         let strictness = self.shared.strictness();
-        for (window, exe, text) in texts {
+        for (window, exe, text, words, read) in texts {
             let s = self.terms.score(&text);
-            let explicit = s.verdict(strictness) != TextVerdict::Clean;
+            let d = decide(&self.terms, &self.blur, &text, strictness);
             out.push(TextObs {
                 window,
                 exe,
-                explicit,
+                explicit: matches!(d, TextDecision::Block(_)),
                 score: s.explicit_score().max(s.suggestive_score()),
+                blur: if d == TextDecision::Blur {
+                    words
+                } else {
+                    Vec::new()
+                },
+                read,
             });
         }
         // No buffers kept between passes.

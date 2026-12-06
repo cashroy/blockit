@@ -199,6 +199,7 @@ impl TermList {
             }
             if info.class != TermClass::Negative {
                 s.hits += 1;
+                s.occurrences += n;
             }
         }
         s
@@ -214,6 +215,9 @@ pub struct TextScore {
     pub negative: f32,
     /// Distinct explicit/suggestive terms that matched.
     pub hits: u32,
+    /// Explicit/suggestive matches counted with repeats (S16b: few of them,
+    /// all blurrable, means word blur instead of a block).
+    pub occurrences: u32,
     pub tokens: usize,
 }
 

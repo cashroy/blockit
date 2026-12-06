@@ -17,7 +17,8 @@
 //!   clicks (its buttons) but is `WS_EX_NOACTIVATE`.
 //!
 //! "Blur" covers are one more veil-style window whose region is the union of
-//! the rects. They never show the pixels underneath (privacy + no leaks).
+//! the rects (rounded). They never show the pixels underneath (privacy + no
+//! leaks). S16b uses them for word boxes over single explicit words.
 //!
 //! Everything runs on the watcher thread. Window procedures only record
 //! input into a thread-local and post [`WM_APP_INPUT`]; the message loop then
@@ -53,10 +54,10 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CombineRgn, CreateCompatibleDC,
-    CreateDIBSection, CreateRectRgn, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject,
-    EndPaint, HBITMAP, HBRUSH, HGDIOBJ, HRGN, InvalidateRect, MONITOR_DEFAULTTONEAREST,
-    MonitorFromWindow, NULLREGION, OffsetRgn, PAINTSTRUCT, RGN_AND, RGN_COPY, RGN_DIFF, RGN_OR,
-    SRCCOPY, ScreenToClient, SelectObject, SetWindowRgn,
+    CreateDIBSection, CreateRectRgn, CreateRoundRectRgn, CreateSolidBrush, DIB_RGB_COLORS,
+    DeleteDC, DeleteObject, EndPaint, HBITMAP, HBRUSH, HGDIOBJ, HRGN, InvalidateRect,
+    MONITOR_DEFAULTTONEAREST, MonitorFromWindow, NULLREGION, OffsetRgn, PAINTSTRUCT, RGN_AND,
+    RGN_COPY, RGN_DIFF, RGN_OR, SRCCOPY, ScreenToClient, SelectObject, SetWindowRgn,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -80,6 +81,8 @@ const RED: u32 = 0xe10600;
 const INK: u32 = 0x0b0b0b;
 const PAPER: u32 = 0xffffff;
 pub const TINT: u32 = 0xfff4f3;
+/// Corner size of blur boxes (S16b word boxes are small: keep it soft).
+const BLUR_RADIUS: i32 = 8;
 const SOFT_ALPHA: f32 = 0.64;
 
 /// Card layout in DIPs (CSS px at 100% scaling).
@@ -665,11 +668,15 @@ impl WinOverlay {
         unsafe {
             let rgn = CreateRectRgn(0, 0, 0, 0);
             for r in rects {
-                let one = CreateRectRgn(
+                // Rounded (S16b word boxes); +1: the right/bottom edges
+                // of a round-rect region are exclusive.
+                let one = CreateRoundRectRgn(
                     r.x - x0,
                     r.y - y0,
-                    r.x - x0 + r.w as i32,
-                    r.y - y0 + r.h as i32,
+                    r.x - x0 + r.w as i32 + 1,
+                    r.y - y0 + r.h as i32 + 1,
+                    BLUR_RADIUS,
+                    BLUR_RADIUS,
                 );
                 CombineRgn(Some(rgn), Some(rgn), Some(one), RGN_OR);
                 let _ = DeleteObject(HGDIOBJ(one.0));
@@ -958,11 +965,25 @@ fn render_card(g: &Gfx, e: &mut Entry, dpi: u32, frame_w: i32) -> PlatformResult
     const Q_INDENT: f32 = 18.0;
     let quote = match &e.text.quote {
         Some(q) => {
-            let text = g.layout(&format!("\u{201C}{}\u{201D}", q.text), 17.0, 500, inner - Q_INDENT, 1.5, 0.0)?;
+            let text = g.layout(
+                &format!("\u{201C}{}\u{201D}", q.text),
+                17.0,
+                500,
+                inner - Q_INDENT,
+                1.5,
+                0.0,
+            )?;
             let by = if q.attribution.is_empty() {
                 None
             } else {
-                Some(g.layout(&format!("\u{2014} {}", q.attribution), 14.0, 700, inner - Q_INDENT, 1.3, 0.0)?)
+                Some(g.layout(
+                    &format!("\u{2014} {}", q.attribution),
+                    14.0,
+                    700,
+                    inner - Q_INDENT,
+                    1.3,
+                    0.0,
+                )?)
             };
             Some((text, by))
         }
@@ -1165,7 +1186,12 @@ fn render_card(g: &Gfx, e: &mut Entry, dpi: u32, frame_w: i32) -> PlatformResult
                     },
                     &red,
                 );
-                rt.DrawTextLayout(v(PAD + Q_INDENT, y_quote), qt, &ink, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                rt.DrawTextLayout(
+                    v(PAD + Q_INDENT, y_quote),
+                    qt,
+                    &ink,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
                 if let Some(b) = by {
                     let yb = y_quote + metrics(qt).height + 6.0;
                     rt.DrawTextLayout(v(PAD + Q_INDENT, yb), b, &soft, D2D1_DRAW_TEXT_OPTIONS_NONE);

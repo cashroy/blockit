@@ -19,8 +19,8 @@ use crate::win::pixels::{PixelThread, ScanMsg, WM_APP_PIXELS};
 use crate::win::usage::Usage;
 use blockit_core::event::{Action, BlockEvent};
 use blockit_core::ipc::{AGENT_EXIT_RESTART, AGENT_EXIT_SHUTDOWN, AgentToService, ServiceToAgent};
-use blockit_core::platform::{ContextSource, Overlay, OverlayEvent, WindowId};
-use std::cell::Cell;
+use blockit_core::platform::{ContextSource, Overlay, OverlayEvent, Rect, WindowId};
+use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
@@ -33,6 +33,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const DEBOUNCE_MS: u32 = 200;
+/// S16b: re-locate a browser's words once its window has been still this
+/// long after a change (scroll)...
+const RELOCATE_MS: u32 = 300;
+/// ...but at least this often while it keeps changing (a video on the page).
+const RELOCATE_MAX_WAIT: Duration = Duration::from_secs(2);
 const USAGE_EVERY: Duration = Duration::from_secs(60);
 
 thread_local! {
@@ -40,6 +45,70 @@ thread_local! {
     static NAME_HOOK: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     static NAME_PID: Cell<u32> = const { Cell::new(0) };
     static EVENTS: Cell<u64> = const { Cell::new(0) };
+    static RELOCATE: Cell<usize> = const { Cell::new(0) };
+    static RELOCATE_SINCE: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// Box rects last drawn (stream mode: our own changes on screen).
+    static DRAWN: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
+}
+
+/// S16b: (re)start the browser re-locate timer, unless it has been put off
+/// for [`RELOCATE_MAX_WAIT`] already.
+fn schedule_relocate() {
+    let since = RELOCATE_SINCE.get();
+    if RELOCATE.get() != 0 && since.is_some_and(|t| t.elapsed() >= RELOCATE_MAX_WAIT) {
+        return;
+    }
+    if since.is_none() {
+        RELOCATE_SINCE.set(Some(Instant::now()));
+    }
+    // SAFETY: thread timer (no window); replaces the pending one if any.
+    let id = unsafe { SetTimer(None, RELOCATE.get(), RELOCATE_MS, None) };
+    RELOCATE.set(id);
+}
+
+/// S16b: redraw when the word boxes changed and tell the scan thread what
+/// to watch. Runs after every event that can change boxes.
+fn sync_words<C: ContextSource>(
+    agent: &mut Agent<C>,
+    overlay: &mut WinOverlay,
+    px: Option<&PixelThread>,
+) {
+    if agent.take_locate_due() {
+        agent.locate_words();
+    }
+    let dirty = agent.take_words_dirty();
+    if dirty && let Err(e) = overlay.show(&agent.covers()) {
+        eprintln!("blockit-agent: overlay: {e}");
+    }
+    let Some(px) = px else { return };
+    use std::sync::atomic::Ordering;
+    if let Ok(mut w) = px.shared.blur_watch.lock() {
+        *w = agent.blur_watch();
+    }
+    px.shared
+        .blur_on
+        .store(agent.has_words(), Ordering::Relaxed);
+    if dirty {
+        let now: Vec<Rect> = agent
+            .covers()
+            .iter()
+            .filter_map(|c| match c {
+                blockit_core::platform::Cover::Blur(r) => Some(*r),
+                _ => None,
+            })
+            .collect();
+        let before = DRAWN.replace(now.clone());
+        // Shown or hidden just now: a change there is our own (stream mode).
+        let toggled: Vec<Rect> = before
+            .iter()
+            .filter(|r| !now.contains(r))
+            .chain(now.iter().filter(|r| !before.contains(r)))
+            .copied()
+            .collect();
+        if let Ok(mut t) = px.shared.blur_toggled.lock() {
+            *t = (Some(Instant::now()), toggled);
+        }
+    }
 }
 
 fn schedule() {
@@ -256,6 +325,11 @@ fn update_modes<C: ContextSource>(
         agent::apply(agent, overlay, &t);
     }
     let visible = game::card_in_capture(perf.card_in_capture, facts.capture_app());
+    if let Some(px) = px {
+        px.shared
+            .stream
+            .store(visible, std::sync::atomic::Ordering::Relaxed);
+    }
     if visible != !overlay.excludes_from_capture() {
         agent.set_capture_visible(visible);
         overlay.set_exclude_from_capture(!visible);
@@ -308,7 +382,10 @@ fn open_support_screen() {
         .map(|e| e.with_file_name("blockit.exe"))
         .filter(|p| p.is_file())
     else {
-        eprintln!("[{}] blockit.exe not found next to the agent", crate::now_ms());
+        eprintln!(
+            "[{}] blockit.exe not found next to the agent",
+            crate::now_ms()
+        );
         return;
     };
     let file = HSTRING::from(app.as_os_str());
@@ -316,7 +393,11 @@ fn open_support_screen() {
     // SAFETY: valid, nul-terminated strings that outlive the call.
     let r = unsafe { ShellExecuteW(None, None, &file, &args, None, SW_SHOWNORMAL) };
     if (r.0 as isize) <= 32 {
-        eprintln!("[{}] couldn't open the support screen ({})", crate::now_ms(), r.0 as isize);
+        eprintln!(
+            "[{}] couldn't open the support screen ({})",
+            crate::now_ms(),
+            r.0 as isize
+        );
     }
 }
 
@@ -334,12 +415,22 @@ fn pixels<C: ContextSource>(
         let ts = match msg {
             ScanMsg::Pixels(obs) => agent.on_pixels(&obs, Instant::now()),
             ScanMsg::Text(obs) => agent.on_ocr(&obs, Instant::now()),
+            ScanMsg::Moved(regions) => {
+                agent.on_moved(&regions);
+                if let Some(w) = agent.browser_watch()
+                    && regions.iter().any(|r| crate::words::intersects(*r, w))
+                {
+                    schedule_relocate();
+                }
+                Vec::new()
+            }
         };
         for t in ts {
             changed |= handle(agent, overlay, Some(t), game, svc);
         }
     }
     sync_pixels(agent, px, changed);
+    sync_words(agent, overlay, Some(px));
 }
 
 fn sync_pixels<C: ContextSource>(agent: &Agent<C>, px: &PixelThread, changed: bool) {
@@ -417,6 +508,13 @@ pub fn run<C: ContextSource>(
                     if let Some(px) = px {
                         sync_pixels(agent, px, changed);
                     }
+                    sync_words(agent, overlay, px);
+                } else if id != 0 && id == RELOCATE.get() {
+                    let _ = KillTimer(None, id);
+                    RELOCATE.set(0);
+                    RELOCATE_SINCE.set(None);
+                    agent.locate_words();
+                    sync_words(agent, overlay, px);
                 } else if id == poll {
                     let t = agent.on_poll();
                     let game = update_modes(agent, overlay, px, &mut facts);
@@ -424,6 +522,7 @@ pub fn run<C: ContextSource>(
                     if let Some(px) = px {
                         sync_pixels(agent, px, changed);
                     }
+                    sync_words(agent, overlay, px);
                     if overlay.is_active() {
                         let _ = overlay.refresh();
                     }
@@ -455,7 +554,7 @@ pub fn run<C: ContextSource>(
                         }
                         let s = agent.stats;
                         eprintln!(
-                            "[usage] cpu {:.3}% rss {:.1} MB private {:.1} MB | evals {} hook events {} text reads {} (avg {:.1} ms) pixel scans {} errors {}",
+                            "[usage] cpu {:.3}% rss {:.1} MB private {:.1} MB | evals {} hook events {} text reads {} (avg {:.1} ms) word locates {} (avg {:.1} ms) pixel scans {} errors {}",
                             u.cpu_percent,
                             u.rss_mb,
                             u.private_mb,
@@ -463,6 +562,8 @@ pub fn run<C: ContextSource>(
                             EVENTS.get(),
                             s.text_reads,
                             s.text_time.as_secs_f64() * 1000.0 / s.text_reads.max(1) as f64,
+                            s.locates,
+                            s.locate_time.as_secs_f64() * 1000.0 / s.locates.max(1) as f64,
                             s.pixel_scans,
                             s.errors,
                         );

@@ -169,6 +169,14 @@ pub struct OcrLine {
     pub text: String,
     /// In the coordinates of the image passed to [`Ocr::recognize`].
     pub bounds: Rect,
+    /// The line's words with their boxes (same coordinates; S16b word blur).
+    pub words: Vec<OcrWord>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OcrWord {
+    pub text: String,
+    pub bounds: Rect,
 }
 
 /// On-device OCR (Windows.Media.Ocr / Vision). Never leaves the device.
@@ -196,6 +204,17 @@ pub trait ContextSource {
     /// Visible text of the foreground window (UI Automation / AX API),
     /// capped at `max_chars`.
     fn visible_text(&mut self, max_chars: usize) -> PlatformResult<String>;
+    /// S16b word blur: read the foreground window's on-screen text through
+    /// its text pattern (browsers), pass it to `pick`, and return the screen
+    /// rects of the words `pick` names (whole words only, at most `max`).
+    /// `None` = the window has no text pattern (nothing to locate with).
+    fn visible_words(
+        &mut self,
+        _pick: &mut dyn FnMut(&str) -> Vec<String>,
+        _max: usize,
+    ) -> PlatformResult<Option<Vec<Rect>>> {
+        Ok(None)
+    }
 }
 
 /// Secret sealing bound to this machine and account (DPAPI for the

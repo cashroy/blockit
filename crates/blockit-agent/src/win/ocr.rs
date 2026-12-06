@@ -8,7 +8,7 @@ use blockit_capture::win::{DxgiCapture, DxgiOptions};
 use blockit_capture::{GateConfig, Scanner};
 use blockit_core::config::Strictness;
 use blockit_core::platform::{
-    ImageView, Ocr, OcrLine, PixelFormat, PlatformError, PlatformResult, Rect,
+    ImageView, Ocr, OcrLine, OcrWord, PixelFormat, PlatformError, PlatformResult, Rect,
 };
 use blockit_detect::text::{TermList, TextVerdict};
 use std::time::{Duration, Instant};
@@ -135,12 +135,22 @@ impl WinOcr {
         for line in result.Lines().map_err(err)? {
             let text = line.Text().map_err(err)?.to_string();
             let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, 0f32, 0f32);
+            let mut words = Vec::new();
             for word in line.Words().map_err(err)? {
                 let b = word.BoundingRect().map_err(err)?;
                 x0 = x0.min(b.X);
                 y0 = y0.min(b.Y);
                 x1 = x1.max(b.X + b.Width);
                 y1 = y1.max(b.Y + b.Height);
+                words.push(OcrWord {
+                    text: word.Text().map_err(err)?.to_string(),
+                    bounds: Rect {
+                        x: r.x + b.X as i32,
+                        y: r.y + b.Y as i32,
+                        w: b.Width.ceil() as u32,
+                        h: b.Height.ceil() as u32,
+                    },
+                });
             }
             let bounds = if x1 > x0 {
                 Rect {
@@ -152,7 +162,11 @@ impl WinOcr {
             } else {
                 r
             };
-            out.push(OcrLine { text, bounds });
+            out.push(OcrLine {
+                text,
+                bounds,
+                words,
+            });
         }
         Ok(out)
     }

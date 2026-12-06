@@ -2,6 +2,7 @@
 //! browser URL, UI Automation text). Pure: the agent feeds it
 //! [`ForegroundInfo`] and text; hysteresis and the overlay come in S3.
 
+use crate::blur::{BlurList, TextDecision, decide};
 use crate::domain::{DomainList, parse_url};
 use crate::text::{TermList, TextVerdict};
 use blockit_core::config::{Allowlist, Strictness};
@@ -15,6 +16,25 @@ pub struct Hit {
     pub source: Source,
     /// Text score, or `f32::INFINITY` for a blocklisted domain.
     pub score: f32,
+}
+
+/// What the page/app text of a window gets (stage C, S16b).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TextCheck {
+    Clean,
+    /// A few blurrable words: cover just those words.
+    Blur,
+    /// Block the window.
+    Block(Hit),
+}
+
+impl TextCheck {
+    pub fn hit(self) -> Option<Hit> {
+        match self {
+            TextCheck::Block(h) => Some(h),
+            _ => None,
+        }
+    }
 }
 
 /// Settings that decide what counts (from the effective config).
@@ -52,6 +72,7 @@ pub fn is_browser(exe: &str) -> bool {
 pub struct ContextChecker {
     pub terms: TermList,
     pub domains: DomainList,
+    pub blur: BlurList,
 }
 
 impl Default for ContextChecker {
@@ -65,6 +86,7 @@ impl ContextChecker {
         Self {
             terms: TermList::builtin(),
             domains: DomainList::builtin(),
+            blur: BlurList::builtin(),
         }
     }
 
@@ -142,11 +164,19 @@ impl ContextChecker {
 
     /// Stage C: visible text of the window (UI Automation). Run after
     /// [`check_foreground`](Self::check_foreground) came back clean.
-    pub fn check_text(&self, fg: &ForegroundInfo, text: &str, p: Policy<'_>) -> Option<Hit> {
+    /// A few blurrable words give [`TextCheck::Blur`] instead of a block
+    /// (see [`crate::blur::decide`]).
+    pub fn check_text(&self, fg: &ForegroundInfo, text: &str, p: Policy<'_>) -> TextCheck {
         if self.allowlisted(fg, p) {
-            return None;
+            return TextCheck::Clean;
         }
-        self.text_hit(text, p.strictness, Source::UiaText)
+        match decide(&self.terms, &self.blur, text, p.strictness) {
+            TextDecision::Clean => TextCheck::Clean,
+            TextDecision::Blur => TextCheck::Blur,
+            TextDecision::Block(_) => self
+                .text_hit(text, p.strictness, Source::UiaText)
+                .map_or(TextCheck::Clean, TextCheck::Block),
+        }
     }
 }
 
@@ -226,10 +256,7 @@ mod tests {
             Some("www.nhs.uk/conditions/x"),
         );
         assert!(c.allowlisted(&w, policy(&a)));
-        assert!(
-            c.check_text(&w, "nude naked pussy cumshot", policy(&a))
-                .is_none()
-        );
+        assert!(c.check_text(&w, "nude naked pussy cumshot", policy(&a)) == TextCheck::Clean);
     }
 
     #[test]

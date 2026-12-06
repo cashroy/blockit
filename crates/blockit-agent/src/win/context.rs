@@ -12,8 +12,12 @@ use windows::Win32::Foundation::{CloseHandle, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
+use windows::Win32::System::Com::SAFEARRAY;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+};
+use windows::Win32::System::Ole::{
+    SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetUBound, SafeArrayUnaccessData,
 };
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
@@ -24,7 +28,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextLengthW,
     GetWindowTextW, GetWindowThreadProcessId,
 };
-use windows::core::{Interface, PWSTR, w};
+use windows::core::{BSTR, Interface, PWSTR, w};
+
+/// Most text read from a page's visible ranges for word blur (S16b).
+const MAX_VISIBLE_CHARS: i32 = 20_000;
 
 /// UIA cross-process calls give up after this long (a hung app must not
 /// stall the agent).
@@ -49,6 +56,7 @@ fn i4(v: i32) -> VARIANT {
 pub struct WinContext {
     uia: IUIAutomation,
     edit_cond: IUIAutomationCondition,
+    doc_cond: IUIAutomationCondition,
     text_cond: IUIAutomationCondition,
     text_cache: IUIAutomationCacheRequest,
     /// Address-bar value pattern of the last browser window we looked at.
@@ -73,6 +81,7 @@ impl WinContext {
                 uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &i4(id.0))
             };
             let edit_cond = ctype(UIA_EditControlTypeId).map_err(err)?;
+            let doc_cond = ctype(UIA_DocumentControlTypeId).map_err(err)?;
             let mut text_cond = ctype(UIA_TextControlTypeId).map_err(err)?;
             for id in [
                 UIA_HyperlinkControlTypeId,
@@ -95,6 +104,7 @@ impl WinContext {
             Ok(Self {
                 uia,
                 edit_cond,
+                doc_cond,
                 text_cond,
                 text_cache,
                 url_bar: None,
@@ -208,6 +218,59 @@ fn bounds(hwnd: HWND) -> (Rect, bool) {
     }
 }
 
+/// Read a SAFEARRAY of doubles (`x, y, w, h` per rect) from
+/// `GetBoundingRectangles` and free it.
+fn rects_from(sa: *mut SAFEARRAY, out: &mut Vec<Rect>) {
+    if sa.is_null() {
+        return;
+    }
+    // SAFETY: `sa` is a 1-D SAFEARRAY of VT_R8 owned by us (UIA hands it
+    // over); it is accessed within bounds and destroyed once.
+    unsafe {
+        if let Ok(ub) = SafeArrayGetUBound(sa, 1) {
+            let n = (ub + 1).max(0) as usize;
+            let mut data: *mut core::ffi::c_void = std::ptr::null_mut();
+            if n >= 4 && SafeArrayAccessData(sa, &mut data).is_ok() {
+                let v = std::slice::from_raw_parts(data as *const f64, n);
+                for q in v.as_chunks::<4>().0 {
+                    if q[2] >= 1.0 && q[3] >= 1.0 {
+                        out.push(Rect {
+                            x: q[0].floor() as i32,
+                            y: q[1].floor() as i32,
+                            w: q[2].ceil() as u32,
+                            h: q[3].ceil() as u32,
+                        });
+                    }
+                }
+                let _ = SafeArrayUnaccessData(sa);
+            }
+        }
+        let _ = SafeArrayDestroy(sa);
+    }
+}
+
+/// The part of `r` inside `clip`, if any.
+fn clip(r: Rect, clip: Rect) -> Option<Rect> {
+    let x0 = r.x.max(clip.x);
+    let y0 = r.y.max(clip.y);
+    let x1 = (r.x + r.w as i32).min(clip.x + clip.w as i32);
+    let y1 = (r.y + r.h as i32).min(clip.y + clip.h as i32);
+    (x1 > x0 && y1 > y0).then(|| Rect {
+        x: x0,
+        y: y0,
+        w: (x1 - x0) as u32,
+        h: (y1 - y0) as u32,
+    })
+}
+
+/// Letters and digits only, lower case (to compare a found word).
+fn bare(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 impl ContextSource for WinContext {
     fn foreground(&mut self) -> PlatformResult<Option<ForegroundInfo>> {
         // SAFETY: no arguments.
@@ -278,6 +341,109 @@ impl ContextSource for WinContext {
                 }
             }
             Ok(out)
+        }
+    }
+
+    fn visible_words(
+        &mut self,
+        pick: &mut dyn FnMut(&str) -> Vec<String>,
+        max: usize,
+    ) -> PlatformResult<Option<Vec<Rect>>> {
+        // SAFETY: COM calls on interfaces created on this thread.
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if hwnd.is_invalid() {
+                return Ok(None);
+            }
+            let root = self.uia.ElementFromHandle(hwnd).map_err(err)?;
+            // The page: the first document in the window (Chromium and
+            // Firefox expose only the active tab's).
+            let Ok(doc) = root.FindFirst(TreeScope_Descendants, &self.doc_cond) else {
+                return Ok(None);
+            };
+            let Ok(tp) = doc.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+            else {
+                return Ok(None);
+            };
+            // Boxes never go outside the page's viewport (under the toolbar).
+            let view = doc.CurrentBoundingRectangle().map_err(err)?;
+            let view = Rect {
+                x: view.left,
+                y: view.top,
+                w: (view.right - view.left).max(0) as u32,
+                h: (view.bottom - view.top).max(0) as u32,
+            };
+            let ranges = tp.GetVisibleRanges().map_err(err)?;
+            let n = ranges.Length().map_err(err)?;
+            let mut parts: Vec<(IUIAutomationTextRange, String)> = Vec::new();
+            let mut all = String::new();
+            let mut budget = MAX_VISIBLE_CHARS;
+            for i in 0..n {
+                if budget <= 0 {
+                    break;
+                }
+                let Ok(r) = ranges.GetElement(i) else {
+                    continue;
+                };
+                let Ok(t) = r.GetText(budget) else { continue };
+                let t = t.to_string();
+                budget -= t.len() as i32;
+                all.push_str(&t);
+                all.push('\n');
+                parts.push((r, t.to_lowercase()));
+            }
+            let words = pick(&all);
+            let mut out = Vec::new();
+            if words.is_empty() {
+                return Ok(Some(out));
+            }
+            for (range, lower) in &parts {
+                for w in &words {
+                    let wl = w.to_lowercase();
+                    if !lower.contains(&wl) {
+                        continue;
+                    }
+                    let want = bare(w);
+                    let Ok(from) = range.Clone() else { continue };
+                    let needle = BSTR::from(w.as_str());
+                    // Every occurrence inside this visible range.
+                    for _ in 0..max {
+                        let Ok(found) = from.FindText(&needle, false, true) else {
+                            break;
+                        };
+                        // Whole words only: "porn" inside "pornography" is
+                        // found (and boxed) as its own word.
+                        let whole = found.Clone().is_ok_and(|p| {
+                            p.ExpandToEnclosingUnit(TextUnit_Word).is_err()
+                                || p.GetText(64).is_ok_and(|t| {
+                                    let b = bare(&t.to_string());
+                                    b.is_empty() || want.contains(&b)
+                                })
+                        });
+                        if whole && let Ok(sa) = found.GetBoundingRectangles() {
+                            let mut rs = Vec::new();
+                            rects_from(sa, &mut rs);
+                            out.extend(rs.into_iter().filter_map(|r| clip(r, view)));
+                        }
+                        if out.len() >= max
+                            || from
+                                .MoveEndpointByRange(
+                                    TextPatternRangeEndpoint_Start,
+                                    &found,
+                                    TextPatternRangeEndpoint_End,
+                                )
+                                .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    if out.len() >= max {
+                        out.truncate(max);
+                        return Ok(Some(out));
+                    }
+                }
+            }
+            Ok(Some(out))
         }
     }
 }

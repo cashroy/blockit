@@ -50,6 +50,7 @@ mod game;
 mod recall;
 #[cfg(windows)]
 mod win;
+mod words;
 
 use agent::Transition;
 use blockit_core::config::Config;
@@ -316,6 +317,7 @@ fn main() {
         link: link.as_ref(),
         managed,
     };
+    agent.set_words_on(px.is_some());
     win::watcher::run(&mut agent, &mut overlay, px.as_ref(), svc, verbose);
 }
 

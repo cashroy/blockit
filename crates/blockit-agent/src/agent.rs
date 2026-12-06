@@ -13,13 +13,17 @@
 //! and a clean screen never uncovers a blocked URL.
 
 use crate::recall::RecallProbes;
+use crate::words::{self, WordBoxes};
 use blockit_core::config::{Config, Weekday};
 use blockit_core::event::{Category, Source};
-use blockit_core::platform::{CardText, ContextSource, Cover, ForegroundInfo, Overlay, WindowId};
+use blockit_core::platform::{
+    CardText, ContextSource, Cover, ForegroundInfo, Overlay, Rect, WindowId,
+};
+use blockit_detect::blur::{TextDecision, decide};
 use blockit_detect::context::is_browser;
 use blockit_detect::hysteresis::{Change, Hysteresis, HysteresisConfig};
 use blockit_detect::image::{CropVerdict, Voter};
-use blockit_detect::{ContextChecker, Hit, Policy};
+use blockit_detect::{ContextChecker, Hit, Policy, TextCheck};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -32,6 +36,8 @@ pub const TEXT_SETTLE: Duration = Duration::from_millis(1500);
 pub const TEXT_RESCAN: Duration = Duration::from_secs(10);
 /// Cap on UI Automation text per read.
 pub const MAX_TEXT_CHARS: usize = 20_000;
+/// Distinct words one locate searches the page for (S16b).
+const MAX_WORDS: usize = 16;
 /// More covered windows than this are not tracked (each costs two windows).
 const MAX_BLOCKED: usize = 16;
 /// Pixel verdicts: the voter already asked for agreement, so block at once;
@@ -72,6 +78,10 @@ pub struct TextObs {
     /// The term scorer says explicit at the current strictness.
     pub explicit: bool,
     pub score: f32,
+    /// S16b: screen boxes of the words to blur (when not explicit).
+    pub blur: Vec<Rect>,
+    /// The screen rects OCR read for this window in this pass.
+    pub read: Vec<Rect>,
 }
 
 /// What changed in the verdict after an evaluation.
@@ -177,6 +187,13 @@ pub struct Agent<C> {
     game: Option<WindowId>,
     /// S15: the card's quote per covered window.
     quotes: std::sync::Mutex<CardQuotes>,
+    /// S16b: boxes over single explicit words.
+    words: WordBoxes,
+    /// The foreground browser's text says blur: locate the words.
+    locate_due: bool,
+    /// Word blur needs the scan thread (it is what notices a scroll and
+    /// takes stale boxes down); off without pixel scanning.
+    words_on: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -186,6 +203,9 @@ pub struct Stats {
     pub text_time: Duration,
     pub errors: u64,
     pub pixel_scans: u64,
+    /// S16b word locates (browser text pattern) and their time.
+    pub locates: u64,
+    pub locate_time: Duration,
 }
 
 /// A blocklisted adult domain (not a word in the host): the high-precision
@@ -220,7 +240,11 @@ pub struct CardQuotes {
 }
 
 impl CardQuotes {
-    fn get(&mut self, w: WindowId, c: &blockit_core::config::Content) -> Option<blockit_core::quotes::CardQuote> {
+    fn get(
+        &mut self,
+        w: WindowId,
+        c: &blockit_core::config::Content,
+    ) -> Option<blockit_core::quotes::CardQuote> {
         if !self.by_window.contains_key(&w) {
             let q = self.picker.pick(c, blockit_core::quotes::seed());
             self.by_window.insert(w, q);
@@ -258,6 +282,9 @@ impl<C: ContextSource> Agent<C> {
             paused_until_ms: None,
             game: None,
             quotes: std::sync::Mutex::new(CardQuotes::default()),
+            words: WordBoxes::default(),
+            locate_due: false,
+            words_on: false,
         }
     }
 
@@ -270,6 +297,9 @@ impl<C: ContextSource> Agent<C> {
         }
         self.game = game;
         if let Some(w) = game {
+            // Capture is released in game mode: nothing would notice a box
+            // going stale.
+            self.words.clear();
             self.voters.remove(&w);
             if let Some(t) = self.windows.get_mut(&w)
                 && t.pixels.is_blocked()
@@ -341,6 +371,8 @@ impl<C: ContextSource> Agent<C> {
             self.last = None;
             self.fg_hit = None;
             self.text_hit = None;
+            self.words.clear();
+            self.locate_due = false;
         }
     }
 
@@ -380,7 +412,7 @@ impl<C: ContextSource> Agent<C> {
             return Vec::new();
         }
         let mut quotes = self.quotes.lock().unwrap_or_else(|p| p.into_inner());
-        let covers: Vec<Cover> = self
+        let mut covers: Vec<Cover> = self
             .windows
             .iter()
             .filter(|(_, t)| t.blocked())
@@ -403,11 +435,112 @@ impl<C: ContextSource> Agent<C> {
             })
             .collect();
         quotes.keep_only(&live);
+        covers.extend(
+            self.words
+                .iter()
+                .filter(|(w, _)| !live.contains(w) && self.game != Some(*w))
+                .map(|(_, r)| Cover::Blur(words::pad(r))),
+        );
         covers
+    }
+
+    /// S16b: word blur on (the scan thread runs) or off.
+    pub fn set_words_on(&mut self, on: bool) {
+        self.words_on = on;
+        if !on {
+            self.words.clear();
+        }
+    }
+
+    /// S16b: the word boxes changed since the last call (redraw).
+    pub fn take_words_dirty(&mut self) -> bool {
+        self.words.take_dirty()
+    }
+
+    /// S16b: any word boxes up (the scan thread polls faster to see a
+    /// scroll start).
+    pub fn has_words(&self) -> bool {
+        !self.words.is_empty()
+    }
+
+    /// S16b: the foreground browser window, when its page may hold words to
+    /// blur: a screen change there means "re-locate once still".
+    pub fn browser_watch(&self) -> Option<Rect> {
+        let fg = self.last.as_ref()?;
+        let blocked = self.windows.get(&fg.window).is_some_and(|t| t.blocked());
+        (is_browser(&fg.exe) && !blocked && self.paused_until_ms.is_none() && fg.bounds.w > 0)
+            .then_some(fg.bounds)
+    }
+
+    /// S16b: screen areas the scan thread watches for changes: every box
+    /// (padded) plus the foreground browser.
+    pub fn blur_watch(&self) -> Vec<Rect> {
+        let mut v: Vec<Rect> = self.words.iter().map(|(_, r)| words::pad(r)).collect();
+        v.extend(self.browser_watch());
+        v
+    }
+
+    /// S16b: the screen changed in `regions`. Boxes there go at once.
+    pub fn on_moved(&mut self, regions: &[Rect]) -> bool {
+        self.words.moved(regions)
+    }
+
+    /// S16b: the text read asked for a word locate (take it).
+    pub fn take_locate_due(&mut self) -> bool {
+        std::mem::take(&mut self.locate_due)
+    }
+
+    /// S16b: find the explicit words on the foreground browser's page and
+    /// box them. Heavy text found this way asks for a text re-read (which
+    /// blocks the page as before).
+    pub fn locate_words(&mut self) {
+        if !self.words_on || self.paused() {
+            return;
+        }
+        let Some(fg) = self.last.clone() else { return };
+        let (day, minute) = (self.clock)();
+        let policy = Policy {
+            strictness: self.config.effective_strictness(day, minute),
+            allowlist: &self.config.allowlist,
+        };
+        if !is_browser(&fg.exe)
+            || self.checker.allowlisted(&fg, policy)
+            || self.windows.get(&fg.window).is_some_and(|t| t.blocked())
+        {
+            self.words.clear_window(fg.window);
+            return;
+        }
+        let s = policy.strictness;
+        let checker = &self.checker;
+        let mut heavy = false;
+        let mut pick = |text: &str| match decide(&checker.terms, &checker.blur, text, s) {
+            TextDecision::Clean => Vec::new(),
+            TextDecision::Blur => checker.blur.words_in(text, MAX_WORDS),
+            TextDecision::Block(_) => {
+                heavy = true;
+                checker.blur.words_in(text, MAX_WORDS)
+            }
+        };
+        let t0 = Instant::now();
+        let got = self.ctx.visible_words(&mut pick, words::MAX_BOXES);
+        self.stats.locates += 1;
+        self.stats.locate_time += t0.elapsed();
+        match got {
+            Ok(Some(boxes)) => self.words.set(fg.window, boxes),
+            Ok(None) => self.words.clear_window(fg.window),
+            Err(_) => {
+                self.stats.errors += 1;
+                self.words.clear_window(fg.window);
+            }
+        }
+        if heavy {
+            self.last_text = None; // re-read now: the text stage decides
+        }
     }
 
     /// A covered window closed: drop its state.
     pub fn forget(&mut self, window: WindowId) {
+        self.words.clear_window(window);
         self.windows.remove(&window);
         self.voters.remove(&window);
         self.recall.forget(window);
@@ -445,6 +578,15 @@ impl<C: ContextSource> Agent<C> {
         for o in obs {
             if self.config.allowlist.allows_app(&o.exe) || self.sees_own_card(o.window) {
                 continue;
+            }
+            // S16b: word boxes for text that isn't blocked.
+            let covered = self.windows.get(&o.window).is_some_and(|t| t.blocked());
+            if !self.words_on || o.explicit || covered || self.game == Some(o.window) {
+                self.words.clear_window(o.window);
+            } else if self.capture_visible {
+                self.words.add(o.window, o.blur.clone());
+            } else {
+                self.words.replace_in(o.window, &o.read, o.blur.clone());
             }
             let blocked_count = self.windows.values().filter(|t| t.blocked()).count();
             if let std::collections::btree_map::Entry::Vacant(e) = self.windows.entry(o.window) {
@@ -582,6 +724,10 @@ impl<C: ContextSource> Agent<C> {
             .last
             .as_ref()
             .is_some_and(|l| l.window == fg.window && (l.title != fg.title || l.url != fg.url));
+        if retitled {
+            // New page in the same window: its old word boxes are wrong.
+            self.words.clear_window(fg.window);
+        }
         if changed {
             self.fg_hit = self.checker.check_foreground(&fg, policy);
             self.text_hit = None;
@@ -604,7 +750,16 @@ impl<C: ContextSource> Agent<C> {
             self.last_text = Some(now);
             let t0 = Instant::now();
             match self.ctx.visible_text(MAX_TEXT_CHARS) {
-                Ok(text) => self.text_hit = self.checker.check_text(&fg, &text, policy),
+                Ok(text) => {
+                    let check = self.checker.check_text(&fg, &text, policy);
+                    self.text_hit = check.hit();
+                    if is_browser(&fg.exe) {
+                        match check {
+                            TextCheck::Blur => self.locate_due = self.words_on,
+                            _ => self.words.clear_window(fg.window),
+                        }
+                    }
+                }
                 Err(_) => self.stats.errors += 1,
             }
             self.stats.text_reads += 1;
@@ -723,6 +878,8 @@ mod tests {
         fg: ForegroundInfo,
         text: String,
         text_reads: u32,
+        /// Where `visible_words` finds words (S16b).
+        word_rects: Vec<Rect>,
     }
 
     #[derive(Debug, Clone, Default)]
@@ -737,17 +894,31 @@ mod tests {
             f.text_reads += 1;
             Ok(f.text.clone())
         }
+        fn visible_words(
+            &mut self,
+            pick: &mut dyn FnMut(&str) -> Vec<String>,
+            _max: usize,
+        ) -> PlatformResult<Option<Vec<Rect>>> {
+            let f = self.0.borrow();
+            let words = pick(&f.text);
+            Ok(Some(if words.is_empty() {
+                Vec::new()
+            } else {
+                f.word_rects.clone()
+            }))
+        }
     }
 
     fn agent() -> (Agent<FakeCtx>, FakeCtx) {
         let ctx = FakeCtx::default();
         let clock: Clock = || (Weekday::Mon, 12 * 60);
-        let a = Agent::new(
+        let mut a = Agent::new(
             ctx.clone(),
             ContextChecker::builtin(),
             Config::default(),
             clock,
         );
+        a.set_words_on(true);
         (a, ctx)
     }
 
@@ -994,6 +1165,8 @@ mod tests {
             exe: exe.into(),
             explicit,
             score: if explicit { 9.0 } else { 0.0 },
+            blur: Vec::new(),
+            read: Vec::new(),
         }
     }
 
@@ -1150,5 +1323,191 @@ mod tests {
             a.evaluate(t0 + Duration::from_secs(2)),
             Some(Transition::Blocked { .. })
         ));
+    }
+
+    fn rect(x: i32, y: i32) -> Rect {
+        Rect { x, y, w: 40, h: 14 }
+    }
+
+    fn blurs(a: &Agent<FakeCtx>) -> Vec<Rect> {
+        a.covers()
+            .iter()
+            .filter_map(|c| match c {
+                Cover::Blur(r) => Some(*r),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn article(word: &str) -> String {
+        let filler = "the council met on tuesday to discuss the budget ".repeat(60);
+        format!("{filler} {word} {filler}")
+    }
+
+    #[test]
+    fn browser_article_with_one_word_gets_a_box_not_a_block() {
+        let (mut a, ctx) = agent();
+        set(
+            &ctx,
+            "chrome.exe",
+            "News",
+            Some("news.example/story"),
+            &article("pornhub"),
+        );
+        ctx.0.borrow_mut().word_rects = vec![rect(100, 200)];
+        ctx.0.borrow_mut().fg.bounds = Rect {
+            x: 0,
+            y: 0,
+            w: 1000,
+            h: 800,
+        };
+        let t0 = Instant::now();
+        assert_eq!(a.evaluate(t0), None);
+        assert!(a.take_locate_due());
+        a.locate_words();
+        assert!(a.take_words_dirty());
+        assert_eq!(blurs(&a), vec![words::pad(rect(100, 200))]);
+        assert!(
+            !a.covers()
+                .iter()
+                .any(|c| matches!(c, Cover::BlockCard { .. }))
+        );
+        assert!(a.has_words());
+        // The scan thread watches the box and the browser window.
+        assert_eq!(a.blur_watch().len(), 2);
+        // Scrolling: the box goes at once...
+        assert!(a.on_moved(&[Rect {
+            x: 0,
+            y: 150,
+            w: 800,
+            h: 100
+        }]));
+        assert!(blurs(&a).is_empty());
+        // ...and comes back where the word is now.
+        ctx.0.borrow_mut().word_rects = vec![rect(100, 120)];
+        a.locate_words();
+        assert_eq!(blurs(&a), vec![words::pad(rect(100, 120))]);
+        // Navigating away drops it.
+        set(
+            &ctx,
+            "chrome.exe",
+            "Weather",
+            Some("news.example/weather"),
+            "sunny",
+        );
+        a.evaluate(t0 + 100 * MS);
+        assert!(blurs(&a).is_empty());
+    }
+
+    #[test]
+    fn heavy_page_still_blocks_and_shows_no_boxes() {
+        let (mut a, ctx) = agent();
+        set(
+            &ctx,
+            "chrome.exe",
+            "Videos",
+            Some("example.com/v"),
+            "pornhub gangbang creampie cumshot milf porn xxx",
+        );
+        ctx.0.borrow_mut().word_rects = vec![rect(10, 10)];
+        assert!(matches!(
+            a.evaluate(Instant::now()),
+            Some(Transition::Blocked { .. })
+        ));
+        assert!(!a.take_locate_due());
+        a.locate_words();
+        assert!(blurs(&a).is_empty());
+    }
+
+    #[test]
+    fn clean_and_neutral_pages_get_no_boxes() {
+        let (mut a, ctx) = agent();
+        set(
+            &ctx,
+            "chrome.exe",
+            "NHS",
+            Some("nhs.uk/x"),
+            &article("breast cancer screening for patients with a sex education nude naked"),
+        );
+        ctx.0.borrow_mut().word_rects = vec![rect(10, 10)];
+        assert_eq!(a.evaluate(Instant::now()), None);
+        assert!(!a.take_locate_due());
+        a.locate_words();
+        assert!(blurs(&a).is_empty());
+    }
+
+    fn ocr_obs(window: u64, explicit: bool, blur: Vec<Rect>, read: Rect) -> TextObs {
+        TextObs {
+            window: WindowId(window),
+            exe: "discord.exe".into(),
+            explicit,
+            score: 0.0,
+            blur,
+            read: vec![read],
+        }
+    }
+
+    #[test]
+    fn ocr_words_in_apps_get_boxes_and_follow_rereads() {
+        let (mut a, _ctx) = agent();
+        let t0 = Instant::now();
+        let area = Rect {
+            x: 0,
+            y: 0,
+            w: 1000,
+            h: 600,
+        };
+        assert!(
+            a.on_ocr(&[ocr_obs(9, false, vec![rect(50, 50)], area)], t0)
+                .is_empty()
+        );
+        assert_eq!(blurs(&a), vec![words::pad(rect(50, 50))]);
+        // Re-read of the same area after a scroll: the word moved up.
+        a.on_ocr(&[ocr_obs(9, false, vec![rect(50, 20)], area)], t0);
+        assert_eq!(blurs(&a), vec![words::pad(rect(50, 20))]);
+        // Heavy text there now: the window is blocked, no boxes.
+        let t = a.on_ocr(&[ocr_obs(9, true, vec![], area)], t0);
+        assert!(matches!(t[0], Transition::Blocked { .. }));
+        assert!(blurs(&a).is_empty());
+    }
+
+    #[test]
+    fn stream_mode_ocr_only_adds_boxes() {
+        let (mut a, _ctx) = agent();
+        let t0 = Instant::now();
+        let area = Rect {
+            x: 0,
+            y: 0,
+            w: 1000,
+            h: 600,
+        };
+        a.on_ocr(&[ocr_obs(9, false, vec![rect(50, 50)], area)], t0);
+        a.set_capture_visible(true);
+        // OCR now reads our box, not the word: the box must stay.
+        a.on_ocr(&[ocr_obs(9, false, vec![], area)], t0);
+        assert_eq!(blurs(&a).len(), 1);
+    }
+
+    #[test]
+    fn pause_game_and_no_scan_thread_turn_boxes_off() {
+        let (mut a, _ctx) = agent();
+        let t0 = Instant::now();
+        let area = Rect {
+            x: 0,
+            y: 0,
+            w: 1000,
+            h: 600,
+        };
+        a.on_ocr(&[ocr_obs(9, false, vec![rect(50, 50)], area)], t0);
+        a.set_paused(Some(i64::MAX));
+        assert!(a.covers().is_empty());
+        a.set_paused(None);
+        a.on_ocr(&[ocr_obs(9, false, vec![rect(50, 50)], area)], t0);
+        a.set_game(Some(WindowId(4)));
+        assert!(blurs(&a).is_empty());
+        a.set_game(None);
+        a.set_words_on(false);
+        a.on_ocr(&[ocr_obs(9, false, vec![rect(50, 50)], area)], t0);
+        assert!(blurs(&a).is_empty());
     }
 }

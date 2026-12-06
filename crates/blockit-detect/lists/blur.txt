@@ -1,0 +1,75 @@
+# block it. word blur list (S16b).
+#
+# Words that get a small cover box on screen when a page or app shows only a
+# few of them (see `blur.rs`). Clearly explicit words only: neutral, medical
+# or anatomical words (sex, nude, naked, penis, vagina, nipple, breast, anal,
+# erotic, escort) are never blurred, or articles would fill with boxes.
+# Owner decision 2026-12-06: the borderline groups below are blurred too
+# (porn/pornography, OnlyFans/Fansly, pussy/cock/tits/dick, whore/xxx).
+#
+# Format: one word per line; `*` = also inside longer words (4+ letters,
+# never a word that hides inside innocent ones). Normalised like screen text,
+# so leet/look-alike spellings (p0rn, ｐｏｒｎ) match too.
+
+# --- site and brand names -----------------------------------------------
+pornhub *
+xvideos *
+xnxx *
+xhamster *
+redtube *
+youporn *
+brazzers *
+chaturbate *
+spankbang *
+nhentai *
+stripchat *
+bongacams *
+livejasmin *
+eporner *
+rule34
+onlyfans *
+fansly *
+
+# --- acts and genres ----------------------------------------------------
+blowjob *
+gangbang *
+creampie *
+bukkake *
+cumshot *
+handjob *
+rimjob *
+deepthroat *
+footjob *
+fisting
+sexcam *
+camgirl *
+livesex *
+hentai *
+jizz *
+milf
+milfs
+cuckold
+orgy
+orgies
+dildo
+dildos
+masturbat *
+
+# --- porn (incl. pornography, pornstar, porno) --------------------------
+porn *
+
+# --- slang ----------------------------------------------------------------
+slut
+sluts
+whore
+whores
+boobs
+titties
+horny
+xxx
+pussy
+cock
+cocks
+tits
+dick
+dicks
