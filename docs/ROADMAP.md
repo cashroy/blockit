@@ -26,7 +26,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S15 Streaks, quotes, verses, support screen** (2026-12-04): stats + streaks, quote pack + whole-WEB verse picker, quotes and "I'm struggling" on the card, first-run sign-in + QR (+ Google), weekly summary + struggling push; live-tested with a phone.
 - ☑ **S15b People, not PCs + quote pack choice** (2026-12-04): people with several devices, per-person quotes/verses/pack choice, Realtime + hourly sync, locked refresh, PC rename, instant website launch + 4-digit on-phone PIN; live-tested.
 - ☑ **S16 Own small model → pretrained checker** (2026-12-06): own models lost the recall proxy without explicit data; **OpenNSFW2 veto after v1's cascade** ships: Standard FPR 0.45% → 0.14%, apps 0.21% → 0.10%, smoke 15/20 kept.
-- ☑ **S16b Word blur** (2026-12-06): a few explicit words get small boxes instead of a block (OCR word boxes in apps, UIA text ranges in browsers), hidden while the screen moves; S16 checker + word blur installed as 0.1.3.
+- ☑ **S16b Word blur + escape hatch** (2026-12-06): a few explicit words get small boxes instead of a block, hidden while the screen moves; every card has "Get me out" + Ctrl+Alt+Backspace + "This is wrong"; explicit sites remembered per session.
 
 ## Still open from S0–S16b (read this; details in HISTORY)
 **Rules + conventions**
@@ -57,7 +57,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 
 **After S14b (web app lock + push)**
 - Partners use `issue_command(device, kind, payload, expires_ms, nonce, signature)` / `decide_unblock_request(…)` (signed, see ARCHITECTURE "Built in S14b"); payloads as before: `pause {minutes 1–240}`, `resume`, `set_strictness {strictness}`, `add_allow {app?: "x.exe", domain?}`, `uninstall_token`/`reset_password {hash: $argon2id$…, expires_at_ms}`. Sensitive kinds need a fresh check (5 min).
-- Unblock requests: the card's button is still off (`CardText::show_unblock_request`), so the device rejects `approve_unblock` ("not on yet") and no-ops `deny_unblock`; `TemporaryAllow` is still ignored by the agent; block events carry no domain yet. Push for requests is built and tested only with SQL rows.
+- Unblock requests: since S16b the card's "This is wrong" sends `AgentToService::UnblockRequest` in Parent mode, but the service only records it locally: it doesn't insert an `unblock_requests` row yet, so the parent isn't told, and the device still rejects `approve_unblock` ("not on yet") and no-ops `deny_unblock`; `TemporaryAllow` is still ignored by the agent; block events carry no domain yet. Push for requests is built and tested only with SQL rows. To finish: service inserts the row (return the id), keeps id → app/domain, applies an approved request as a timed pass in the agent.
 - Lost sign-in (refresh token refused): the app says to turn online features off/on and pair again (new device row). Device-key re-auth could fix this later.
 - Google-only accounts can't use the password "confirm it's you": they're told to sign in again (a fresh sign-in counts for 5 min) or add a passkey.
 - Not tested on a real phone: passkey **sign-in** (adding one and unlocking with it were), Continue with Google (its screen names `…supabase.co`; a custom domain is paid), the 5-min background lock timer, PWA install on Android, offline queue, QR scan. iPhone web push works only from a Home Screen install and always says "from block it." (iOS label; a native app would need the $99/yr Apple program).
