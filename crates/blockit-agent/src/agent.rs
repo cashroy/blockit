@@ -778,11 +778,15 @@ impl<C: ContextSource> Agent<C> {
             return out;
         }
         for o in obs {
+            // Game: pixels never block alone (see `game`). Capture apps
+            // (OBS etc.) show the game in their preview, so the same holds
+            // there (S16b: 2 of the owner's 7 image blocks were OBS).
             if self.sees_own_card(o.window)
                 || self.game == Some(o.window)
                 || self.passes.contains_key(&o.window)
+                || crate::game::is_capture_app(&o.exe)
             {
-                continue; // game: pixels never block alone (see `game`)
+                continue;
             }
             self.recall.observe(o.window, o.verdict, now);
             if self.config.allowlist.allows_app(&o.exe) {
@@ -1369,6 +1373,17 @@ mod tests {
             score: 0.9,
             confirmed: verdict == CropVerdict::Positive,
         }
+    }
+
+    #[test]
+    fn capture_app_preview_is_never_pixel_blocked() {
+        let (mut a, _ctx) = agent();
+        let t0 = Instant::now();
+        for i in 0..4 {
+            let t = a.on_pixels(&[obs(9, "obs64.exe", CropVerdict::Positive)], t0 + i * 600 * MS);
+            assert!(t.is_empty());
+        }
+        assert!(a.covers().is_empty());
     }
 
     #[test]

@@ -97,6 +97,9 @@ impl WinContext {
             text_cache
                 .AddProperty(UIA_IsOffscreenPropertyId)
                 .map_err(err)?;
+            text_cache
+                .AddProperty(UIA_BoundingRectanglePropertyId)
+                .map_err(err)?;
             // Cached values only, no live element references: one round trip.
             text_cache
                 .SetAutomationElementMode(AutomationElementMode_None)
@@ -349,7 +352,12 @@ impl ContextSource for WinContext {
     fn visible_text(&mut self, max_chars: usize) -> PlatformResult<String> {
         // SAFETY: COM calls on interfaces created on this thread.
         unsafe {
-            let hwnd = GetForegroundWindow();
+            // `--probe` only: read another window without focusing it.
+            let hwnd = std::env::var("BLOCKIT_PROBE_HWND")
+                .ok()
+                .and_then(|v| v.parse::<isize>().ok())
+                .map_or_else(|| GetForegroundWindow(), |h| HWND(h as *mut _));
+            let all_text = std::env::var_os("BLOCKIT_PROBE_ALL_TEXT").is_some();
             if hwnd.is_invalid() {
                 return Ok(String::new());
             }
@@ -358,10 +366,27 @@ impl ContextSource for WinContext {
                 .FindAllBuildCache(TreeScope_Descendants, &self.text_cond, &self.text_cache)
                 .map_err(err)?;
             let n = all.Length().map_err(err)?;
+            // Only text inside the window (S16b): Electron apps such as the
+            // Claude app expose a whole chat, scrolled-out history included,
+            // and don't mark it off screen. Text an app gives no rect for is
+            // kept.
+            let mut win = RECT::default();
+            let _ = GetWindowRect(hwnd, &mut win);
             let mut out = String::new();
             for i in 0..n {
                 let Ok(el) = all.GetElement(i) else { continue };
                 if el.CachedIsOffscreen().is_ok_and(|b| b.as_bool()) {
+                    continue;
+                }
+                if !all_text
+                    && let Ok(r) = el.CachedBoundingRectangle()
+                    && r.right > r.left
+                    && r.bottom > r.top
+                    && (r.right <= win.left
+                        || r.left >= win.right
+                        || r.bottom <= win.top
+                        || r.top >= win.bottom)
+                {
                     continue;
                 }
                 let Ok(name) = el.CachedName() else { continue };

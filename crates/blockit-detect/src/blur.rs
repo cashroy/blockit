@@ -21,10 +21,11 @@ use std::collections::HashSet;
 /// a block.
 pub const FEW_WORDS: u32 = 3;
 /// Longer text may have one blurrable match per this many words (S16b: a
-/// long chat or article *about* these words, e.g. a conversation in the
-/// Claude app, was blocked whole). Explicit pages are far denser, and their
-/// other explicit words aren't blurrable, so they still block.
-pub const WORDS_PER_MATCH: usize = 150;
+/// chat *about* these words, e.g. a conversation in the Claude app, was
+/// blocked whole: ~400 words on screen with 4–5 mentions). Explicit pages are
+/// far denser, and their other explicit words aren't blurrable, so they
+/// still block.
+pub const WORDS_PER_MATCH: usize = 40;
 
 /// How many matches count as "a few" for a text of `tokens` words.
 pub fn few(tokens: usize) -> u32 {
@@ -259,7 +260,10 @@ mod tests {
         assert_eq!(score.occurrences, 8);
         assert_eq!(d(&chat, Standard), TextDecision::Blur);
         assert_eq!(few(100), FEW_WORDS);
-        assert_eq!(few(3000), 20);
+        assert_eq!(few(3000), 75);
+        // A chat screen (~400 words) that names a listed word 5 times.
+        let screen = format!("{filler} pornhub porn {filler} pornhub {filler} porn pornhub");
+        assert_eq!(d(&screen, Standard), TextDecision::Blur);
         // Dense explicit text of the same length still blocks.
         let dense = "pornhub porn xxx milf hentai ".repeat(400);
         assert!(matches!(d(&dense, Standard), TextDecision::Block(_)));
