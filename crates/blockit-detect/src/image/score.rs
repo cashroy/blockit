@@ -158,6 +158,13 @@ fn box_iou(a: [f32; 4], b: [f32; 4]) -> f32 {
 /// the cascade wrongly blocks mostly score far lower.
 pub const CHECK: f32 = 0.1;
 
+/// Screen scan (S16b, owner 2026-12-06: "its just always false blocking",
+/// in games, the Claude app and OBS): a flag the detector did *not* confirm
+/// (a weak vote, or a classifier-only "sure") also needs the checker to
+/// score it at least this. Replayed on the saved eval scores (apps,
+/// Standard): FPR 0.10% → 0.04%, smoke screens kept 12 → 11 of 20.
+pub const CHECK_UNCONFIRMED: f32 = 0.3;
+
 /// Per-strictness cascade thresholds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Thresholds {
@@ -175,6 +182,8 @@ pub struct Thresholds {
     /// second classifier (`nsfw_checker*.onnx`, if installed) scores it
     /// below this. 0 = never veto.
     pub check: f32,
+    /// The same veto for flags the detector didn't confirm (S16b).
+    pub check_unconfirmed: f32,
 }
 
 impl Thresholds {
@@ -187,6 +196,7 @@ impl Thresholds {
                 sexy_weight: 0.0,
                 tier: 0,
                 check: CHECK,
+                check_unconfirmed: CHECK,
             },
             Strictness::Standard => Self {
                 flag: 0.35,
@@ -195,6 +205,7 @@ impl Thresholds {
                 sexy_weight: 0.0,
                 tier: 1,
                 check: CHECK,
+                check_unconfirmed: CHECK,
             },
             Strictness::Strict => Self {
                 flag: 0.2,
@@ -203,6 +214,7 @@ impl Thresholds {
                 sexy_weight: 0.5,
                 tier: 2,
                 check: CHECK,
+                check_unconfirmed: CHECK,
             },
         }
     }
@@ -224,6 +236,7 @@ impl Thresholds {
                 sexy_weight: 0.0,
                 tier: 1,
                 check: CHECK,
+                check_unconfirmed: CHECK_UNCONFIRMED,
             },
             Strictness::Strict => Self {
                 flag: 0.35,
@@ -232,6 +245,7 @@ impl Thresholds {
                 sexy_weight: 0.0,
                 tier: 2,
                 check: CHECK,
+                check_unconfirmed: CHECK_UNCONFIRMED,
             },
         }
     }
@@ -274,10 +288,22 @@ pub fn judge(c: &ClassScores, det: Option<f32>, t: &Thresholds) -> CropVerdict {
 }
 
 /// The checker's veto (S16): a flagged crop stays flagged only if the
-/// checker agrees. No checker score (not installed / didn't run) = no veto.
-pub fn apply_check(v: CropVerdict, check: Option<f32>, t: &Thresholds) -> CropVerdict {
+/// checker agrees (more firmly when the detector, `det`, didn't confirm it).
+/// No checker score (not installed / didn't run) = no veto.
+pub fn apply_check(
+    v: CropVerdict,
+    det: Option<f32>,
+    check: Option<f32>,
+    t: &Thresholds,
+) -> CropVerdict {
+    let confirmed = det.is_some_and(|d| d >= t.detector);
+    let floor = if confirmed {
+        t.check
+    } else {
+        t.check.max(t.check_unconfirmed)
+    };
     match check {
-        Some(c) if v != CropVerdict::Clean && c < t.check => CropVerdict::Clean,
+        Some(c) if v != CropVerdict::Clean && c < floor => CropVerdict::Clean,
         _ => v,
     }
 }
@@ -337,18 +363,24 @@ mod tests {
         let t = Thresholds::for_strictness(Strictness::Standard);
         use CropVerdict::*;
         // No checker score (not installed / didn't run): v1's verdict.
-        assert_eq!(apply_check(Positive, None, &t), Positive);
-        assert_eq!(apply_check(Weak, None, &t), Weak);
+        assert_eq!(apply_check(Positive, Some(0.9), None, &t), Positive);
+        assert_eq!(apply_check(Weak, Some(0.9), None, &t), Weak);
         // Checker disagrees: cleared; agrees: kept.
-        assert_eq!(apply_check(Positive, Some(0.02), &t), Clean);
-        assert_eq!(apply_check(Weak, Some(0.05), &t), Clean);
-        assert_eq!(apply_check(Positive, Some(CHECK), &t), Positive);
-        assert_eq!(apply_check(Weak, Some(0.9), &t), Weak);
+        assert_eq!(apply_check(Positive, Some(0.9), Some(0.02), &t), Clean);
+        assert_eq!(apply_check(Weak, Some(0.9), Some(0.05), &t), Clean);
+        assert_eq!(apply_check(Positive, Some(0.9), Some(CHECK), &t), Positive);
+        assert_eq!(apply_check(Weak, Some(0.9), Some(0.9), &t), Weak);
         // It never turns a clean crop into a block.
-        assert_eq!(apply_check(Clean, Some(1.0), &t), Clean);
+        assert_eq!(apply_check(Clean, Some(0.9), Some(1.0), &t), Clean);
         // check 0 = never veto.
         let off = Thresholds { check: 0.0, ..t };
-        assert_eq!(apply_check(Positive, Some(0.0), &off), Positive);
+        assert_eq!(apply_check(Positive, Some(0.9), Some(0.0), &off), Positive);
+        // Unconfirmed flags need a firmer checker on screen (S16b).
+        let screen = Thresholds::for_screen(Strictness::Standard);
+        assert_eq!(apply_check(Weak, None, Some(0.2), &screen), Clean);
+        assert_eq!(apply_check(Positive, Some(0.1), Some(0.2), &screen), Clean);
+        assert_eq!(apply_check(Positive, Some(0.9), Some(0.2), &screen), Positive);
+        assert_eq!(apply_check(Weak, None, Some(CHECK_UNCONFIRMED), &screen), Weak);
     }
 
     fn cs(porn: f32, sexy: f32) -> ClassScores {

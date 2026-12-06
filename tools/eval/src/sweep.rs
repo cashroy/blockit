@@ -40,7 +40,8 @@ fn verdict(scan: &[CropRec], t: &Thresholds) -> CropVerdict {
                 sexy: c.sexy,
                 ..Default::default()
             };
-            apply_check(judge(&cs, c.det.map(|d| d[t.tier]), t), c.check, t)
+            let det = c.det.map(|d| d[t.tier]);
+            apply_check(judge(&cs, det, t), det, c.check, t)
         })
         .max()
         .unwrap_or_default()

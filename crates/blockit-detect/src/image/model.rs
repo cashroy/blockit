@@ -725,7 +725,7 @@ impl Pipeline {
                 r.check_time += t2.elapsed();
                 r.checker_runs += 1;
             }
-            verdict = apply_check(verdict, check, t);
+            verdict = apply_check(verdict, det.map(|d| d[t.tier]), check, t);
             r.crops.push(CropResult {
                 crop,
                 scores,
