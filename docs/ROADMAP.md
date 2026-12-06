@@ -6,7 +6,7 @@ Status key: ☐ not started · ◐ in progress · ☑ done
 
 Full notes, measurements and old prompts for finished milestones are in `docs/HISTORY.md`. Don't read it up front: open it (or grep it) only when a task touches that area.
 
-## Done (S0–S16)
+## Done (S0–S16b)
 - ☑ **S0 Research + plan**: research, architecture, theme, workspace.
 - ☑ **S1 Toolchain + skeleton** (2026-11-24): Rust MSVC + VS 2022 Build Tools + Node, Cargo workspace, `blockit-core` config/IPC/Argon2id/OS traits.
 - ☑ **S2 Context + text detection** (2026-11-24): `blockit-detect` normalize/text/domain/context; agent's Windows `ContextSource` + event-driven watcher.
@@ -26,8 +26,9 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S15 Streaks, quotes, verses, support screen** (2026-12-04): stats + streaks, quote pack + whole-WEB verse picker, quotes and "I'm struggling" on the card, first-run sign-in + QR (+ Google), weekly summary + struggling push; live-tested with a phone.
 - ☑ **S15b People, not PCs + quote pack choice** (2026-12-04): people with several devices, per-person quotes/verses/pack choice, Realtime + hourly sync, locked refresh, PC rename, instant website launch + 4-digit on-phone PIN; live-tested.
 - ☑ **S16 Own small model → pretrained checker** (2026-12-06): own models lost the recall proxy without explicit data; **OpenNSFW2 veto after v1's cascade** ships: Standard FPR 0.45% → 0.14%, apps 0.21% → 0.10%, smoke 15/20 kept.
+- ☑ **S16b Word blur** (2026-12-06): a few explicit words get small boxes instead of a block (OCR word boxes in apps, UIA text ranges in browsers), hidden while the screen moves; S16 checker + word blur installed as 0.1.3.
 
-## Still open from S0–S16 (read this; details in HISTORY)
+## Still open from S0–S16b (read this; details in HISTORY)
 **Rules + conventions**
 - Deps are pinned exactly in root `[workspace.dependencies]` (add there first); cargo warns on unused deps, so add a dep only in the session that uses it. `windows` crate `=0.62.2` features live there too.
 - Logs never contain titles, URLs or screen text. Budget counts **working set**.
@@ -84,7 +85,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - Final flush uses 3 s timeouts; Windows may give a stopping service less at shutdown.
 
 **After S16 (accuracy)**
-- **Not installed yet:** the checker is in the code, `models/` and the MSI build, but this PC still runs 0.1.1 (no checker). Next: bump the workspace version, build the MSI, upgrade in one UAC run (owner at the PC, owner OK typed in that session), then measure the agent idle, scrolling, gaming and streaming (the checker loads only when the cascade flags something; eval bench: +0.09% CPU, +10 MB while loaded).
+- **Installed (2026-12-06):** 0.1.2 (checker) then 0.1.3 (checker + word blur) on this PC. Measured: idle 0.010% CPU / 10 MB; Rainbow Six Siege + OBS 0.149% / 21 MB avg (26.5 peak); service 0.000% / 11.7 MB. `blockit.exe`'s file version still reads 0.1.1 (Tauri's own version; the MSI/registry say 0.1.3).
 - **Models zip not uploaded:** `models-1` has no S16 asset yet (no `gh` CLI on this PC). The Surface can rebuild everything with `tools/models/setup.py` + `quantize.py` (checker included, SHA-checked), or the owner uploads a new zip of `models\` to the private release.
 - **Training data (owner decision 2026-12-06):** **B (downloading an explicit dataset): no** (risk of illegal or non-consensual material). **C (LSPD, request to its authors, non-profit research only) is the path to a real recall measurement**, later. Until then the gate stays provisional: FPR measured, **recall not measured, no recall claims**; the 20 smoke screens are a proxy only. A (normal-only distillation, `tools/train`) stays as a fallback, but it lost recall in S16.
 - With a positive set (C): re-run the full gate, re-tune `score::CHECK` (0.1, from 20 screens: the weakest true block scored 0.13), re-quantize with explicit images in calibration, and retry `tools/train` (the MobileNetV4-small student runs 3–4× faster than v1).
@@ -93,6 +94,15 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - Training/eval data is local only: `tools/eval/data/_dl/train_sub` (30k COCO train, 4.8 GB), `tools/train/out`, `tools/models/downloads/s16`; delete them if disk space matters.
 - Agent private commit was 125 MB (working set 8.6 MB) after 5 h; the budget counts working set, but check it isn't growing.
 - Parent mode: anyone with the password can pause (hiding Pause from a child is open).
+
+**After S16b (word blur)**
+- **Not in the installed 0.1.3:** the confirming re-locate (commit b6ff168, 1.5 s after a locate that found words). Seen live on 0.1.3: one box ~2 letters right of "Pornhub" (likely a late reflow the change gate missed). The next MSI carries the fix: check that case again (any long page with one listed word; the scripts are in `target\s16btest`, git-ignored).
+- Word blur has **no settings switch** (always on, all levels) and needs pixel scanning on (the scan thread is what notices motion). Ask the owner if they want a toggle.
+- While a page moves the word shows (owner's choice: hide rather than a stale box): hidden ~100 ms after the first wheel tick, back ~0.5 s after it stops (apps: OCR after 350 ms still, ~0.5–1 s).
+- Only Edge was tested for the browser path (Chrome/Firefox/Brave expose a Document + TextPattern too, untested); Electron apps go through OCR. Not tested: multi-monitor, rotated screens, OCR add-only in stream mode with a real app.
+- The **UIA text stage** (S2, not new) takes ~0.5 s per read on long Wikipedia pages (`visible_text` walks every Text element; every 10 s in front): build its text from the hit-test viewport range instead (as `visible_words` now does, 20–50 ms).
+- The managed agent's `%LOCALAPPDATA%lockitgent.log` held 10-day-old lines after the 0.1.3 restart (not written by the new agent?): check where a service-launched agent's stderr goes (environment block of `CreateProcessAsUser`).
+- Box colour is the veil tint (#fff4f3): nearly invisible on white pages (reads as a gap), a pale block on dark pages.
 
 **Not verified / not covered yet**
 - Chrome/Firefox/Brave address bars (only Edge tested); `chrome://policy` / `edge://policy`; exclusive-fullscreen games + the minimise path; battery mode on a laptop; Game Bar recording detection; multi-monitor game checks; rotated monitors.
@@ -103,11 +113,8 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 All done (S12–S14b, see Done above).
 
 ## Phase 4 — Polish & extras
-- ☐ **S16b Word blur**: blur single explicit words instead of blocking the screen when a page or app has only a few.
-  > _Prompt:_ "block it S16b: read CLAUDE.md, docs/ROADMAP.md (Still open incl. After S16) and docs/ARCHITECTURE.md (Pipeline, Text scorer, OCR, overlay). git pull first. First (if not done yet) install the S16 checker build (After S16): bump the version, build the MSI, upgrade this PC in one UAC run. Then build word blur (owner request below). Budgets and privacy rule as always."
-  > **Owner request (2026-12-06): blur the word, not the screen.** When text has only a few bad words (e.g. an article that mentions one), cover just those words with a small blur box and leave the rest readable; pages with lots of explicit text still get the full block as now. Word positions come from OCR word boxes (apps) and UIA `TextPattern` ranges (`GetBoundingRectangles`, browsers). Decide with the owner which terms get blurred (clearly explicit ones only, not neutral words like "nude" in context, or articles fill with boxes). The blur must follow scrolling (re-locate on scroll/change, hide while moving rather than show a stale box) and stay excluded from capture except in stream mode. Measure CPU/RAM on a long article while scrolling, gaming and streaming; test false blurs on everyday pages (news, medical, Bible). Update ARCHITECTURE.
 - ☐ **S17 Release** (only when you say so): make repo public, SignPath signing, auto-update, link from cashroy.github.io, docs.
-  > _Prompt:_ "block it S17: read CLAUDE.md, docs/ROADMAP.md (Still open incl. After S16) and docs/ARCHITECTURE.md (Processes, App). git pull first. Build the tray icon (owner request below) first; do the release steps (public repo, licence, SignPath, auto-update, links) only after I say so in this session, asking me before each. First (if not done yet) install the S16 checker build (After S16). Bump the version, build the MSI and upgrade this PC in one UAC run; measure the tray's and agent's CPU/RAM idle, while gaming and while streaming. Budgets and privacy rule as always."
+  > _Prompt:_ "block it S17: read CLAUDE.md, docs/ROADMAP.md (Still open incl. After S16 and After S16b) and docs/ARCHITECTURE.md (Processes, App, Word blur). git pull first. Build the tray icon (owner request below) first; do the release steps (public repo, licence, SignPath, auto-update, links) only after I say so in this session, asking me before each. Bump the version, build the MSI and upgrade this PC in one UAC run (it also brings the S16b confirming re-locate: re-check the word-blur offset case from After S16b); measure the tray's and agent's CPU/RAM idle, while gaming and while streaming. Budgets and privacy rule as always."
   > **Owner request (2026-12-04): a tray icon, especially when the window is closed.** Today the app has no tray and closing the window ends it (ARCHITECTURE "App"). Build: a small tray process in the user session, started at sign-in (the service runs in session 0 and can't own a tray); the red-dot placeholder icon showing the state (protected / paused / offline); menu: Open block it., Pause (asks for the password), I'm struggling, Quit tray (protection keeps running); closing the window hides it to the tray and destroys the WebView so RAM stays low. Budgets: measure the tray's idle CPU and RAM (target a few MB, no WebView), fine while gaming and streaming. Update ARCHITECTURE when built.
 
 ## Phase 5 — macOS
