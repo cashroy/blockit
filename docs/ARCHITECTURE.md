@@ -119,14 +119,30 @@ DXGI frame (only if dirty rects) ─► GPU downscale ─► change gate (skip i
                          decision engine (strictness, allowlist, schedule, hysteresis)
                                                      │
                      overlay blur / block card / close tab  +  log event
+                     (S16b: a few explicit words → word boxes instead of the card)
 ```
 
+- **Word blur (S16b)**: see "Word blur" below. Text that would block but has at most 3 matches, all of them blurrable words, gets small boxes over those words instead of the card.
 - **Text scorer**: normalised (lowercase, de-leet `p0rn→porn`, strip spacing tricks), weighted term list + phrase list, context negatives (medical/education terms) to cut false positives. Lists shipped as compressed files, updatable.
 - **Hysteresis**: need N positive frames to block, M clean frames to unblock → no flicker.
 - **Scan scheduler** (S7, `win/pixels.rs`): poll every 500 ms; **motion deferral** (while ≥ 25% of the screen keeps changing, only the latest frame is kept and classified when motion pauses, or every 2 s); **battery mode** doubles the interval; **self-throttle** doubles it again (≤ 4×) while the scan thread uses > 0.6% of all cores; the thread runs at below-normal priority.
 - **Game mode** (S7, `game.rs`): only for a *recognised* game (Game Bar's known games, store library folders, the user's list) that is fullscreen in front; browsers and video/photo apps never count, so fullscreen video keeps full scanning. Duplication is released (it can stop independent flip), one frame of the game's monitor is checked every 20/10/4 s (Relaxed/Standard/Strict), title/process checks keep running, and a game blocked by its title/process is minimised (screen-only blocks never minimise a game: owner decision, S8). **The pixel model never blocks a game alone** (owner decision, S11: Fortnite frames scored up to 1.0): the agent ignores pixel verdicts for the game window (and lifts a pixel block made before game mode was known); a flagged game frame is read by OCR instead and only explicit text blocks it (re-read every 2 s while covered). So in a game only blocked sites, the title/process and on-screen text block. OCR costs nothing unless the model flags a frame.
 - **Stream mode** (S7, owner decision): while a streaming/recording app runs, the card and veil are visible to capture, so a stream shows the card, not what it covers. The scan then can't see under the card, so screen blocks clear on a title/URL change or when the window is closed/hidden.
 - **OCR** (S7): settled changed regions (still for 1 s), ≤ 1 pass/s, ≤ 3 regions, full-res tiles read back for those rects only, browsers skipped (URL + UIA text cover them), engine freed after 20 s idle.
+
+## Word blur (S16b)
+
+Owner request (2026-12-06): blur the word, not the screen. When text has only a few explicit words (an article that mentions one), cover just those words and leave the rest readable; heavier text is still blocked.
+
+- **Which words** (`blockit-detect/lists/blur.txt`, `blur.rs`): clearly explicit words only, normalised like the term list (leet, look-alikes, stretched letters). Owner decision 2026-12-06: site names, act words, porno/pornstar/hentai/milf/dildo/masturbat*/orgy/slut/boobs/titties/horny, **plus** the borderline groups porn/pornography, OnlyFans/Fansly, pussy/cock/tits/dick, whore/xxx. Never: sex, nude, naked, penis, vagina, nipple, breast, anal, erotic, escort (medical/neutral). Whole words only (`cockpit`, `Dickens`, `Essex` stay).
+- **Blur or block** (`blur::decide`): term-scorer verdict Clean + blurrable words → boxes; verdict explicit/suggestive but **≤ 3 matches (`FEW_WORDS`) and every match is a blurrable word** → boxes; otherwise the full block as before. Titles, URLs and domains are unchanged (a blocklisted site is still blocked).
+- **Where the words are**: browsers (UIA): `WinContext::visible_words` finds the page's Document + `TextPattern`, builds the **viewport range from ~10 hit tests** (`RangeFromPoint` on a grid, earliest start to latest end; Chromium's `GetVisibleRanges` took 0.4–5 s on big pages, this takes 20–50 ms incl. ~14 ms to find the document), reads its text, then `FindText` per word (≤ 16 distinct), keeps whole words (`ExpandToEnclosingUnit(Word)`), and clips `GetBoundingRectangles` to the viewport. Only in the window the agent judged, and only while it's in front. Apps: OCR word boxes (`OcrLine.words`) of the regions OCR read; boxes only when the pass's text decides Blur.
+- **Boxes** (`agent/words.rs`, `WordBoxes`): screen rects per window, ≤ 64, drawn 3 px larger as rounded `Cover::Blur` rects (the existing tint "blur" window, never showing pixels underneath). Not over a blocked window, a game, while paused; off when pixel scanning is off (nothing would notice motion).
+- **Following scrolling** (never a stale box): the scan thread watches every box (plus the foreground browser window) and reports changed gate regions there (`ScanMsg::Moved`); **every box a change touches is hidden at once**. While boxes are up the scan polls every **120 ms** (`BLUR_POLL`; classification still at most every 500 ms: an early changed frame waits like motion does). Then the words come back once still: browsers re-locate **300 ms after the last change** (at least every 2 s while something keeps moving); apps: the changed region is "hot" and OCR re-reads it after **350 ms** still (instead of 1 s). Measured (Edge, wheel scroll): box hidden ~100 ms after the first wheel tick, back on the word's new position ~0.5 s after the page stops. A page/title change drops that window's boxes. A heavy part scrolled into view asks for a text re-read (which blocks).
+- **Capture**: boxes are excluded from capture like the card, except in stream mode. In stream mode OCR sees our box, not the word, so a re-read only adds boxes; changes inside a box shown/hidden in the last 600 ms (grown by 24 px) are ours and don't count as motion.
+- **Budget** (dev agent, 2026-12-06, 8 cores): long Wikipedia article scrolled 3 notches every 2 s for 60 s: **0.40% CPU** (stream mode 0.42%), working set 25–26 MB avg, 31 MB peak, vs. 0.395% / 23 MB for the agent without word blur in the same scroll; 35 locates/min, 63 ms avg. One box up on a still page: 0.020% CPU.
+- **False blurs** (real pages, 3 screens each, Standard): none on BBC News, the Guardian, NHS breast cancer + STI pages, Genesis 1 and Song of Songs 7 (WEB). Boxes only where the owner's list says: Wikipedia "Sex education" ("pornography") and KJV Revelation 17 ("whore").
+- **Privacy**: logs and `--probe` give box/word counts only, never the words.
 
 ## Accuracy target: ≥ 99%
 
@@ -152,7 +168,7 @@ A single tiny model alone gets roughly 90–95%. We reach 99% without heavy mode
 ```
 crates/
   blockit-core/      shared types, config schema, IPC messages, crypto (Argon2id, DPAPI)
-  blockit-detect/    text scorer, blocklists, ONNX wrappers, decision engine (pure, testable)
+  blockit-detect/    text scorer, blur list (S16b), blocklists, ONNX wrappers, decision engine (pure, testable)
   blockit-capture/   DXGI duplication, GPU downscale, change gate
   blockit-agent/     binary: watchers, UIA, OCR, overlay
   blockit-service/   binary: service, enforcement, sync, watchdog, uninstall gate
