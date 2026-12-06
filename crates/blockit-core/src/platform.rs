@@ -106,10 +106,15 @@ pub struct WindowId(pub u64);
 pub struct CardText {
     pub heading: String,
     pub body: String,
-    /// Primary button, e.g. "Close tab" (browser) or "Hide window".
+    /// Primary button: "Get me out" (closes the tab, or minimises the
+    /// window). Always shown, never asks for a password.
     pub close_label: String,
-    /// Shows an "Ask to unblock" button (needs a partner, S13).
-    pub show_unblock_request: bool,
+    /// S16b: the "This is wrong" button (false block) and its label, e.g.
+    /// "Request sent" once a parent has been asked. `None` hides it (a
+    /// blocklisted site).
+    pub wrong_label: Option<String>,
+    /// S16b: a small line under the buttons (the always-works shortcut).
+    pub hint: Option<String>,
     /// S15: a quote under the text (`"text" — attribution`).
     pub quote: Option<crate::quotes::CardQuote>,
     /// S15: an "I'm struggling" button (opens the support screen).
@@ -138,8 +143,8 @@ pub enum Cover {
 pub enum OverlayEvent {
     /// The card's close button was pressed and the close was sent.
     Closed(WindowId),
-    /// "Ask to unblock" was pressed.
-    UnblockRequested(WindowId),
+    /// S16b: "This is wrong" was pressed (a false block).
+    Wrong(WindowId),
     /// S15: "I'm struggling" was pressed.
     Struggling(WindowId),
     /// A covered window no longer exists; its cover was removed.

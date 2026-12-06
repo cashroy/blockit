@@ -465,7 +465,11 @@ impl ContextSource for WinContext {
                     (t_ranges - t_start).as_secs_f64() * 1000.0,
                     (t_text - t_ranges).as_secs_f64() * 1000.0,
                     parts.len(),
-                    if parts.len() == 1 { "hit tests" } else { "visible ranges" },
+                    if parts.len() == 1 {
+                        "hit tests"
+                    } else {
+                        "visible ranges"
+                    },
                     t_text.elapsed().as_secs_f64() * 1000.0,
                     all.len()
                 );

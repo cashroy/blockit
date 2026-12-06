@@ -14,18 +14,70 @@
 
 use crate::recall::RecallProbes;
 use crate::words::{self, WordBoxes};
-use blockit_core::config::{Config, Weekday};
+use blockit_core::config::{Config, Mode, Weekday};
 use blockit_core::event::{Category, Source};
 use blockit_core::platform::{
     CardText, ContextSource, Cover, ForegroundInfo, Overlay, Rect, WindowId,
 };
 use blockit_detect::blur::{TextDecision, decide};
 use blockit_detect::context::is_browser;
+use blockit_detect::domain::parse_url;
 use blockit_detect::hysteresis::{Change, Hysteresis, HysteresisConfig};
 use blockit_detect::image::{CropVerdict, Voter};
 use blockit_detect::{ContextChecker, Hit, Policy, TextCheck};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
+
+/// S16b: the shortcut that always gets you out of a covered window, even
+/// when a game holds the mouse ([`crate`]'s watcher registers it).
+pub const GET_OUT_KEYS: &str = "Ctrl+Alt+Backspace";
+
+/// S16b: sites never remembered as explicit for the session (search engines
+/// and big platforms: one explicit page must not block all of them).
+const NEVER_REMEMBER: &[&str] = &[
+    "google.com",
+    "bing.com",
+    "duckduckgo.com",
+    "yahoo.com",
+    "ecosia.org",
+    "brave.com",
+    "startpage.com",
+    "youtube.com",
+    "reddit.com",
+    "x.com",
+    "twitter.com",
+    "facebook.com",
+    "instagram.com",
+    "tiktok.com",
+    "wikipedia.org",
+    "discord.com",
+    "tumblr.com",
+    "pinterest.com",
+    "github.com",
+    "microsoft.com",
+    "live.com",
+    "office.com",
+    "amazon.com",
+];
+
+/// S16b: the site of a browser URL as remembered for the session (host
+/// without `www.`), or `None` for big sites that are never remembered.
+pub fn site_of(url: &str) -> Option<String> {
+    let host = parse_url(url)?.host;
+    let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
+    let big = NEVER_REMEMBER
+        .iter()
+        .any(|d| host == *d || host.ends_with(&format!(".{d}")));
+    (!big).then_some(host)
+}
+
+/// S16b: a "This is wrong" pass lasts while the page stays the same: the URL
+/// for browsers, else the title. `None` until the window is seen in front.
+type PassKey = Option<String>;
+
+fn page_key(fg: &ForegroundInfo) -> String {
+    fg.url.clone().unwrap_or_else(|| fg.title.clone())
+}
 
 /// Poll interval: browser URL re-read (SPA navigations don't always change
 /// the title) and text rescans.
@@ -106,6 +158,8 @@ pub type Clock = fn() -> (Weekday, u16);
 
 #[derive(Debug)]
 struct Tracked {
+    /// Executable name (for counts-only reports).
+    app: String,
     hyst: Hysteresis,
     /// Last positive hit (what the card is about).
     hit: Option<Hit>,
@@ -117,8 +171,9 @@ struct Tracked {
 }
 
 impl Tracked {
-    fn new(browser: bool) -> Self {
+    fn new(browser: bool, app: &str) -> Self {
         Self {
+            app: app.to_string(),
             hyst: Hysteresis::new(HysteresisConfig::CONTEXT),
             hit: None,
             browser,
@@ -200,6 +255,14 @@ pub struct Agent<C> {
     /// Word blur needs the scan thread (it is what notices a scroll and
     /// takes stale boxes down); off without pixel scanning.
     words_on: bool,
+    /// S16b "This is wrong" (self mode): windows let off until their page
+    /// changes.
+    passes: BTreeMap<WindowId, PassKey>,
+    /// S16b "This is wrong" (parent mode): windows whose parent was asked.
+    asked: BTreeSet<WindowId>,
+    /// S16b: sites whose page text was heavily explicit this session: every
+    /// page on them is blocked until the agent restarts.
+    sites: BTreeSet<String>,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -229,9 +292,15 @@ pub fn card_text(category: Category, browser: bool) -> CardText {
     };
     CardText {
         heading: heading.into(),
-        body: "It looks explicit, so we covered it. Close it and carry on. You've got this.".into(),
-        close_label: if browser { "Close tab" } else { "Hide window" }.into(),
-        show_unblock_request: false,
+        body: if browser {
+            "It looks explicit, so we covered it. \"Get me out\" closes the tab. You've got this."
+        } else {
+            "It looks explicit, so we covered it. \"Get me out\" hides the window. You've got this."
+        }
+        .into(),
+        close_label: "Get me out".into(),
+        wrong_label: Some("This is wrong".into()),
+        hint: Some(format!("Stuck? {GET_OUT_KEYS} always gets you out.")),
         quote: None,
         show_struggling: true,
     }
@@ -292,6 +361,9 @@ impl<C: ContextSource> Agent<C> {
             locate_due: false,
             confirm_at: None,
             words_on: false,
+            passes: BTreeMap::new(),
+            asked: BTreeSet::new(),
+            sites: BTreeSet::new(),
         }
     }
 
@@ -427,6 +499,13 @@ impl<C: ContextSource> Agent<C> {
                 let hit = t.reason()?;
                 let mut text = card_text(hit.category, t.browser);
                 text.quote = quotes.get(*w, &self.config.content);
+                text.wrong_label = if is_blocklisted(&hit) {
+                    None // a known adult site is never "wrong"
+                } else if self.asked.contains(w) {
+                    Some("Request sent".into())
+                } else {
+                    text.wrong_label
+                };
                 Some(Cover::BlockCard {
                     window: *w,
                     browser: t.browser,
@@ -559,8 +638,47 @@ impl<C: ContextSource> Agent<C> {
         }
     }
 
+    /// Parent mode: the parent was already asked about this window's card.
+    pub fn was_asked(&self, window: WindowId) -> bool {
+        self.asked.contains(&window)
+    }
+
+    /// The app (exe name) of a tracked window, for counts-only reports.
+    pub fn app_of(&self, window: WindowId) -> Option<String> {
+        self.windows.get(&window).map(|t| t.app.clone())
+    }
+
+    /// S16b "This is wrong" on a card. Self mode: the block is lifted and
+    /// the window is let off until its page changes (a remembered site is
+    /// forgotten). Parent mode: the card stays and says "Request sent" (the
+    /// parent decides). Returns the transition to apply (self mode).
+    pub fn this_is_wrong(&mut self, window: WindowId) -> Option<Transition> {
+        if self.config.mode == Mode::Parent {
+            self.asked.insert(window);
+            return None;
+        }
+        let fg = self.last.as_ref().filter(|l| l.window == window);
+        if let Some(site) = fg.and_then(|l| l.url.as_deref()).and_then(site_of) {
+            self.sites.remove(&site);
+        }
+        let key = fg.map(page_key);
+        if fg.is_some() {
+            self.fg_hit = None;
+            self.text_hit = None;
+        }
+        self.passes.insert(window, key);
+        self.words.clear_window(window);
+        self.voters.remove(&window);
+        let t = self.windows.get_mut(&window)?;
+        let was = t.blocked();
+        *t = Tracked::new(t.browser, &t.app);
+        was.then_some(Transition::Cleared { window })
+    }
+
     /// A covered window closed: drop its state.
     pub fn forget(&mut self, window: WindowId) {
+        self.passes.remove(&window);
+        self.asked.remove(&window);
         self.words.clear_window(window);
         self.windows.remove(&window);
         self.voters.remove(&window);
@@ -597,7 +715,10 @@ impl<C: ContextSource> Agent<C> {
             return out;
         }
         for o in obs {
-            if self.config.allowlist.allows_app(&o.exe) || self.sees_own_card(o.window) {
+            if self.config.allowlist.allows_app(&o.exe)
+                || self.sees_own_card(o.window)
+                || self.passes.contains_key(&o.window)
+            {
                 continue;
             }
             // S16b: word boxes for text that isn't blocked.
@@ -614,7 +735,7 @@ impl<C: ContextSource> Agent<C> {
                 if !o.explicit || blocked_count >= MAX_BLOCKED {
                     continue;
                 }
-                e.insert(Tracked::new(is_browser(&o.exe)));
+                e.insert(Tracked::new(is_browser(&o.exe), &o.exe));
             }
             let Some(t) = self.windows.get_mut(&o.window) else {
                 continue;
@@ -657,7 +778,10 @@ impl<C: ContextSource> Agent<C> {
             return out;
         }
         for o in obs {
-            if self.sees_own_card(o.window) || self.game == Some(o.window) {
+            if self.sees_own_card(o.window)
+                || self.game == Some(o.window)
+                || self.passes.contains_key(&o.window)
+            {
                 continue; // game: pixels never block alone (see `game`)
             }
             self.recall.observe(o.window, o.verdict, now);
@@ -675,7 +799,7 @@ impl<C: ContextSource> Agent<C> {
                 if !positive || blocked_count >= MAX_BLOCKED {
                     continue; // nothing to track for a clean background window
                 }
-                e.insert(Tracked::new(is_browser(&o.exe)));
+                e.insert(Tracked::new(is_browser(&o.exe), &o.exe));
             }
             let Some(t) = self.windows.get_mut(&o.window) else {
                 continue;
@@ -748,9 +872,38 @@ impl<C: ContextSource> Agent<C> {
         if retitled {
             // New page in the same window: its old word boxes are wrong.
             self.words.clear_window(fg.window);
+            self.asked.remove(&fg.window);
         }
+        // A "This is wrong" pass ends when the page changes.
+        let key = page_key(&fg);
+        let pass_over = match self.passes.get_mut(&fg.window) {
+            Some(p @ None) => {
+                *p = Some(key);
+                false
+            }
+            Some(Some(k)) => *k != key,
+            None => false,
+        };
+        if pass_over {
+            self.passes.remove(&fg.window);
+        }
+        let passed = self.passes.contains_key(&fg.window);
+        let site = fg
+            .url
+            .as_deref()
+            .filter(|_| is_browser(&fg.exe))
+            .and_then(site_of);
         if changed {
             self.fg_hit = self.checker.check_foreground(&fg, policy);
+            // S16b: a site whose text was heavily explicit earlier this
+            // session stays blocked on every page.
+            if self.fg_hit.is_none() && site.as_ref().is_some_and(|s| self.sites.contains(s)) {
+                self.fg_hit = Some(Hit {
+                    category: Category::AdultDomain,
+                    source: Source::BrowserUrl,
+                    score: 1.0,
+                });
+            }
             self.text_hit = None;
             self.last_text = None;
             self.settle_at = Some(now + TEXT_SETTLE);
@@ -764,7 +917,7 @@ impl<C: ContextSource> Agent<C> {
             .last_text
             .is_none_or(|t| now.duration_since(t) >= TEXT_RESCAN)
             || settle_due;
-        if self.fg_hit.is_none() && !skip_text && text_due {
+        if self.fg_hit.is_none() && !passed && !skip_text && text_due {
             if settle_due {
                 self.settle_at = None;
             }
@@ -774,6 +927,11 @@ impl<C: ContextSource> Agent<C> {
                 Ok(text) => {
                     let check = self.checker.check_text(&fg, &text, policy);
                     self.text_hit = check.hit();
+                    // Heavy page text (a block, not word boxes): remember
+                    // the site for the session.
+                    if let (TextCheck::Block(_), Some(s)) = (&check, &site) {
+                        self.sites.insert(s.clone());
+                    }
                     if is_browser(&fg.exe) {
                         match check {
                             TextCheck::Blur => self.locate_due = self.words_on,
@@ -787,7 +945,11 @@ impl<C: ContextSource> Agent<C> {
             self.stats.text_time += t0.elapsed();
         }
 
-        let hit = self.fg_hit.or(self.text_hit);
+        let hit = if passed {
+            None
+        } else {
+            self.fg_hit.or(self.text_hit)
+        };
         let window = fg.window;
         let browser = is_browser(&fg.exe);
         let app = fg.exe.clone();
@@ -805,7 +967,7 @@ impl<C: ContextSource> Agent<C> {
         let t = self
             .windows
             .entry(window)
-            .or_insert_with(|| Tracked::new(browser));
+            .or_insert_with(|| Tracked::new(browser, &app));
         t.browser = browser;
         let mut released = false;
         if retitled && self.capture_visible && t.screen_blocked() {
@@ -944,6 +1106,121 @@ mod tests {
         (a, ctx)
     }
 
+    const HEAVY: &str = "pornhub gangbang creampie cumshot milf porn";
+
+    fn card(a: &Agent<FakeCtx>) -> Option<CardText> {
+        a.covers().into_iter().find_map(|c| match c {
+            Cover::BlockCard { text, .. } => Some(text),
+            Cover::Blur(_) => None,
+        })
+    }
+
+    #[test]
+    fn this_is_wrong_self_mode_lets_go_until_the_page_changes() {
+        let (mut a, ctx) = agent();
+        let t0 = Instant::now();
+        set(&ctx, "chrome.exe", "Video", Some("tube.example/v/1"), HEAVY);
+        assert!(matches!(a.evaluate(t0), Some(Transition::Blocked { .. })));
+        assert_eq!(
+            card(&a).unwrap().wrong_label.as_deref(),
+            Some("This is wrong")
+        );
+        assert_eq!(
+            a.this_is_wrong(WindowId(1)),
+            Some(Transition::Cleared {
+                window: WindowId(1)
+            })
+        );
+        assert!(a.covers().is_empty());
+        // Same page: stays let off (text rescans, title flicker).
+        for i in 1..15 {
+            assert_eq!(a.evaluate(t0 + i * 1000 * MS), None);
+        }
+        assert!(a.covers().is_empty());
+        // A new page is judged again.
+        set(
+            &ctx,
+            "chrome.exe",
+            "Video 2",
+            Some("tube.example/v/2"),
+            HEAVY,
+        );
+        assert!(matches!(
+            a.evaluate(t0 + 20_000 * MS),
+            Some(Transition::Blocked { .. })
+        ));
+    }
+
+    #[test]
+    fn this_is_wrong_parent_mode_asks_and_keeps_the_card() {
+        let (mut a, ctx) = agent();
+        a.set_config(Config {
+            mode: Mode::Parent,
+            ..Config::default()
+        });
+        let t0 = Instant::now();
+        set(&ctx, "chrome.exe", "Video", Some("tube.example/v/1"), HEAVY);
+        assert!(a.evaluate(t0).is_some());
+        assert!(!a.was_asked(WindowId(1)));
+        assert_eq!(a.this_is_wrong(WindowId(1)), None);
+        assert!(a.was_asked(WindowId(1)));
+        assert_eq!(
+            card(&a).unwrap().wrong_label.as_deref(),
+            Some("Request sent")
+        );
+        assert_eq!(a.app_of(WindowId(1)).as_deref(), Some("chrome.exe"));
+    }
+
+    #[test]
+    fn known_adult_site_has_no_this_is_wrong() {
+        let (mut a, ctx) = agent();
+        set(&ctx, "chrome.exe", "Pornhub", Some("pornhub.com"), "");
+        assert!(a.evaluate(Instant::now()).is_some());
+        let t = card(&a).unwrap();
+        assert_eq!(t.wrong_label, None);
+        assert_eq!(t.close_label, "Get me out");
+        assert!(t.hint.unwrap().contains(GET_OUT_KEYS));
+    }
+
+    #[test]
+    fn heavily_explicit_site_stays_blocked_for_the_session() {
+        let (mut a, ctx) = agent();
+        let t0 = Instant::now();
+        set(
+            &ctx,
+            "chrome.exe",
+            "Stories",
+            Some("https://www.tube.example/a"),
+            HEAVY,
+        );
+        assert!(a.evaluate(t0).is_some());
+        // Another page on the same site, clean text: still blocked.
+        set(&ctx, "chrome.exe", "Home", Some("tube.example/"), "welcome");
+        for i in 1..10 {
+            a.evaluate(t0 + i * 1000 * MS);
+        }
+        assert_eq!(card(&a).unwrap().heading, "This site is blocked.");
+        // A different site is judged on its own.
+        set(
+            &ctx,
+            "chrome.exe",
+            "News",
+            Some("news.example/today"),
+            "weather",
+        );
+        for i in 10..20 {
+            a.evaluate(t0 + i * 1000 * MS);
+        }
+        assert!(a.covers().is_empty());
+        // Big platforms are never remembered whole.
+        assert_eq!(site_of("https://www.reddit.com/r/x"), None);
+        assert_eq!(site_of("m.youtube.com/watch"), None);
+        assert_eq!(
+            site_of("www.tube.example/a").as_deref(),
+            Some("tube.example")
+        );
+    }
+
     fn set(ctx: &FakeCtx, exe: &str, title: &str, url: Option<&str>, text: &str) {
         let mut f = ctx.0.borrow_mut();
         f.fg = ForegroundInfo {
@@ -1005,7 +1282,7 @@ mod tests {
         let covers = a.covers();
         assert_eq!(covers.len(), 1);
         assert!(
-            matches!(&covers[0], Cover::BlockCard { window: WindowId(1), browser: true, text } if text.close_label == "Close tab")
+            matches!(&covers[0], Cover::BlockCard { window: WindowId(1), browser: true, text } if text.close_label == "Get me out")
         );
         // The covered window closes.
         a.forget(WindowId(1));
@@ -1018,9 +1295,13 @@ mod tests {
             card_text(Category::AdultDomain, true).heading,
             "This site is blocked."
         );
-        assert_eq!(
-            card_text(Category::ExplicitText, false).close_label,
-            "Hide window"
+        let t = card_text(Category::ExplicitText, false);
+        assert_eq!(t.close_label, "Get me out");
+        assert!(t.body.contains("hides the window"));
+        assert!(
+            card_text(Category::ExplicitText, true)
+                .body
+                .contains("closes the tab")
         );
     }
 

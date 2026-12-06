@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND,
     EVENT_SYSTEM_MOVESIZESTART, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
     KillTimer, MSG, OBJID_WINDOW, SetTimer, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-    WM_TIMER,
+    WM_HOTKEY, WM_TIMER,
 };
 
 const DEBOUNCE_MS: u32 = 200;
@@ -366,14 +366,74 @@ fn update_modes<C: ContextSource>(
     game_win
 }
 
-fn drain<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay) {
+fn drain<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay, svc: Service<'_>) {
     for ev in overlay.take_events() {
         crate::log_event(&ev);
         match ev {
             OverlayEvent::WindowGone(w) => agent.forget(w),
             OverlayEvent::Struggling(_) => open_support_screen(),
-            _ => {}
+            OverlayEvent::Wrong(w) => this_is_wrong(agent, overlay, w, svc),
+            OverlayEvent::Closed(_) => {}
         }
+    }
+}
+
+/// S16b: "This is wrong" on a card. Counts only go to the service (the
+/// app's name, never a title, URL or text). Self mode lets the card go;
+/// parent mode keeps it and sends an unblock request.
+fn this_is_wrong<C: ContextSource>(
+    agent: &mut Agent<C>,
+    overlay: &mut WinOverlay,
+    w: WindowId,
+    svc: Service<'_>,
+) {
+    let parent = agent.config().mode == blockit_core::config::Mode::Parent;
+    if parent && agent.was_asked(w) {
+        return;
+    }
+    let app = agent.app_of(w).unwrap_or_default();
+    svc.send(AgentToService::FalseBlockReport {
+        app: app.clone(),
+        domain: None,
+    });
+    if parent {
+        svc.send(AgentToService::UnblockRequest {
+            app,
+            domain: None,
+            reason: "false block".into(),
+        });
+    }
+    if let Some(t) = agent.this_is_wrong(w) {
+        crate::log_transition(&t);
+    }
+    if let Err(e) = overlay.show(&agent.covers()) {
+        eprintln!("blockit-agent: overlay: {e}");
+    }
+}
+
+/// S16b: id of the always-works "Get me out" shortcut
+/// ([`agent::GET_OUT_KEYS`]).
+const GET_OUT_HOTKEY: i32 = 0xB10C;
+
+fn register_get_out() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, VK_BACK,
+    };
+    // SAFETY: thread hotkey (no window); messages arrive in this thread's
+    // queue.
+    let ok = unsafe {
+        RegisterHotKey(
+            None,
+            GET_OUT_HOTKEY,
+            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+            VK_BACK.0 as u32,
+        )
+    };
+    if ok.is_err() {
+        eprintln!(
+            "blockit-agent: couldn't register {} (another app has it)",
+            agent::GET_OUT_KEYS
+        );
     }
 }
 
@@ -497,6 +557,7 @@ pub fn run<C: ContextSource>(
             )
         });
         rehook_names(GetForegroundWindow());
+        register_get_out();
         let poll = SetTimer(None, 0, POLL.as_millis() as u32, None);
         let mut facts = Facts::new();
         let t = agent.on_change();
@@ -534,7 +595,7 @@ pub fn run<C: ContextSource>(
                     if overlay.is_active() {
                         let _ = overlay.refresh();
                     }
-                    drain(agent, overlay);
+                    drain(agent, overlay, svc);
                     // The inbox too, in case a wake-up message was lost.
                     service_msgs(agent, overlay, svc);
                     for s in std::mem::take(&mut agent.recall.finished) {
@@ -603,12 +664,23 @@ pub fn run<C: ContextSource>(
             }
             if msg.hwnd.is_invalid() && msg.message == WM_APP_GEOMETRY {
                 let _ = overlay.refresh();
-                drain(agent, overlay);
+                drain(agent, overlay, svc);
                 continue;
             }
             if msg.hwnd.is_invalid() && msg.message == WM_APP_INPUT {
                 overlay.handle_input();
-                drain(agent, overlay);
+                drain(agent, overlay, svc);
+                continue;
+            }
+            if msg.message == WM_HOTKEY && msg.wParam.0 == GET_OUT_HOTKEY as usize {
+                if overlay.get_out().is_none() {
+                    eprintln!(
+                        "[{}] {} pressed: nothing covered",
+                        crate::now_ms(),
+                        agent::GET_OUT_KEYS
+                    );
+                }
+                drain(agent, overlay, svc);
                 continue;
             }
             if msg.hwnd.is_invalid() && msg.message == WM_APP_PIXELS {

@@ -434,7 +434,7 @@ impl WideZ for std::ffi::OsStr {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Button {
     Close,
-    Unblock,
+    Wrong,
     Struggling,
 }
 
@@ -697,6 +697,23 @@ impl WinOverlay {
         Ok(())
     }
 
+    /// S16b: the always-works shortcut. Gets out of the covered window in
+    /// front, else of the topmost covered window that is showing. Returns
+    /// which window it acted on.
+    pub fn get_out(&mut self) -> Option<WindowId> {
+        // SAFETY: plain Win32 query.
+        let fg = unsafe { GetForegroundWindow() };
+        let e = self
+            .entries
+            .iter()
+            .find(|e| e.target == fg)
+            .or_else(|| self.entries.iter().find(|e| e.shown))?;
+        let (id, browser) = (e.id, e.browser);
+        self.close(id, browser).ok()?;
+        self.events.push(OverlayEvent::Closed(id));
+        Some(id)
+    }
+
     /// Mouse input recorded by the card window procedure.
     pub fn handle_input(&mut self) {
         let inputs = INPUTS.with(|q| std::mem::take(&mut *q.borrow_mut()));
@@ -723,7 +740,7 @@ impl WinOverlay {
                             self.events.push(OverlayEvent::Closed(id));
                         }
                     }
-                    Some(Button::Unblock) => self.events.push(OverlayEvent::UnblockRequested(id)),
+                    Some(Button::Wrong) => self.events.push(OverlayEvent::Wrong(id)),
                     Some(Button::Struggling) => self.events.push(OverlayEvent::Struggling(id)),
                     None => {}
                 }
@@ -949,11 +966,8 @@ fn render_card(g: &Gfx, e: &mut Entry, dpi: u32, frame_w: i32) -> PlatformResult
         Button::Close,
         g.layout(&e.text.close_label, 17.0, 800, inner, 1.0, -0.01)?,
     )];
-    if e.text.show_unblock_request {
-        labels.push((
-            Button::Unblock,
-            g.layout("Ask to unblock", 17.0, 800, inner, 1.0, -0.01)?,
-        ));
+    if let Some(w) = &e.text.wrong_label {
+        labels.push((Button::Wrong, g.layout(w, 17.0, 800, inner, 1.0, -0.01)?));
     }
     if e.text.show_struggling {
         labels.push((
@@ -1023,7 +1037,17 @@ fn render_card(g: &Gfx, e: &mut Entry, dpi: u32, frame_w: i32) -> PlatformResult
         y += quote_h + 24.0;
     }
     let y_btn = y;
-    y += btn_block + PAD;
+    y += btn_block;
+    // S16b: the always-works shortcut, small, under the buttons.
+    let hint = match &e.text.hint {
+        Some(h) => Some(g.layout(h, 14.0, 500, inner, 1.3, 0.0)?),
+        None => None,
+    };
+    let y_hint = y + 16.0;
+    if let Some(h) = &hint {
+        y += 16.0 + metrics(h).height;
+    }
+    y += PAD;
     let card_h = y;
 
     let px_w = (card_w * s).ceil() as i32;
@@ -1230,6 +1254,9 @@ fn render_card(g: &Gfx, e: &mut Entry, dpi: u32, frame_w: i32) -> PlatformResult
                 let ly = r.top + (BTN_H - m.height) / 2.0;
                 rt.DrawTextLayout(v(lx, ly), label, text, D2D1_DRAW_TEXT_OPTIONS_NONE);
             }
+            if let Some(h) = &hint {
+                rt.DrawTextLayout(v(PAD, y_hint), h, &soft, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            }
             rt.EndDraw(None, None)?;
 
             Ok(())
@@ -1393,6 +1420,10 @@ impl Overlay for WinOverlay {
         Ok(())
     }
 
+    /// "Get me out" (S16b: must always work). Browsers: Ctrl+W closes the
+    /// tab when the window can be brought in front, else the window is
+    /// minimised. Apps: minimised, without asking the app (games and hung
+    /// apps can ignore a minimise request).
     fn close(&mut self, window: WindowId, browser: bool) -> PlatformResult<()> {
         let h = hwnd_of(window);
         // SAFETY: Win32 calls on a foreign window handle (validated first).
@@ -1400,23 +1431,21 @@ impl Overlay for WinOverlay {
             if !IsWindow(Some(h)).as_bool() {
                 return Err(PlatformError::Other("window is gone".into()));
             }
+            let minimise = || {
+                if !ShowWindowAsync(h, SW_MINIMIZE).as_bool() && !IsIconic(h).as_bool() {
+                    let _ = ShowWindowAsync(h, SW_FORCEMINIMIZE);
+                }
+                Ok(())
+            };
             if !browser {
-                return PostMessageW(
-                    Some(h),
-                    WM_SYSCOMMAND,
-                    WPARAM(SC_MINIMIZE as usize),
-                    LPARAM(0),
-                )
-                .map_err(err);
+                return minimise();
             }
             if GetForegroundWindow() != h {
                 let _ = SetForegroundWindow(h);
             }
             // Never send Ctrl+W to anything but the blocked window.
             if GetForegroundWindow() != h {
-                return Err(PlatformError::Other(
-                    "blocked window is not in front".into(),
-                ));
+                return minimise();
             }
             let w = VIRTUAL_KEY(b'W' as u16);
             let seq = [
