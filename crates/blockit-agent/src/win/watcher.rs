@@ -50,6 +50,9 @@ thread_local! {
     /// Box rects last drawn (stream mode: our own changes on screen).
     static DRAWN: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
     static VERBOSE: Cell<bool> = const { Cell::new(false) };
+    /// S16b: Ctrl+Alt+Backspace was pressed; acts once the keys are up.
+    static GET_OUT_TIMER: Cell<usize> = const { Cell::new(0) };
+    static GET_OUT_SINCE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// S16b: (re)start the browser re-locate timer, unless it has been put off
@@ -411,6 +414,21 @@ fn this_is_wrong<C: ContextSource>(
     }
 }
 
+/// Ctrl, Alt, Shift, Win or Backspace still held down.
+fn keys_held() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_BACK, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    };
+    [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN, VK_BACK]
+        .iter()
+        // SAFETY: plain key state query.
+        .any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } as u16 & 0x8000 != 0)
+}
+
+/// How long "Get me out" waits for the shortcut's keys to be let go before
+/// it minimises instead of closing the tab.
+const GET_OUT_WAIT: Duration = Duration::from_millis(1500);
+
 /// S16b: id of the always-works "Get me out" shortcut
 /// ([`agent::GET_OUT_KEYS`]).
 const GET_OUT_HOTKEY: i32 = 0xB10C;
@@ -578,6 +596,22 @@ pub fn run<C: ContextSource>(
                         sync_pixels(agent, px, changed);
                     }
                     sync_words(agent, overlay, px);
+                } else if id != 0 && id == GET_OUT_TIMER.get() {
+                    let held = keys_held();
+                    let waited = GET_OUT_SINCE.get().is_none_or(|t| t.elapsed() >= GET_OUT_WAIT);
+                    if !held || waited {
+                        let _ = KillTimer(None, id);
+                        GET_OUT_TIMER.set(0);
+                        // Still held after the wait: minimise (always works).
+                        if overlay.get_out(held).is_none() {
+                            eprintln!(
+                                "[{}] {} pressed: nothing covered",
+                                crate::now_ms(),
+                                agent::GET_OUT_KEYS
+                            );
+                        }
+                        drain(agent, overlay, svc);
+                    }
                 } else if id != 0 && id == RELOCATE.get() {
                     let _ = KillTimer(None, id);
                     RELOCATE.set(0);
@@ -673,14 +707,13 @@ pub fn run<C: ContextSource>(
                 continue;
             }
             if msg.message == WM_HOTKEY && msg.wParam.0 == GET_OUT_HOTKEY as usize {
-                if overlay.get_out().is_none() {
-                    eprintln!(
-                        "[{}] {} pressed: nothing covered",
-                        crate::now_ms(),
-                        agent::GET_OUT_KEYS
-                    );
+                // Ctrl+Alt are usually still held: Ctrl+W sent now would
+                // reach the browser as Ctrl+Alt+W and do nothing. Act once
+                // the keys are up (checked every 30 ms).
+                if GET_OUT_TIMER.get() == 0 {
+                    GET_OUT_TIMER.set(SetTimer(None, 0, 30, None));
+                    GET_OUT_SINCE.set(Some(Instant::now()));
                 }
-                drain(agent, overlay, svc);
                 continue;
             }
             if msg.hwnd.is_invalid() && msg.message == WM_APP_PIXELS {

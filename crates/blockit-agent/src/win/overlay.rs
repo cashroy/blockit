@@ -699,8 +699,9 @@ impl WinOverlay {
 
     /// S16b: the always-works shortcut. Gets out of the covered window in
     /// front, else of the topmost covered window that is showing. Returns
-    /// which window it acted on.
-    pub fn get_out(&mut self) -> Option<WindowId> {
+    /// which window it acted on. `minimise`: minimise even a browser (keys
+    /// still held would turn Ctrl+W into another shortcut).
+    pub fn get_out(&mut self, minimise: bool) -> Option<WindowId> {
         // SAFETY: plain Win32 query.
         let fg = unsafe { GetForegroundWindow() };
         let e = self
@@ -708,7 +709,7 @@ impl WinOverlay {
             .iter()
             .find(|e| e.target == fg)
             .or_else(|| self.entries.iter().find(|e| e.shown))?;
-        let (id, browser) = (e.id, e.browser);
+        let (id, browser) = (e.id, e.browser && !minimise);
         self.close(id, browser).ok()?;
         self.events.push(OverlayEvent::Closed(id));
         Some(id)
