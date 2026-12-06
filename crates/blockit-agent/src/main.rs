@@ -264,6 +264,9 @@ fn main() {
             t2.elapsed().as_secs_f64() * 1000.0,
             decision
         );
+        if let Ok(Some(rs)) = &located {
+            println!("boxes      {rs:?}");
+        }
         return;
     }
 

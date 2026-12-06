@@ -263,6 +263,45 @@ fn clip(r: Rect, clip: Rect) -> Option<Rect> {
     })
 }
 
+/// Screen rects of the whole word `want` (bare, lower case) that `found`
+/// (a `FindText` result) matched, or `None` when it is only part of a longer
+/// word ("porn" inside "pornography" is found, and boxed, as its own word).
+///
+/// The box comes from the enclosing *word* range, not from `found` itself:
+/// Edge's `FindText` ranges can report rects a few characters off the text
+/// they matched (seen 2026-12-06: two letters right, so "po" showed and the
+/// box covered part of the next word), while word ranges are right. The word
+/// is looked for at the found start and a few characters either side.
+///
+/// # Safety
+/// UI Automation calls on a live range.
+unsafe fn word_rects(found: &IUIAutomationTextRange, want: &str) -> Option<Vec<Rect>> {
+    let rects = |r: &IUIAutomationTextRange| {
+        let mut rs = Vec::new();
+        if let Ok(sa) = unsafe { r.GetBoundingRectangles() } {
+            rects_from(sa, &mut rs);
+        }
+        rs
+    };
+    for d in [0, -1, -2, -3, 1, 2, 3] {
+        let p = unsafe { found.Clone() }.ok()?;
+        if d != 0 && unsafe { p.Move(TextUnit_Character, d) }.is_err() {
+            continue;
+        }
+        if unsafe { p.ExpandToEnclosingUnit(TextUnit_Word) }.is_err() {
+            // No word units: trust the found range.
+            return Some(rects(found));
+        }
+        let Ok(t) = (unsafe { p.GetText(64) }) else {
+            continue;
+        };
+        if bare(&t.to_string()) == want {
+            return Some(rects(&p));
+        }
+    }
+    None
+}
+
 /// Letters and digits only, lower case (to compare a found word).
 fn bare(s: &str) -> String {
     s.chars()
@@ -493,18 +532,7 @@ impl ContextSource for WinContext {
                         let Ok(found) = from.FindText(&needle, false, true) else {
                             break;
                         };
-                        // Whole words only: "porn" inside "pornography" is
-                        // found (and boxed) as its own word.
-                        let whole = found.Clone().is_ok_and(|p| {
-                            p.ExpandToEnclosingUnit(TextUnit_Word).is_err()
-                                || p.GetText(64).is_ok_and(|t| {
-                                    let b = bare(&t.to_string());
-                                    b.is_empty() || want.contains(&b)
-                                })
-                        });
-                        if whole && let Ok(sa) = found.GetBoundingRectangles() {
-                            let mut rs = Vec::new();
-                            rects_from(sa, &mut rs);
+                        if let Some(rs) = word_rects(&found, &want) {
                             out.extend(rs.into_iter().filter_map(|r| clip(r, view)));
                         }
                         if out.len() >= max
