@@ -49,6 +49,7 @@ thread_local! {
     static RELOCATE_SINCE: Cell<Option<Instant>> = const { Cell::new(None) };
     /// Box rects last drawn (stream mode: our own changes on screen).
     static DRAWN: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
+    static VERBOSE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// S16b: (re)start the browser re-locate timer, unless it has been put off
@@ -97,6 +98,10 @@ fn sync_words<C: ContextSource>(
                 _ => None,
             })
             .collect();
+        if VERBOSE.get() {
+            // Counts only: never the words.
+            eprintln!("[{}] [blur] {} word boxes", crate::now_ms(), now.len());
+        }
         let before = DRAWN.replace(now.clone());
         // Shown or hidden just now: a change there is our own (stream mode).
         let toggled: Vec<Rect> = before
@@ -456,6 +461,7 @@ pub fn run<C: ContextSource>(
     svc: Service<'_>,
     verbose: bool,
 ) {
+    VERBOSE.set(verbose);
     let mut usage = Usage::new();
     let mut last_usage = Instant::now();
     // SAFETY: hook/timer setup on this thread, which runs the message loop.

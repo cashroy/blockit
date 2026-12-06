@@ -346,13 +346,16 @@ impl ContextSource for WinContext {
 
     fn visible_words(
         &mut self,
+        window: WindowId,
         pick: &mut dyn FnMut(&str) -> Vec<String>,
         max: usize,
     ) -> PlatformResult<Option<Vec<Rect>>> {
         // SAFETY: COM calls on interfaces created on this thread.
         unsafe {
+            // Only the window the agent judged, and only while it is in
+            // front (a re-locate can fire just after a focus change).
             let hwnd = GetForegroundWindow();
-            if hwnd.is_invalid() {
+            if hwnd.is_invalid() || hwnd.0 as usize as u64 != window.0 {
                 return Ok(None);
             }
             let root = self.uia.ElementFromHandle(hwnd).map_err(err)?;
@@ -391,6 +394,15 @@ impl ContextSource for WinContext {
                 all.push_str(&t);
                 all.push('\n');
                 parts.push((r, t.to_lowercase()));
+            }
+            if std::env::var_os("BLOCKIT_DEBUG_WORDS").is_some() {
+                eprintln!(
+                    "[debug] doc {:?} view {:?} ranges {} chars {}",
+                    doc.CurrentName().map(|n| n.len()),
+                    view,
+                    n,
+                    all.len()
+                );
             }
             let words = pick(&all);
             let mut out = Vec::new();

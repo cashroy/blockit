@@ -27,6 +27,7 @@
 //!                                               FILE, no service link
 //!   blockit-agent --probe [SECS]                wait SECS (default 3), then
 //!                                               print one context reading
+//!                                               (+ word blur counts, S16b)
 //!   blockit-agent --demo [SECS] [--show-in-capture] [--verses]
 //!                                               after 2 s, cover the window in
 //!                                               front + a blur box for SECS
@@ -242,7 +243,27 @@ fn main() {
         );
         println!("strictness {:?}", p.strictness);
         println!("context    {:?}", checker.check_foreground(&fg, p));
-        println!("text hit   {:?}", checker.check_text(&fg, &text, p));
+        println!("text check {:?}", checker.check_text(&fg, &text, p));
+        // S16b: what word blur would do (counts only: no words printed).
+        println!(
+            "blur words {} in the UIA text ({} distinct)",
+            checker.blur.count(&text),
+            checker.blur.words_in(&text, 64).len()
+        );
+        let t2 = Instant::now();
+        let mut decision = None;
+        let mut pick = |t: &str| {
+            let d = blockit_detect::blur::decide(&checker.terms, &checker.blur, t, p.strictness);
+            decision = Some(d);
+            checker.blur.words_in(t, 16)
+        };
+        let located = ctx.visible_words(fg.window, &mut pick, crate::words::MAX_BOXES);
+        println!(
+            "located    {:?} boxes in {:.1} ms (visible-range decision {:?})",
+            located.as_ref().map(|o| o.as_ref().map(Vec::len)),
+            t2.elapsed().as_secs_f64() * 1000.0,
+            decision
+        );
         return;
     }
 

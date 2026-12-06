@@ -522,7 +522,9 @@ impl<C: ContextSource> Agent<C> {
             }
         };
         let t0 = Instant::now();
-        let got = self.ctx.visible_words(&mut pick, words::MAX_BOXES);
+        let got = self
+            .ctx
+            .visible_words(fg.window, &mut pick, words::MAX_BOXES);
         self.stats.locates += 1;
         self.stats.locate_time += t0.elapsed();
         match got {
@@ -896,6 +898,7 @@ mod tests {
         }
         fn visible_words(
             &mut self,
+            _window: WindowId,
             pick: &mut dyn FnMut(&str) -> Vec<String>,
             _max: usize,
         ) -> PlatformResult<Option<Vec<Rect>>> {

@@ -204,12 +204,13 @@ pub trait ContextSource {
     /// Visible text of the foreground window (UI Automation / AX API),
     /// capped at `max_chars`.
     fn visible_text(&mut self, max_chars: usize) -> PlatformResult<String>;
-    /// S16b word blur: read the foreground window's on-screen text through
-    /// its text pattern (browsers), pass it to `pick`, and return the screen
-    /// rects of the words `pick` names (whole words only, at most `max`).
-    /// `None` = the window has no text pattern (nothing to locate with).
+    /// S16b word blur: read `window`'s on-screen text through its text
+    /// pattern (browsers), pass it to `pick`, and return the screen rects of
+    /// the words `pick` names (whole words only, at most `max`). `None` = no
+    /// text pattern, or `window` is no longer in front (nothing to locate).
     fn visible_words(
         &mut self,
+        _window: WindowId,
         _pick: &mut dyn FnMut(&str) -> Vec<String>,
         _max: usize,
     ) -> PlatformResult<Option<Vec<Rect>>> {
