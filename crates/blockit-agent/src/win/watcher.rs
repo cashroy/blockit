@@ -75,7 +75,9 @@ fn sync_words<C: ContextSource>(
     px: Option<&PixelThread>,
 ) {
     if agent.take_locate_due() {
-        agent.locate_words();
+        agent.locate_words(false);
+    } else if agent.take_confirm_due(Instant::now()) {
+        agent.locate_words(true);
     }
     let dirty = agent.take_words_dirty();
     if dirty && let Err(e) = overlay.show(&agent.covers()) {
@@ -519,7 +521,7 @@ pub fn run<C: ContextSource>(
                     let _ = KillTimer(None, id);
                     RELOCATE.set(0);
                     RELOCATE_SINCE.set(None);
-                    agent.locate_words();
+                    agent.locate_words(false);
                     sync_words(agent, overlay, px);
                 } else if id == poll {
                     let t = agent.on_poll();

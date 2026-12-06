@@ -36,6 +36,8 @@ pub const TEXT_SETTLE: Duration = Duration::from_millis(1500);
 pub const TEXT_RESCAN: Duration = Duration::from_secs(10);
 /// Cap on UI Automation text per read.
 pub const MAX_TEXT_CHARS: usize = 20_000;
+/// S16b: see `Agent::confirm_at`.
+const CONFIRM_AFTER: Duration = Duration::from_millis(1500);
 /// Distinct words one locate searches the page for (S16b).
 const MAX_WORDS: usize = 16;
 /// More covered windows than this are not tracked (each costs two windows).
@@ -191,6 +193,10 @@ pub struct Agent<C> {
     words: WordBoxes,
     /// The foreground browser's text says blur: locate the words.
     locate_due: bool,
+    /// S16b: one more locate this long after a locate that found words
+    /// (a late reflow, e.g. a web font swapping in, can be too subtle for
+    /// the change gate and would leave a box beside its word).
+    confirm_at: Option<Instant>,
     /// Word blur needs the scan thread (it is what notices a scroll and
     /// takes stale boxes down); off without pixel scanning.
     words_on: bool,
@@ -284,6 +290,7 @@ impl<C: ContextSource> Agent<C> {
             quotes: std::sync::Mutex::new(CardQuotes::default()),
             words: WordBoxes::default(),
             locate_due: false,
+            confirm_at: None,
             words_on: false,
         }
     }
@@ -490,10 +497,19 @@ impl<C: ContextSource> Agent<C> {
         std::mem::take(&mut self.locate_due)
     }
 
+    /// S16b: the confirming re-locate is due (take it).
+    pub fn take_confirm_due(&mut self, now: Instant) -> bool {
+        if self.confirm_at.is_some_and(|t| now >= t) {
+            self.confirm_at = None;
+            return true;
+        }
+        false
+    }
+
     /// S16b: find the explicit words on the foreground browser's page and
     /// box them. Heavy text found this way asks for a text re-read (which
     /// blocks the page as before).
-    pub fn locate_words(&mut self) {
+    pub fn locate_words(&mut self, confirm: bool) {
         if !self.words_on || self.paused() {
             return;
         }
@@ -525,6 +541,9 @@ impl<C: ContextSource> Agent<C> {
         let got = self
             .ctx
             .visible_words(fg.window, &mut pick, words::MAX_BOXES);
+        // A confirming locate (one already pending was taken) schedules none.
+        let found = matches!(&got, Ok(Some(b)) if !b.is_empty());
+        self.confirm_at = (found && !confirm).then(|| Instant::now() + CONFIRM_AFTER);
         self.stats.locates += 1;
         self.stats.locate_time += t0.elapsed();
         match got {
@@ -1367,9 +1386,14 @@ mod tests {
         let t0 = Instant::now();
         assert_eq!(a.evaluate(t0), None);
         assert!(a.take_locate_due());
-        a.locate_words();
+        a.locate_words(false);
         assert!(a.take_words_dirty());
         assert_eq!(blurs(&a), vec![words::pad(rect(100, 200))]);
+        // One confirming locate ~1.5 s later (late reflows), then none.
+        let later = Instant::now() + 2000 * MS;
+        assert!(a.take_confirm_due(later));
+        a.locate_words(true);
+        assert!(!a.take_confirm_due(later + 5000 * MS));
         assert!(
             !a.covers()
                 .iter()
@@ -1388,7 +1412,7 @@ mod tests {
         assert!(blurs(&a).is_empty());
         // ...and comes back where the word is now.
         ctx.0.borrow_mut().word_rects = vec![rect(100, 120)];
-        a.locate_words();
+        a.locate_words(false);
         assert_eq!(blurs(&a), vec![words::pad(rect(100, 120))]);
         // Navigating away drops it.
         set(
@@ -1418,7 +1442,7 @@ mod tests {
             Some(Transition::Blocked { .. })
         ));
         assert!(!a.take_locate_due());
-        a.locate_words();
+        a.locate_words(false);
         assert!(blurs(&a).is_empty());
     }
 
@@ -1435,7 +1459,7 @@ mod tests {
         ctx.0.borrow_mut().word_rects = vec![rect(10, 10)];
         assert_eq!(a.evaluate(Instant::now()), None);
         assert!(!a.take_locate_due());
-        a.locate_words();
+        a.locate_words(false);
         assert!(blurs(&a).is_empty());
     }
 
