@@ -8,7 +8,7 @@ use blockit_core::platform::{
 };
 use blockit_detect::context::is_browser;
 use std::collections::HashMap;
-use windows::Win32::Foundation::{CloseHandle, HWND, RECT};
+use windows::Win32::Foundation::{CloseHandle, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
@@ -352,6 +352,7 @@ impl ContextSource for WinContext {
     ) -> PlatformResult<Option<Vec<Rect>>> {
         // SAFETY: COM calls on interfaces created on this thread.
         unsafe {
+            let t_start = std::time::Instant::now();
             // Only the window the agent judged, and only while it is in
             // front (a re-locate can fire just after a focus change).
             let hwnd = GetForegroundWindow();
@@ -376,18 +377,81 @@ impl ContextSource for WinContext {
                 w: (view.right - view.left).max(0) as u32,
                 h: (view.bottom - view.top).max(0) as u32,
             };
-            let ranges = tp.GetVisibleRanges().map_err(err)?;
-            let n = ranges.Length().map_err(err)?;
+            let dbg = std::env::var_os("BLOCKIT_DEBUG_WORDS").is_some();
+            let t_ranges = std::time::Instant::now();
+            // The viewport as one range, from hit tests: the earliest start
+            // and latest end of the text under a grid of points (left edge
+            // and middle, five heights; fixed headers or side bars under one
+            // point don't cut the range short). Chromium's GetVisibleRanges
+            // walks the whole page (seconds on a long Wikipedia article);
+            // ten hit tests cost ~2 ms. Fallback: GetVisibleRanges.
+            let mut viewport: Option<IUIAutomationTextRange> = None;
+            let mut last: Option<IUIAutomationTextRange> = None;
+            for fy in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+                for fx in [0.0f32, 0.5] {
+                    let x = view.x + 2 + ((view.w as f32 - 5.0) * fx) as i32;
+                    let y = view.y + 2 + ((view.h as f32 - 5.0) * fy) as i32;
+                    let Ok(r) = tp.RangeFromPoint(POINT { x, y }) else {
+                        continue;
+                    };
+                    match &viewport {
+                        None => viewport = r.Clone().ok(),
+                        Some(v) => {
+                            if v.CompareEndpoints(
+                                TextPatternRangeEndpoint_Start,
+                                &r,
+                                TextPatternRangeEndpoint_Start,
+                            )
+                            .is_ok_and(|c| c > 0)
+                            {
+                                let _ = v.MoveEndpointByRange(
+                                    TextPatternRangeEndpoint_Start,
+                                    &r,
+                                    TextPatternRangeEndpoint_Start,
+                                );
+                            }
+                        }
+                    }
+                    let later = last.as_ref().is_none_or(|l| {
+                        l.CompareEndpoints(
+                            TextPatternRangeEndpoint_End,
+                            &r,
+                            TextPatternRangeEndpoint_End,
+                        )
+                        .is_ok_and(|c| c < 0)
+                    });
+                    if later {
+                        last = Some(r);
+                    }
+                }
+            }
+            if let (Some(v), Some(l)) = (&viewport, &last) {
+                let _ = v.MoveEndpointByRange(
+                    TextPatternRangeEndpoint_End,
+                    l,
+                    TextPatternRangeEndpoint_End,
+                );
+                // A degenerate range: hit tests found no text.
+                if v.GetText(2).is_ok_and(|t| t.is_empty()) {
+                    viewport = None;
+                }
+            }
+            let ranges: Vec<IUIAutomationTextRange> = match viewport {
+                Some(r) => vec![r],
+                None => {
+                    let rs = tp.GetVisibleRanges().map_err(err)?;
+                    let n = rs.Length().map_err(err)?;
+                    (0..n).filter_map(|i| rs.GetElement(i).ok()).collect()
+                }
+            };
+            let t_text = std::time::Instant::now();
             let mut parts: Vec<(IUIAutomationTextRange, String)> = Vec::new();
             let mut all = String::new();
             let mut budget = MAX_VISIBLE_CHARS;
-            for i in 0..n {
+            for r in ranges {
                 if budget <= 0 {
                     break;
                 }
-                let Ok(r) = ranges.GetElement(i) else {
-                    continue;
-                };
                 let Ok(t) = r.GetText(budget) else { continue };
                 let t = t.to_string();
                 budget -= t.len() as i32;
@@ -395,12 +459,14 @@ impl ContextSource for WinContext {
                 all.push('\n');
                 parts.push((r, t.to_lowercase()));
             }
-            if std::env::var_os("BLOCKIT_DEBUG_WORDS").is_some() {
+            if dbg {
                 eprintln!(
-                    "[debug] doc {:?} view {:?} ranges {} chars {}",
-                    doc.CurrentName().map(|n| n.len()),
-                    view,
-                    n,
+                    "[debug] doc {:.1} ms, ranges {:.1} ms ({} via {}), text {:.1} ms, {} chars",
+                    (t_ranges - t_start).as_secs_f64() * 1000.0,
+                    (t_text - t_ranges).as_secs_f64() * 1000.0,
+                    parts.len(),
+                    if parts.len() == 1 { "hit tests" } else { "visible ranges" },
+                    t_text.elapsed().as_secs_f64() * 1000.0,
                     all.len()
                 );
             }
