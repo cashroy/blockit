@@ -17,8 +17,19 @@ use crate::text::{ListError, TermList, TextVerdict};
 use blockit_core::config::Strictness;
 use std::collections::HashSet;
 
-/// Most matches a text may have and still get word boxes instead of a block.
+/// Most matches a short text may have and still get word boxes instead of
+/// a block.
 pub const FEW_WORDS: u32 = 3;
+/// Longer text may have one blurrable match per this many words (S16b: a
+/// long chat or article *about* these words, e.g. a conversation in the
+/// Claude app, was blocked whole). Explicit pages are far denser, and their
+/// other explicit words aren't blurrable, so they still block.
+pub const WORDS_PER_MATCH: usize = 150;
+
+/// How many matches count as "a few" for a text of `tokens` words.
+pub fn few(tokens: usize) -> u32 {
+    FEW_WORDS.max((tokens / WORDS_PER_MATCH) as u32)
+}
 
 /// The words that get a blur box.
 #[derive(Debug, Clone, Default)]
@@ -137,7 +148,10 @@ pub fn decide(terms: &TermList, blur: &BlurList, text: &str, s: Strictness) -> T
     match score.verdict(s) {
         TextVerdict::Clean if blurred > 0 => TextDecision::Blur,
         TextVerdict::Clean => TextDecision::Clean,
-        _ if blurred > 0 && score.occurrences <= FEW_WORDS && blurred >= score.occurrences => {
+        _ if blurred > 0
+            && score.occurrences <= few(score.tokens)
+            && blurred >= score.occurrences =>
+        {
             TextDecision::Blur
         }
         v => TextDecision::Block(v),
@@ -230,6 +244,28 @@ mod tests {
             d(&format!("{filler} onlyfans {filler}"), Standard),
             TextDecision::Blur
         );
+    }
+
+    #[test]
+    fn long_text_about_the_words_blurs() {
+        // A long chat that mentions listed words now and then (~1 in 200).
+        let filler = "we talked about the box and where it sits on the line ".repeat(16);
+        let chat = (0..8)
+            .map(|i| format!("{filler} the word pornhub came up again {i} "))
+            .collect::<String>();
+        // (The scorer alone would block it: 8 matches, more than 3.)
+        let score = TermList::builtin().score(&chat);
+        assert_ne!(score.verdict(Standard), TextVerdict::Clean);
+        assert_eq!(score.occurrences, 8);
+        assert_eq!(d(&chat, Standard), TextDecision::Blur);
+        assert_eq!(few(100), FEW_WORDS);
+        assert_eq!(few(3000), 20);
+        // Dense explicit text of the same length still blocks.
+        let dense = "pornhub porn xxx milf hentai ".repeat(400);
+        assert!(matches!(d(&dense, Standard), TextDecision::Block(_)));
+        // So does long text with explicit words that aren't blurrable.
+        let story = format!("{filler} sexy lingerie porn {filler} nude sexy");
+        assert!(matches!(d(&story, Strict), TextDecision::Block(_)));
     }
 
     #[test]
