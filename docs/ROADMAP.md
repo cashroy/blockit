@@ -96,7 +96,10 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - Parent mode: anyone with the password can pause (hiding Pause from a child is open).
 
 **After S16b (word blur)**
-- **Not in the installed 0.1.3:** the confirming re-locate (commit b6ff168, 1.5 s after a locate that found words). Seen live on 0.1.3: one box ~2 letters right of "Pornhub" (likely a late reflow the change gate missed). The next MSI carries the fix: check that case again (any long page with one listed word; the scripts are in `target\s16btest`, git-ignored).
+- Installed: **0.1.5** (`target\s16btest\upgrade015.ps1`, git-ignored; each upgrade needs "Allow an update" in the app first, else msiexec exits 1602). Owner confirmed on 0.1.5: box exactly on the word, no flashing, "Get me out" closes the tab, "This is wrong" lets the card go. **Not tried by the owner:** Ctrl+Alt+Backspace (the agent does hold it: a second registration fails with 1409), "Get me out"/the shortcut in a full-screen game, Parent mode.
+- Parent mode "This is wrong" only reaches the local service log (see "Unblock requests" under After S14b).
+- The service log is admin-only (`C:\ProgramData\blockit`), so which signal blocked something can't be checked without UAC: consider a counts-only "last blocks" view (app, source, time) in the settings app.
+- Agent with the Claude app in front (busy, OBS on), 0.1.5: 0.33% CPU, 38 MB avg / 44 MB max: inside the budget but well above idle (0.01%, 10 MB); check what runs (UIA text of a long chat every 10 s? OCR?).
 - Word blur has **no settings switch** (always on, all levels) and needs pixel scanning on (the scan thread is what notices motion). Ask the owner if they want a toggle.
 - While a page moves the word shows (owner's choice: hide rather than a stale box): hidden ~100 ms after the first wheel tick, back ~0.5 s after it stops (apps: OCR after 350 ms still, ~0.5–1 s).
 - Only Edge was tested for the browser path (Chrome/Firefox/Brave expose a Document + TextPattern too, untested); Electron apps go through OCR. Not tested: multi-monitor, rotated screens, OCR add-only in stream mode with a real app.
