@@ -6,7 +6,7 @@ Status key: ☐ not started · ◐ in progress · ☑ done
 
 Full notes, measurements and old prompts for finished milestones are in `docs/HISTORY.md`. Don't read it up front: open it (or grep it) only when a task touches that area.
 
-## Done (S0–S16b)
+## Done (S0–S16c)
 - ☑ **S0 Research + plan**: research, architecture, theme, workspace.
 - ☑ **S1 Toolchain + skeleton** (2026-11-24): Rust MSVC + VS 2022 Build Tools + Node, Cargo workspace, `blockit-core` config/IPC/Argon2id/OS traits.
 - ☑ **S2 Context + text detection** (2026-11-24): `blockit-detect` normalize/text/domain/context; agent's Windows `ContextSource` + event-driven watcher.
@@ -27,8 +27,9 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S15b People, not PCs + quote pack choice** (2026-12-04): people with several devices, per-person quotes/verses/pack choice, Realtime + hourly sync, locked refresh, PC rename, instant website launch + 4-digit on-phone PIN; live-tested.
 - ☑ **S16 Own small model → pretrained checker** (2026-12-06): own models lost the recall proxy without explicit data; **OpenNSFW2 veto after v1's cascade** ships: Standard FPR 0.45% → 0.14%, apps 0.21% → 0.10%, smoke 15/20 kept.
 - ☑ **S16b Word blur + escape hatch** (2026-12-06): a few explicit words get small boxes instead of a block, hidden while the screen moves; every card has "Get me out" + Ctrl+Alt+Backspace + "This is wrong"; explicit sites remembered per session.
+- ☑ **S16c App redesign** (2026-12-13): 11 flat tabs → 5 (Home, Blocking, People, Block card, Settings) with rarely used parts one level down; same gates; RAM as S9.
 
-## Still open from S0–S16b (read this; details in HISTORY)
+## Still open from S0–S16c (read this; details in HISTORY)
 **Rules + conventions**
 - Deps are pinned exactly in root `[workspace.dependencies]` (add there first); cargo warns on unused deps, so add a dep only in the session that uses it. `windows` crate `=0.62.2` features live there too.
 - Logs never contain titles, URLs or screen text. Budget counts **working set**.
@@ -95,8 +96,13 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - Agent private commit was 125 MB (working set 8.6 MB) after 5 h; the budget counts working set, but check it isn't growing.
 - Parent mode: anyone with the password can pause (hiding Pause from a child is open).
 
+**After S16c (app redesign)**
+- The new layout is only in a dev build: it reaches this PC with the next MSI (S17 bumps the version; "Allow an update" now sits under Settings → Uninstall or update). The owner hasn't seen it live yet.
+- Tray (S17) must use the app's words: "Open block it.", "Pause…", "I'm struggling", "Quit" (ARCHITECTURE "Settings app", Layout).
+- UI test without the service: `target\s16ctest\fake.js` + `bundle.py` (git-ignored) inline the UI with a fake `__TAURI__` (password `test`) into one file for the browser pane.
+
 **After S16b (word blur)**
-- Installed: **0.1.6** (`target\s16btest\upgrade016.ps1`, git-ignored; each upgrade needs "Allow an update" on the app's Password page first, else msiexec exits 1602). 0.1.6 cut false image blocks (unconfirmed flags need checker ≥ 0.3, OBS-type apps never pixel-blocked; apps FPR 0.10% → 0.04%) and fixed the shortcut (waits for the keys to be let go). Owner confirmed on 0.1.5: box on the word, no flashing, "Get me out", "This is wrong". **Not yet confirmed by the owner on 0.1.6:** fewer false blocks in games/Claude/OBS/YouTube, Ctrl+Alt+Backspace every time, the shortcut over a full-screen game, Parent mode.
+- Installed: **0.1.6** (`target\s16btest\upgrade016.ps1`, git-ignored; each upgrade needs "Allow an update" on the app's Settings → Uninstall or update first, else msiexec exits 1602). 0.1.6 cut false image blocks (unconfirmed flags need checker ≥ 0.3, OBS-type apps never pixel-blocked; apps FPR 0.10% → 0.04%) and fixed the shortcut (waits for the keys to be let go). Owner confirmed on 0.1.5: box on the word, no flashing, "Get me out", "This is wrong". **Not yet confirmed by the owner on 0.1.6:** fewer false blocks in games/Claude/OBS/YouTube, Ctrl+Alt+Backspace every time, the shortcut over a full-screen game, Parent mode.
 - Parent mode "This is wrong" only reaches the local service log (see "Unblock requests" under After S14b).
 - The service log is admin-only (`C:\ProgramData\blockit`), so which signal blocked something can't be checked without UAC: consider a counts-only "last blocks" view (app, source, time) in the settings app.
 - Agent with the Claude app in front (busy, OBS on), 0.1.5: 0.33% CPU, 38 MB avg / 44 MB max: inside the budget but well above idle (0.01%, 10 MB); check what runs (UIA text of a long chat every 10 s? OCR?).
@@ -116,11 +122,8 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 All done (S12–S14b, see Done above).
 
 ## Phase 4 — Polish & extras
-- ☐ **S16c App redesign**: rethink the desktop app's layout so every feature has an obvious place without clutter.
-  > _Prompt:_ "block it S16c: read CLAUDE.md, docs/ROADMAP.md (Still open, owner request below) and docs/ARCHITECTURE.md (App, Settings app + password, Partner, Quotes, Streaks). git pull first. Design first: list every feature the app has today, propose a new structure to me (short, with a simple mockup in our theme) and wait for my OK before building. Then rebuild `apps/desktop/ui` to match, keep every feature working, test each page, and measure the app's RAM. Budgets, privacy rule and design/theme.css as always."
-  > **Owner request (2026-12-06): "the desktop app is a lil janky, the tabs don't really make a lot of sense"; rethink how everything can be there feature-wise without cluttering or making no sense.** Today the side nav has 11 flat tabs (`PAGES` in `apps/desktop/ui/app.js`): Overview, Stats, Protection, Schedules, Allowed, Performance, System, Partner, Reporting, Quotes, Password. Aim: a few clear groups named for what the user wants to do (e.g. a home screen with status, pause, streak and "I'm struggling"; then filtering, people, and the app's own settings), fewer top-level items, rarely used settings tucked one level down, the same words in self and parent mode where possible, and plain labels. Plan it together with the S17 tray (menu items should match the app's words). No feature may be lost or become password-free by accident (password gates stay as in ARCHITECTURE).
 - ☐ **S17 Release** (only when you say so): make repo public, SignPath signing, auto-update, link from cashroy.github.io, docs.
-  > _Prompt:_ "block it S17: read CLAUDE.md, docs/ROADMAP.md (Still open incl. After S16 and After S16b) and docs/ARCHITECTURE.md (Processes, App, Word blur). git pull first. Build the tray icon (owner request below) first; do the release steps (public repo, licence, SignPath, auto-update, links) only after I say so in this session, asking me before each. Bump the version, build the MSI and upgrade this PC in one UAC run (then have me try Ctrl+Alt+Backspace and "Get me out" over a full-screen game, see After S16b); measure the tray's and agent's CPU/RAM idle, while gaming and while streaming. Budgets and privacy rule as always."
+  > _Prompt:_ "block it S17: read CLAUDE.md, docs/ROADMAP.md (Still open incl. After S16, After S16b and After S16c) and docs/ARCHITECTURE.md (Processes, App, Word blur). git pull first. Build the tray icon (owner request below) first; do the release steps (public repo, licence, SignPath, auto-update, links) only after I say so in this session, asking me before each. Bump the version, build the MSI and upgrade this PC in one UAC run (then have me try Ctrl+Alt+Backspace and "Get me out" over a full-screen game, see After S16b); measure the tray's and agent's CPU/RAM idle, while gaming and while streaming. Budgets and privacy rule as always."
   > **Owner request (2026-12-04): a tray icon, especially when the window is closed.** Today the app has no tray and closing the window ends it (ARCHITECTURE "App"). Build: a small tray process in the user session, started at sign-in (the service runs in session 0 and can't own a tray); the red-dot placeholder icon showing the state (protected / paused / offline); menu: Open block it., Pause (asks for the password), I'm struggling, Quit tray (protection keeps running); closing the window hides it to the tray and destroys the WebView so RAM stays low. Budgets: measure the tray's idle CPU and RAM (target a few MB, no WebView), fine while gaming and streaming. Update ARCHITECTURE when built.
 
 ## Phase 5 — macOS

@@ -233,3 +233,18 @@ h4 { margin: 6px 0 0; font-size: 15px; font-weight: 800; letter-spacing: .02em; 
 .bar .fill { width: 100%; min-height: 2px; background: var(--ink); border-radius: 6px 6px 2px 2px; }
 .bar.today .fill { background: var(--red); }
 .bar small { font-size: 11px; font-weight: 700; color: var(--soft); }
+
+/* ---------- S16c: tabs + sub-pages ---------- */
+.back { align-self: flex-start; background: none; border: 0; padding: 4px 0; font: inherit; font-size: 15px; font-weight: 800; color: var(--red); cursor: pointer; }
+.back:hover { color: var(--ink); }
+.linkrow { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; padding: 14px 0; background: none; border: 0; border-radius: 0; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.panel > .linkrow:first-child { padding-top: 0; }
+.panel > .linkrow:last-child { padding-bottom: 0; }
+.linkrow + .linkrow, .panel > * + .linkrow { border-top: 1px solid var(--line); }
+.linkrow .text { display: flex; flex-direction: column; gap: 2px; }
+.linkrow .text strong { font-weight: 800; }
+.linkrow .text span { color: var(--soft); font-size: 15px; line-height: 1.45; }
+.linkrow .go { flex: none; font-weight: 800; color: var(--red); transition: transform .3s var(--ease); }
+.linkrow:hover .go { transform: translateX(4px); }
+.linkrow:hover strong { color: var(--red); }
+.bars.small { height: 56px; gap: 4px; }

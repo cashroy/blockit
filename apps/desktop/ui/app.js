@@ -29,7 +29,7 @@ const strip = (r) => { const { type, ...rest } = r; return rest; };
 let status = null;   // last Status
 let saved = null;    // config as stored by the service
 let draft = null;    // config being edited
-let page = "overview";
+let page = "home";
 let idleTimer = 0;
 let statusTimer = 0;
 
@@ -166,12 +166,12 @@ async function openApp() {
   statusTimer = setInterval(() => { if (!document.hidden) refreshStatus(true); }, 5000);
 }
 
-async function refreshStatus(rerenderOverview) {
+async function refreshStatus(rerenderHome) {
   const r = await call({ type: "get_status" });
   if (isErr(r)) return;
   status = strip(r);
   if (!status.unlocked && !$("app").hidden) return lockNow("Locked after 5 minutes without use.");
-  if (rerenderOverview && page === "overview") render();
+  if (rerenderHome && page === "home") render();
 }
 
 function handleError(r) {
@@ -187,6 +187,7 @@ async function lockNow(message) {
   clearTimeout(idleTimer);
   await call({ type: "lock" });
   saved = draft = null;
+  page = "home";
   $("unlock-pw").value = "";
   $("unlock-error").textContent = message || "";
   showGate("unlock");
@@ -393,19 +394,32 @@ const validDomain = (v) => (/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(v) ? "" : "Use a s
 
 // ---------- pages ----------
 
-const PAGES = [
-  ["overview", "Overview"],
-  ["stats", "Stats"],
-  ["protection", "Protection"],
-  ["schedules", "Schedules"],
-  ["allowed", "Allowed"],
-  ["performance", "Performance"],
-  ["system", "System"],
-  ["partner", "Partner"],
-  ["reporting", "Reporting"],
-  ["quotes", "Quotes"],
-  ["password", "Password"],
+// S16c: five places, named for what you want to do; rarely used settings
+// are one level down (a sub-page with a back link to its tab).
+const NAV = [
+  ["home", "Home"],
+  ["blocking", "Blocking"],
+  ["people", "People"],
+  ["card", "Block card"],
+  ["settings", "Settings"],
 ];
+const PARENT = { numbers: "home", schedules: "blocking", allowed: "blocking", locks: "blocking", speed: "settings", uninstall: "settings" };
+const tabOf = (id) => PARENT[id] || id;
+
+function subHead(title, sub) {
+  const up = tabOf(page);
+  return h("header", { class: "page-head" },
+    h("button", { class: "back", type: "button", onclick: () => go(up) }, "← " + NAV.find(([id]) => id === up)[1]),
+    h("h1", {}, title, h("span", { class: "red" }, ".")),
+    sub && h("p", { class: "muted" }, sub));
+}
+
+/** A row that opens a sub-page, with a short summary of what's in it. */
+function linkRow(id, title, sub, value) {
+  return h("button", { class: "linkrow", type: "button", onclick: () => go(id) },
+    h("span", { class: "text" }, h("strong", {}, title), sub && h("span", {}, sub)),
+    h("span", { class: "go" }, value ? value + " " : "", "→"));
+}
 
 const STRICT = { relaxed: "Relaxed", standard: "Standard", strict: "Strict" };
 
@@ -413,7 +427,7 @@ function fmtTime(ms) {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-function overview() {
+function home() {
   const s = status || {};
   const paused = s.paused_until_ms && s.paused_until_ms > Date.now();
   const running = s.agents_connected > 0;
@@ -433,18 +447,16 @@ function overview() {
   }
 
   return h("div", { class: "stack" },
-    head("Status", "Overview"),
     h("section", { class: "hero " + kind },
       h("h2", {}, h("span", { class: "live" }), title, h("span", { class: kind === "on" ? "red" : "" }, ".")),
       h("p", {}, sub),
       h("div", { class: "facts" },
         h("span", { class: "tag" }, `${STRICT[s.effective_strictness] || "Standard"} now`),
-        h("span", { class: "tag" }, saved.mode === "parent" ? "Parent mode" : "Self mode"),
-        s.paired && h("span", { class: "tag" }, "Partner paired")),
+        h("span", { class: "tag" }, saved.mode === "parent" ? "For my child" : "For myself"),
+        s.paired && h("span", { class: "tag" }, "Paired")),
       actions),
     streakPanel(),
-    panel("Pausing",
-      h("p", { class: "muted" }, "A pause lasts at most an hour and ends by itself. Each pause is written to this device's log, and a paired partner sees it.")));
+    h("p", { class: "hint" }, "A pause lasts at most an hour and ends by itself. Each pause is written to this device's log, and your people see it."));
 }
 
 // ---------- S15: streak + stats ----------
@@ -471,7 +483,9 @@ function streakPanel() {
           h("span", { class: "eyebrow" }, "Streak"),
           h("p", { class: "streak-num" }, String(s.streak_days), h("span", {}, s.streak_days === 1 ? " day" : " days"))),
         h("button", { class: "btn ghost", type: "button", onclick: () => openSupport() }, "I'm struggling")),
-      h("p", { class: "hint" }, `Best: ${plural(s.best_days, "day", "days")}. This week: ${plural(s.week.blocks, "block", "blocks")}.`));
+      h("p", { class: "hint" }, `Best: ${plural(s.best_days, "day", "days")}. This week: ${plural(s.week.blocks, "block", "blocks")}.`),
+      dayBars(s, true),
+      linkRow("numbers", "All your numbers", null, null));
   };
   loadStats().then(paint);
   return box;
@@ -479,20 +493,24 @@ function streakPanel() {
 
 const dayDate = (d) => new Date(d * 86400000).toLocaleDateString([], { weekday: "short", day: "numeric", timeZone: "UTC" });
 
-function statsPage() {
+function dayBars(s, small) {
+  const max = Math.max(1, ...s.days.map(([, c]) => c.blocks));
+  return h("div", { class: "bars" + (small ? " small" : ""), role: "img", "aria-label": "Blocks per day, last 14 days" },
+    ...s.days.map(([d, c]) => h("div", { class: "bar" + (d === s.today_day ? " today" : ""), title: `${dayDate(d)}: ${plural(c.blocks, "block", "blocks")}` },
+      h("span", { class: "fill", style: `height:${Math.round((c.blocks / max) * 100)}%` }),
+      small ? null : h("small", {}, String(new Date(d * 86400000).getUTCDate())))));
+}
+
+function numbers() {
   const body = h("div", { class: "stack" }, panel(null, h("p", { class: "muted" }, "Counting…")));
   loadStats().then((s) => {
-    if (page !== "stats") return;
+    if (page !== "numbers") return;
     if (!s) return body.replaceChildren(panel(null, h("p", { class: "error" }, "Couldn't read the stats.")));
     const count = (label, n) => h("div", { class: "count" }, h("strong", {}, String(n)), h("span", {}, label));
     const counts = (c) => h("div", { class: "counts" },
       count("blocks", c.blocks), count("adult sites", c.sites), count("images", c.images),
       count("text", c.text), count("pauses", c.pauses), count("“I'm struggling”", c.struggling));
-    const max = Math.max(1, ...s.days.map(([, c]) => c.blocks));
-    const bars = h("div", { class: "bars", role: "img", "aria-label": "Blocks per day, last 14 days" },
-      ...s.days.map(([d, c]) => h("div", { class: "bar" + (d === s.today_day ? " today" : ""), title: `${dayDate(d)}: ${plural(c.blocks, "block", "blocks")}` },
-        h("span", { class: "fill", style: `height:${Math.round((c.blocks / max) * 100)}%` }),
-        h("small", {}, String(new Date(d * 86400000).getUTCDate())))));
+    const bars = dayBars(s);
     const rec = ["relaxed", "standard", "strict"].map((k) => [k, s.recall[k]]).filter(([, t]) => t && t.domain_blocks > 0);
     body.replaceChildren(
       panel(null,
@@ -511,7 +529,7 @@ function statsPage() {
           ? h("div", { class: "counts" }, ...rec.map(([k, t]) => count(`${STRICT[k]}: ${t.pixel_hits} of ${t.domain_blocks}`, `${Math.round((t.pixel_hits / t.domain_blocks) * 100)}%`)))
           : h("p", { class: "hint" }, "No measurements yet.")));
   });
-  return h("div", { class: "stack" }, head("Progress", "Stats", "Counts only. Never what was on screen."), body);
+  return h("div", { class: "stack" }, subHead("Your numbers", "Counts only. Never what was on screen."), body);
 }
 
 async function pause(minutes) {
@@ -522,24 +540,24 @@ async function pause(minutes) {
   toast(minutes ? `Paused for ${minutes} minutes.` : "Filtering is back on.");
 }
 
-function protection() {
+function blocking() {
+  const pr = draft.protection;
+  const locks = [pr.safe_search, pr.family_dns, pr.disable_browser_doh, pr.block_incognito].filter(Boolean).length;
+  const allowedN = draft.allowlist.apps.length + draft.allowlist.domains.length;
   return h("div", { class: "stack" },
-    head("Protection", "How strict", "What gets covered. Text, sites and the screen are all checked; this sets how cautious they are."),
-    panel("Strictness",
+    head("Blocking", "What gets blocked", "Text, sites and the screen are all checked. This sets how cautious they are."),
+    panel("How strict",
       choices("strictness", [
         ["relaxed", "Relaxed", "Fewer false blocks. Only clearly explicit content."],
         ["standard", "Standard", "The default. Explicit images, video and text."],
         ["strict", "Strict", "Also suggestive content. Best for children."],
       ], () => draft.strictness, (v) => (draft.strictness = v)),
-      h("p", { class: "hint" }, "Schedules can make it stricter at set times, never looser.")),
-    panel("Who it's for",
-      choices("mode", [
-        ["self", "Myself", "I'm protecting myself, with an optional partner."],
-        ["parent", "My child", "A parent holds the password and the remote controls."],
-      ], () => draft.mode, (v) => (draft.mode = v))),
-    panel("When something is blocked",
-      row("Close the tab", "Close the browser tab (or hide the window) at once, instead of only covering it.",
-        toggle(() => draft.protection.close_tab, (v) => (draft.protection.close_tab = v)))));
+      row("Close the tab", "When something is blocked, close the browser tab (or hide the window) at once, instead of only covering it.",
+        toggle(() => pr.close_tab, (v) => (pr.close_tab = v)))),
+    panel(null,
+      linkRow("schedules", "Stricter at set times", "For example at night.", draft.schedules.length ? String(draft.schedules.length) : "None"),
+      linkRow("allowed", "Apps and sites never scanned", "For art, anatomy or medicine.", allowedN ? String(allowedN) : "None"),
+      linkRow("locks", "Browser and DNS locks", "SafeSearch, family DNS, private windows.", `${locks} of 4 on`)));
 }
 
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -575,7 +593,7 @@ function schedules() {
   };
   paint();
   return h("div", { class: "stack" },
-    head("Protection", "Schedules", "Stricter at set times, for example at night. A window that ends before it starts runs past midnight. The same start and end means all day."),
+    subHead("Stricter at set times", "For example at night. A window that ends before it starts runs past midnight. The same start and end means all day."),
     panel(null, list,
       h("div", {}, h("button", { class: "btn small primary", type: "button", onclick: () => {
         draft.schedules.push({ name: "Night", days: [...DAYS], start: "22:00", end: "06:00", strictness: "strict" });
@@ -585,7 +603,7 @@ function schedules() {
 
 function allowed() {
   return h("div", { class: "stack" },
-    head("Exceptions", "Allowed", "Things block it. never scans, for work that needs it (art, anatomy, medicine)."),
+    subHead("Never scanned", "Things block it. never scans, for work that needs it (art, anatomy, medicine)."),
     panel("Apps",
       h("p", { class: "hint" }, "The screen isn't scanned while these are in front. Use the program's file name."),
       listEditor(draft.allowlist.apps, "blender.exe", cleanApp, validApp)),
@@ -594,10 +612,10 @@ function allowed() {
       listEditor(draft.allowlist.domains, "example.com", cleanDomain, validDomain)));
 }
 
-function performance() {
+function speed() {
   const p = draft.performance;
   return h("div", { class: "stack" },
-    head("Performance", "Performance", "block it. is built to stay out of the way. These trade a little coverage for less work."),
+    subHead("Games and speed", "block it. is built to stay out of the way. These trade a little coverage for less work."),
     panel("Screen scanning",
       row("Scan the screen", "Look at images and video in every app. Turning this off leaves only site, title and text checks.", toggle(() => p.pixel_scan, (v) => (p.pixel_scan = v))),
       row("Read text in images", "Read words on screen outside browsers (Windows' own text recognition, on this device).", toggle(() => p.ocr, (v) => (p.ocr = v))),
@@ -612,10 +630,10 @@ function performance() {
       listEditor(p.games, "eldenring.exe", cleanApp, validApp)));
 }
 
-function system() {
+function locks() {
   const pr = draft.protection;
   return h("div", { class: "stack" },
-    head("System", "System", "Locks around the browser so the filter can't be stepped around."),
+    subHead("Browser and DNS locks", "Locks around the browser so the filter can't be stepped around."),
     panel("Search and DNS",
       row("SafeSearch", "Force SafeSearch on Google, Bing, DuckDuckGo and YouTube (YouTube is strict on Strict, moderate otherwise).", toggle(() => pr.safe_search, (v) => (pr.safe_search = v))),
       row("Family DNS", "Use Cloudflare for Families (1.1.1.3) for the whole device. Turning it off puts your old DNS back.", toggle(() => pr.family_dns, (v) => (pr.family_dns = v)))),
@@ -626,16 +644,15 @@ function system() {
       h("p", { class: "hint" }, "If any of these are changed outside block it., they're put back within seconds.")));
 }
 
-function reporting() {
+function whatTheySee() {
   const r = draft.reporting;
-  return h("div", { class: "stack" },
-    head("Partner", "Reporting", "What a paired partner can see. Never screenshots, never what was on screen."),
-    panel(null,
+  return panel("What they see",
+      h("p", { class: "hint" }, "Never screenshots, never what was on screen."),
       row("Block counts", "How many blocks, when, and in which app.", toggle(() => r.send_block_counts, (v) => (r.send_block_counts = v))),
       row("Site names", "Also the site's name, for blocks in a browser.", toggle(() => r.include_domains, (v) => (r.include_domains = v))),
       row("Weekly summary", "Once a week, the counts and your streak on their phone.", toggle(() => r.weekly_summary, (v) => (r.weekly_summary = v))),
       row("“I'm struggling”", "Tell them when you press it (just that you did, and when).", toggle(() => draft.content.struggling_notice, (v) => (draft.content.struggling_notice = v))),
-      h("p", { class: "hint" }, status && status.paired ? "A partner is paired." : "Nothing is sent: no partner is paired yet (see Partner).")));
+      h("p", { class: "hint" }, status && status.paired ? "Someone is paired." : "Nothing is sent: no one is paired yet."));
 }
 
 // ---------- partner (S13: online features, pairing code) ----------
@@ -651,21 +668,21 @@ async function loadRemote() {
   return remote;
 }
 
-function partnerPage() {
+function people() {
   const box = h("div", { class: "stack" },
-    head("Partner", "Partner", "Someone you trust can see counts and alerts, and help from their phone. Never screenshots, never what was on screen."));
+    head("People", "Your people", "A partner or parent you trust can see counts and alerts, and help from their phone."));
   const body = h("div", { class: "stack" }, panel(null, h("p", { class: "muted" }, "Checking…")));
-  box.append(body);
+  box.append(body, whatTheySee());
   const fill = async () => {
     const v = await loadRemote();
-    if (page !== "partner") return;
+    if (page !== "people") return;
     body.replaceChildren(...partnerPanels(v));
   };
   fill();
   clearInterval(remoteTimer);
   // While a code is on screen, watch for the partner to appear.
   remoteTimer = setInterval(() => {
-    if (page !== "partner") return clearInterval(remoteTimer);
+    if (page !== "people") return clearInterval(remoteTimer);
     if (pairing && !document.hidden) fill();
   }, 5000);
   return box;
@@ -694,7 +711,7 @@ function partnerPanels(v) {
   const out = [];
   const seen = v.last_checkin_ms ? `Last in touch at ${fmtTime(v.last_checkin_ms)}.` : "Not in touch yet.";
   out.push(panel("Online",
-    h("p", { class: v.problem ? "error" : "muted" }, v.problem || `${seen} ${v.live ? "Partner actions arrive instantly." : "Partner actions arrive within a minute."}`)));
+    h("p", { class: v.problem ? "error" : "muted" }, v.problem || `${seen} ${v.live ? "What they do on their phone arrives instantly." : "What they do on their phone arrives within a minute."}`)));
 
   const err = h("p", { class: "error", role: "alert" });
   const codeBox = h("div", { class: "stack" });
@@ -712,8 +729,8 @@ function partnerPanels(v) {
       h("p", { class: "hint" }, `Your partner or parent scans the QR code with their phone camera, or types the code at ${site?.host ?? "the block it. website"}. It works once, until ${fmtTime(pairing.expires_at_ms)}.`));
   };
   showCode();
-  out.push(panel("Add a partner",
-    h("p", { class: "muted" }, v.partners.length ? "Up to 5 partners." : "No partner yet. Make a code and give it to them."),
+  out.push(panel("Add someone",
+    h("p", { class: "muted" }, v.partners.length ? "Up to 5 people." : "No one yet. Make a code and give it to them."),
     codeBox, err,
     h("div", {}, h("button", { class: "btn primary", type: "button", onclick: async () => {
       err.textContent = "";
@@ -725,10 +742,10 @@ function partnerPanels(v) {
 
   if (v.partners.length) {
     pairing = null;
-    out.push(panel("Partners", ...v.partners.map((p) => row(p.display_name,
+    out.push(panel("People", ...v.partners.map((p) => row(p.display_name,
       `${p.role === "parent" ? "Parent" : "Accountability partner"} since ${new Date(p.paired_at_ms).toLocaleDateString()}`,
       h("button", { class: "btn small ghost", type: "button", onclick: async () => {
-        if (!(await ask({ title: `Remove ${p.display_name}`, body: "They'll be told, and your other partners will see it.", ok: "Remove", danger: true }))) return;
+        if (!(await ask({ title: `Remove ${p.display_name}`, body: "They'll be told, and your other people will see it.", ok: "Remove", danger: true }))) return;
         const r = await call({ type: "remove_partner", partner_id: p.user_id });
         if (isErr(r)) return handleError(r);
         remote = strip(r);
@@ -738,9 +755,9 @@ function partnerPanels(v) {
   }
 
   out.push(panel("Turn off online features",
-    h("p", { class: "muted" }, "Your partners are told first. Protection on this PC keeps working."),
+    h("p", { class: "muted" }, "Your people are told first. Protection on this PC keeps working."),
     h("div", {}, h("button", { class: "btn ghost", type: "button", onclick: async () => {
-      if (!(await ask({ title: "Turn off online features", body: "Your partners will be told. Protection on this PC keeps working.", ok: "Turn off", danger: true }))) return;
+      if (!(await ask({ title: "Turn off online features", body: "Your people will be told. Protection on this PC keeps working.", ok: "Turn off", danger: true }))) return;
       const r = await call({ type: "disable_remote" });
       if (isErr(r)) return handleError(r);
       remote = strip(r);
@@ -753,7 +770,7 @@ function partnerPanels(v) {
 
 // ---------- S15: quotes + verses ----------
 
-function quotes() {
+function card() {
   const c = draft.content;
   // Own quotes: text (<= 200) + optional author.
   const ownList = h("div", { class: "vlist mine" });
@@ -807,14 +824,14 @@ function quotes() {
   paintVerses();
 
   return h("div", { class: "stack" },
-    head("Block card", "Quotes", "A short quote on every block card and on the “I'm struggling” screen."),
+    head("Block card", "Quotes and verses", "A short quote on every block card and on the “I'm struggling” screen."),
     panel(null, h("p", { class: "muted" }, "block it. has a few hundred built-in quotes. When a partner adds quotes, half of the cards show one of theirs; your own get half of the rest. The last few are never repeated.")),
     panel("Your own quotes", ownList,
       h("label", { class: "field" }, h("span", {}, "Quote"), text), left,
       h("label", { class: "field" }, h("span", {}, "Author"), author),
       qerr,
       h("div", {}, h("button", { class: "btn small primary", type: "button", onclick: addQuote }, "Add quote"))),
-    panel("From your partners", partnerQuotesBox(saved.content, status && status.paired)),
+    panel("From your people", partnerQuotesBox(saved.content, status && status.paired)),
     panel("Built-in quotes", packBox(saved.content)),
     panel("Bible verses", versesBox));
 }
@@ -829,7 +846,7 @@ function partnerQuotesBox(content, paired) {
     theirs.replaceChildren(...(pq.length || pv.length ? [
       ...pq.map((q) => h("div", { class: "vrow" }, h("div", { class: "vtext" }, h("p", {}, `“${q.text}”`), h("strong", { class: "by" }, "— " + [q.author, q.by && q.by !== q.author ? q.by : null].filter(Boolean).join(" — "))))),
       ...pv.map((v) => h("div", { class: "vrow" }, h("div", { class: "vtext" }, h("strong", {}, verseRefPlain(v)), h("span", { class: "by" }, "— " + (v.by || ""))))),
-    ] : [h("p", { class: "empty" }, paired ? "Nothing from your partners yet. They add quotes on their phone." : "A paired partner can add quotes from their phone (see Partner).")]));
+    ] : [h("p", { class: "empty" }, paired ? "Nothing from your people yet. They add quotes on their phone." : "A paired partner or parent can add quotes from their phone (see People).")]));
   };
   paint(content);
   const refresh = h("button", { class: "btn small ghost", type: "button", onclick: async () => {
@@ -923,7 +940,7 @@ function verseRefPlain(v) {
   return typeof bible !== "undefined" && bible.books ? verseRef(v) : `${v.book} ${v.chapter}:${v.start}${v.end ? "–" + v.end : ""}`;
 }
 
-function password() {
+function settings() {
   const err = h("p", { class: "error", role: "alert" });
   const old = h("input", { type: "password", required: true, autocomplete: "off" });
   const a = h("input", { type: "password", required: true, minlength: "6", autocomplete: "off" });
@@ -947,10 +964,23 @@ function password() {
     err,
     h("div", {}, h("button", { class: "btn primary", type: "submit" }, "Change password")));
   return h("div", { class: "stack" },
-    head("Security", "Password", "Needed to change settings, pause, update or uninstall."),
-    panel(null, form),
-    uninstallPanel(),
-    panel("Forgot it?", h("p", { class: "muted" }, "There's no reset link on purpose. A paired partner can reset it from their phone, or give you a one-time uninstall token (enter it on the lock screen).")));
+    head("Settings", "Settings"),
+    panel("Who it's for",
+      choices("mode", [
+        ["self", "Myself", "I'm protecting myself, with an optional partner."],
+        ["parent", "My child", "A parent holds the password and the remote controls."],
+      ], () => draft.mode, (v) => (draft.mode = v))),
+    panel("Password",
+      h("p", { class: "hint" }, "Needed to change settings, pause, update or uninstall."),
+      form,
+      h("p", { class: "hint" }, "Forgot it? There's no reset link on purpose. A paired partner or parent can reset it from their phone, or give you a one-time uninstall token (enter it on the lock screen).")),
+    panel(null,
+      linkRow("speed", "Games and speed", "Screen scanning, game, battery and stream modes.", null),
+      linkRow("uninstall", "Uninstall or update", null, null)));
+}
+
+function uninstall() {
+  return h("div", { class: "stack" }, subHead("Uninstall or update"), uninstallPanel());
 }
 
 function uninstallPanel() {
@@ -970,7 +1000,7 @@ function uninstallPanel() {
     const problem = await startUninstaller();
     if (problem) err.textContent = problem;
   }
-  return panel("Uninstall or update",
+  return panel(null,
     h("p", { class: "muted" }, "Uninstalling removes block it. and what it changed on this PC: SafeSearch, the browser locks and family DNS. An update keeps everything. Either one needs your password, and Windows will ask for an administrator's OK."),
     h("label", { class: "field" }, h("span", {}, "Password"), pw),
     err,
@@ -979,14 +1009,14 @@ function uninstallPanel() {
       h("button", { class: "btn ghost", type: "button", onclick: () => go(true) }, "Allow an update")));
 }
 
-const RENDER = { overview, stats: statsPage, protection, schedules, allowed, performance, system, partner: partnerPage, reporting, quotes, password };
+const RENDER = { home, numbers, blocking, schedules, allowed, locks, people, card, settings, speed, uninstall };
 
 function render() {
   if (!draft) return;
   const nav = $("nav");
-  nav.replaceChildren(...PAGES.map(([id, label]) => h("li", {},
-    h("a", { href: "#" + id, "aria-current": id === page ? "page" : false, onclick: (e) => { e.preventDefault(); go(id); } },
-      label, id === "overview" && status && status.paused_until_ms > Date.now() && h("span", { class: "pip", title: "Paused" })))));
+  nav.replaceChildren(...NAV.map(([id, label]) => h("li", {},
+    h("a", { href: "#" + id, "aria-current": id === tabOf(page) ? "page" : false, onclick: (e) => { e.preventDefault(); go(id); } },
+      label, id === "home" && status && status.paused_until_ms > Date.now() && h("span", { class: "pip", title: "Paused" })))));
   const main = $("page");
   const keep = main.scrollTop;
   main.replaceChildren(RENDER[page]());
