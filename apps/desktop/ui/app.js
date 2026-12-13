@@ -179,6 +179,35 @@ async function openApp() {
   bumpIdle();
   clearInterval(statusTimer);
   statusTimer = setInterval(() => { if (!document.hidden) refreshStatus(true); }, 5000);
+  checkUpdate();
+}
+
+// S17: one quiet check per app start for a newer release on GitHub. Nothing
+// is downloaded: the person gets the installer from the release page.
+let update = null;      // { version, url } when a newer release exists
+let updateChecked = false;
+async function checkUpdate() {
+  if (updateChecked || !window.__TAURI__) return;
+  updateChecked = true;
+  try {
+    update = await window.__TAURI__.core.invoke("update_check");
+  } catch { update = null; }
+  if (update) render();
+}
+
+function updatePanel() {
+  if (!update) return null;
+  const err = h("p", { class: "error", role: "alert" });
+  async function get() {
+    try { await window.__TAURI__.core.invoke("update_open", { url: update.url }); }
+    catch (e) { err.textContent = String(e); }
+  }
+  return panel(`Version ${update.version} is ready`,
+    h("p", { class: "muted" }, "Download the installer from the release page. Before you run it, press \"Allow an update\" in Settings, Uninstall or update."),
+    err,
+    h("div", { class: "btn-row" },
+      h("button", { class: "btn primary", type: "button", onclick: get }, "Get the update"),
+      h("button", { class: "btn ghost", type: "button", onclick: () => go("uninstall") }, "Allow an update")));
 }
 
 async function refreshStatus(rerenderHome) {
@@ -470,6 +499,7 @@ function home() {
         h("span", { class: "tag" }, saved.mode === "parent" ? "For my child" : "For myself"),
         s.paired && h("span", { class: "tag" }, "Paired")),
       actions),
+    updatePanel(),
     streakPanel(),
     h("p", { class: "hint" }, "A pause lasts at most an hour and ends by itself. Each pause is written to this device's log, and your people see it."));
 }

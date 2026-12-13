@@ -17,6 +17,8 @@ mod account;
 mod content;
 #[cfg(windows)]
 mod link;
+#[cfg(windows)]
+mod update;
 
 #[cfg(windows)]
 use blockit_core::ipc::{ServiceToUi, UiErrorCode, UiToService};
@@ -190,7 +192,9 @@ fn main() {
             content::bible_chapter,
             content::suggested_verses,
             content::quote_pack,
-            content::verse_text
+            content::verse_text,
+            update::update_check,
+            update::update_open
         ])
         .run(tauri::generate_context!());
     if let Err(e) = r {

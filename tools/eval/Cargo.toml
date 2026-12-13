@@ -2,6 +2,7 @@
 name = "blockit-eval"
 description = "Eval harness: recall per incident, FPR, ms/frame, RAM (tools/eval)."
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true

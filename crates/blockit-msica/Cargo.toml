@@ -2,6 +2,7 @@
 name = "blockit-msica"
 description = "MSI custom actions for the block it. installer: uninstall gate + data clean-up."
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true

@@ -2,6 +2,7 @@
 name = "blockit-tray"
 description = "The block it. tray icon (S17): state + a small menu. Plain Win32, no WebView."
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
