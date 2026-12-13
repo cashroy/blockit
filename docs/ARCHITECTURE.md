@@ -179,14 +179,23 @@ A single tiny model alone gets roughly 90–95%. We reach 99% without heavy mode
 
 **Provisional gate (2026-11-25, owner decision):** there is no explicit eval set yet, so `tools/eval run` with no `explicit/` items checks FPR only and never lowers the built-in thresholds. Pixel scanning is on by default on that basis; recall is unmeasured until an explicit set exists.
 
+## macOS (S18)
+Same OS traits as Windows (`blockit-core::platform`: `ScreenCapture`, `Ocr`, `Overlay`); the shared agent logic doesn't change. Minimum macOS 14.
+- **Capture** `blockit-capture::mac::SckCapture`: one ScreenCaptureKit stream per display, scaled to the thumbnail size on the GPU (BGRA), then the same change gate. The content filter excludes our own app's windows (`exclude_own_windows`), because macOS 15+ may still capture windows marked `sharingType = None`. Needs Screen Recording permission (`screen_access` / `request_screen_access`). `quartz.rs`: pure Quartz ↔ Cocoa coordinate helpers (top-left vs bottom-left origin), tested on every platform.
+- **OCR** `blockit-agent::mac::ocr::VisionOcr`: `VNRecognizeTextRequest` (Accurate, or Fast for benchmarks), language correction off; word boxes from `boundingBoxForRange:` using UTF-16 ranges (`words::utf16_words`). Runs only on the gated crop, as on Windows.
+- **Overlay** `blockit-agent::mac::overlay::MacOverlay`: borderless click-through veil windows (level above normal, all Spaces, full-screen auxiliary) for blur; cards are a veil plus a non-activating `NSPanel` (theme colours, 20 px radius, 1.5 px ink border, pill buttons). `sharingType = None` keeps them out of capture (ReadOnly in stream mode). Card buttons report through `take_events`. "Close tab" sends Cmd+W to a front browser when Accessibility is trusted, otherwise hides the app.
+- **Dev modes** (`blockit-agent` on macOS): `--capture-bench`, `--capture-check` (proves our windows don't appear in capture), `--ocr-file`, `--ocr-bench`, `--demo`. Counts only in output, never screen text. With no mode it exits 1 (the full mac agent loop and `ContextSource` are S19).
+- **Budgets** (same as Windows): SCK `minimumFrameInterval` caps the stream at 2 fps with a small queue; frames arrive already scaled down on the GPU, so the CPU only runs the gate on a ~1/2-size thumbnail; Vision runs only on changed regions (biggest 4, at most once a second) and picks the Neural Engine / GPU itself (we never set CPU-only). Measure on a real Mac with `tools/mac/measure.sh`.
+- **CI** `.github/workflows/ci.yml`: Windows and macOS (Apple silicon) runners build, clippy and test the workspace (tests that need no screen), then log the gate's per-frame cost (`blockit-capture` example `gate_bench`) and, on macOS, Vision's per-call cost on a page rendered by `tools/mac/text-image.swift`.
+
 ## Crate layout
 
 ```
 crates/
   blockit-core/      shared types, config schema, IPC messages, crypto (Argon2id, DPAPI)
   blockit-detect/    text scorer, blur list (S16b), blocklists, ONNX wrappers, decision engine (pure, testable)
-  blockit-capture/   DXGI duplication, GPU downscale, change gate
-  blockit-agent/     binary: watchers, UIA, OCR, overlay
+  blockit-capture/   DXGI duplication (Windows) / ScreenCaptureKit (macOS), GPU downscale, change gate
+  blockit-agent/     binary: watchers, UIA, OCR, overlay (win/ and mac/ backends)
   blockit-service/   binary: service, enforcement, sync, watchdog, uninstall gate
   blockit-cloud/     Supabase client (auth, heartbeat, commands, reports)
 apps/

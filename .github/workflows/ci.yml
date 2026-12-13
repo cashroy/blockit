@@ -32,6 +32,9 @@ jobs:
       - run: cargo build --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked
       - run: cargo test --workspace --locked
+      # Per-frame cost of the change gate (synthetic frames, no screen).
+      - name: gate per-frame cost
+        run: cargo run --release --locked -p blockit-capture --example gate_bench
 
   macos:
     # Apple silicon, macOS 14+ (the ScreenCaptureKit minimum we target).
@@ -52,3 +55,15 @@ jobs:
           set +e
           ./target/debug/blockit-agent
           test $? -eq 1
+      # Per-frame cost of the change gate (synthetic frames, no screen).
+      - name: gate per-frame cost
+        run: cargo run --release --locked -p blockit-capture --example gate_bench
+      # Vision OCR cost per call on a rendered page of plain text (Neural
+      # Engine / GPU as Vision picks). Real-Mac CPU/RAM: tools/mac/measure.sh.
+      - name: Vision OCR per-call cost
+        run: |
+          cargo build --release --locked -p blockit-agent
+          swift tools/mac/text-image.swift "$RUNNER_TEMP/page.png"
+          ./target/release/blockit-agent --ocr-file "$RUNNER_TEMP/page.png"
+          ./target/release/blockit-agent --ocr-file "$RUNNER_TEMP/page.png" --fast
+          ./target/release/blockit-agent --ocr-file "$RUNNER_TEMP/page.png" --scale 0.5

@@ -30,8 +30,9 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S16c App redesign** (2026-12-13): 11 flat tabs → 5 (Home, Blocking, People, Block card, Settings) with rarely used parts one level down; same gates; RAM as S9.
 - ☑ **S17 Release** (2026-12-13): tray icon, 0.1.7 MSI, AGPL-3.0, update check, repo public (Gmail scrubbed from history), v0.1.7 on GitHub Releases, cashroy.github.io/blockit/.
 - ☑ **S17b Web app feels native** (2026-12-13): bottom tab bar, slide transitions without reloads, pull-to-refresh, edge-swipe back, no zoom/selection glitches, bottom sheets, richer manifest; lock and push unchanged.
+- ☑ **S18 macOS capture + OCR** (2026-12-13): ScreenCaptureKit capture + change gate, Vision OCR, AppKit overlay (blur + card), mac dev modes; CI on Windows + macOS runners. Not yet run on a real Mac.
 
-## Still open from S0–S17b (read this; details in HISTORY)
+## Still open from S0–S18 (read this; details in HISTORY)
 **Rules + conventions**
 - Deps are pinned exactly in root `[workspace.dependencies]` (add there first); cargo warns on unused deps, so add a dep only in the session that uses it. `windows` crate `=0.62.2` features live there too.
 - Logs never contain titles, URLs or screen text. Budget counts **working set**.
@@ -47,6 +48,16 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - Hosted project `blockit`, ref `xpjfgvqxryvtzpinhrbs` (London, free, org `cashroy`); public URL + publishable key in `supabase/project.json`. How to push migrations and run the RLS tests against it (CLI login role, no DB password, Supabase CA): `supabase/README.md`. The CLI is logged in on the desktop PC only (the Surface needs its own `supabase login`).
 - `npx` is blocked by PowerShell's execution policy here: use `npx.cmd`. `supabase login` needs a real terminal (Terminal panel tab), not the Bash tool.
 - Live test tool: dev service `--console --no-launch` + `cargo run -p blockit-core --example pipe_ui -- '{"type":"unlock","password":"hunter22"}' '{"type":"enable_remote","device_name":"x"}' …`; play the partner with SQL through the Management API (claims as in `supabase/tests`). Delete test auth users afterwards.
+
+**After S18 (macOS)**
+- **Budgets are the same on the Mac** (owner 2026-12-13: "Same goals of not effecting system performance with the Mac app"): < 1% avg CPU, < 60 MB RAM, fine while gaming and streaming. **Real-Mac numbers are still owed**: run `tools/mac/measure.sh` (idle, then with a game + OBS). CI only measures per-frame/per-call cost (`gate_bench`, Vision `--ocr-file` timings in the macOS job log); gate here: 0.003 ms static, 1.4 ms full-frame scroll at 960x540 (≈0.3% of a core at 2 fps, worst case).
+- Nothing has run on a real Mac yet: CI only builds, lints and runs the screen-free tests. First real-Mac check: `blockit-agent --capture-check` (PASS = our windows invisible to capture), `--capture-bench`, `--ocr-bench`, `--demo` (card buttons, blur, close/hide); measure CPU/RAM against the budgets. Needs the owner to find a Mac or a trusted tester.
+- Permissions: Screen Recording (ScreenCaptureKit) and Accessibility (Cmd+W to close a tab, S19 browser URL) must be granted by hand; S19 needs the prompts and a "how to allow" screen.
+- macOS 15+ can still capture `sharingType = None` windows; the SCK content filter also excludes our own app. Other apps' recorders (OBS etc.) may still see the overlay: check on a real Mac.
+- Minimum macOS 14 (SCScreenshotManager / SCK filter APIs used). Change gate runs on every frame; SCK dirty rects (frame info) could skip unchanged frames like DXGI does.
+- Card uses system fonts (no LT Superior yet); first click on a non-activating panel button may only focus it: check.
+- `cargo fmt --all` reformats ~20 files that were never fmt-clean; CI has no fmt check. A one-off fmt commit (when no other session is editing) would let CI add `cargo fmt --check`.
+- Signing/notarisation needs the paid Apple Developer account (≈$99 USD/yr): **flagged, not bought**.
 
 **S14 website (do these first)**
 - **Backend live (2026-11-30, owner OK):** migrations 05 + 06 pushed, `auth-extra` deployed (smoke test: unknown origin 403, preflight 204, `login-options` 200 with RP ID `blockit-app.pages.dev`, signed-in actions refuse without a session). **Website live (2026-11-30):** `https://blockit-app.pages.dev` (Pages project `blockit-app`, only `dist/` uploaded; headers/CSP verified, no console errors). Redeploy: `docs/SITE.md`. **Auth live (2026-11-30):** Site URL `https://blockit-app.pages.dev`, redirects `…/**` + `localhost:8788/**`, Confirm email off (fallback), min password 10 (set in the owner's Chrome; `supabase/config.toml` pulled from the live project and matches it). Live test passed: sign-up, recovery code, sign-out, sign-in, recovery-code reset through `auth-extra`; test user deleted.
@@ -143,9 +154,9 @@ All done (S16–S17b, see Done above).
 - The owner has no Mac (home PC + Surface). Builds run on GitHub Actions macOS runners, which are free once the repo is public and limited minutes while it is private.
 - A real Mac is needed to test capture, overlay and permissions: ask the owner to find one or a trusted tester.
 - Signing + notarisation need the paid Apple Developer account (≈$99 USD/yr), so **flag it before buying**. Until then ship unsigned with right-click → Open instructions.
-- ☐ **S18 macOS capture + OCR**: ScreenCaptureKit backend, Vision OCR, overlay window.
-  > _Prompt:_ "block it S18: read CLAUDE.md, docs/ROADMAP.md (Phase 5, Still open) and docs/ARCHITECTURE.md (Processes, Detection cascade, Crate layout). git pull first. Start the Mac version behind the existing OS traits: a ScreenCaptureKit capture backend with the change gate, Vision OCR, and a click-through overlay window kept out of screen capture. There's no Mac here, so add a GitHub Actions workflow on a macOS runner (free now that the repo is public) that builds the workspace for macOS and runs the tests that need no screen; keep Windows unchanged (run the Windows tests too). Ask me before anything needs a real Mac, and flag the paid Apple Developer account before buying. Budgets and privacy rule as always."
+- S18 done (see Done above).
 - ☐ **S19 macOS daemon + install**: launch daemon/agent, uninstall gate, notarisation.
+  > _Prompt:_ "block it S19: read CLAUDE.md, docs/ROADMAP.md (Phase 5, Still open incl. After S18) and docs/ARCHITECTURE.md (macOS, Processes, Service ↔ agent, Installer + uninstall gate). git pull first. Wire the S18 mac backends into the real agent loop (a macOS ContextSource: front app, window, browser URL via Accessibility; the watcher loop calling SckCapture, VisionOcr and MacOverlay), then the service side: a launch daemon (root) + per-user launch agent, the same pipe/IPC and password gate as Windows, a .pkg or .app installer and the uninstall gate. Keep it building and testing on the GitHub Actions macOS runner (gh at %LOCALAPPDATA%\Programs\gh\bin\gh.exe). Ask me before anything needs a real Mac, and flag the paid Apple Developer account (notarisation) before buying. Budgets and privacy rule as always."
 
 ## Phase 6 — Chromebook
 **Owner goal (2026-12-13):** "Can we also pencil in for chromebooks too?"
