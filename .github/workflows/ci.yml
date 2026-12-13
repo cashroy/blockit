@@ -50,13 +50,10 @@ jobs:
       - run: cargo build --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked
       - run: cargo test --workspace --locked
-      # The agent's mac dev modes must at least start and fail cleanly
-      # without a screen permission (no Screen Recording on CI runners).
+      # The agent binary starts (the agent loop itself needs a desktop
+      # session and permissions: tested by hand, tools/mac/MAC-TEST.md).
       - name: agent starts on macOS
-        run: |
-          set +e
-          ./target/debug/blockit-agent
-          test $? -eq 1
+        run: ./target/debug/blockit-agent --version
       # Per-frame cost of the change gate (synthetic frames, no screen).
       - name: gate per-frame cost
         run: cargo run --release --locked -p blockit-capture --example gate_bench

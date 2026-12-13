@@ -4,7 +4,8 @@
 //! backend is `blockit_capture::mac::SckCapture`.
 //!
 //! Built and unit-tested on CI (macOS runner); not yet run on a real Mac.
-//! The full agent loop (context source, watcher, service link) is S19.
+//! S19: the agent loop ([`watcher`]), the Accessibility context source
+//! ([`context`]) and the service link over a Unix socket ([`link`]).
 
 pub mod context;
 pub mod link;
@@ -12,3 +13,4 @@ pub mod ocr;
 pub mod overlay;
 pub mod tools;
 pub mod usage;
+pub mod watcher;

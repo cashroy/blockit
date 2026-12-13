@@ -33,6 +33,7 @@ use objc2_core_graphics::{
 };
 use objc2_foundation::{NSArray, NSDate, NSDefaultRunLoopMode, NSDictionary, NSNumber, NSString};
 use std::cell::RefCell;
+use std::time::Duration;
 
 /// Same tint as the Windows overlay (`#fff4f3`).
 const TINT: (f64, f64, f64) = (1.0, 0xf4 as f64 / 255.0, 0xf3 as f64 / 255.0);
@@ -357,6 +358,25 @@ impl MacOverlay {
             .setFrame_display(CGRect::new(CGPoint::new(x, y), c.size), true);
     }
 
+    /// Sleep up to `d` on the main thread while still answering AppKit
+    /// (S19 agent loop): wakes early for a click, then handles it.
+    pub fn wait(&mut self, d: Duration) {
+        let until = NSDate::dateWithTimeIntervalSinceNow(d.as_secs_f64());
+        // SAFETY: standard event loop step on the main thread.
+        let ev = unsafe {
+            self.app.nextEventMatchingMask_untilDate_inMode_dequeue(
+                NSEventMask::Any,
+                Some(&until),
+                NSDefaultRunLoopMode,
+                true,
+            )
+        };
+        if let Some(ev) = ev {
+            self.app.sendEvent(&ev);
+        }
+        self.pump();
+    }
+
     /// Handle pending AppKit events (button clicks, redraws). Non-blocking.
     fn pump(&mut self) {
         loop {
@@ -403,7 +423,7 @@ impl MacOverlay {
 }
 
 /// The frontmost app's pid (the one that gets keystrokes).
-fn front_pid() -> Option<i32> {
+pub fn front_pid() -> Option<i32> {
     let ws = objc2_app_kit::NSWorkspace::sharedWorkspace();
     ws.frontmostApplication().map(|a| a.processIdentifier())
 }

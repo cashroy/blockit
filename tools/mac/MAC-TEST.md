@@ -74,12 +74,25 @@ Also, while `--demo` is showing, take a screenshot (Cmd+Shift+3) and look at it 
    game or video while it runs. When it finishes, check whether the game or
    recording stuttered, and say so.
 
-## 6. What to send back
+## 6. Try it for real (everyday use, 10 minutes)
 
-Copy and paste **only the text** Terminal printed, for steps 4 and 5. Also send:
+The agent now runs on its own. It isn't installed, and it checks window titles, web addresses and the text apps expose. It doesn't scan the screen's pixels yet. This step checks that it stays out of the way.
+
+1. In Terminal, run:
+   ```
+   ./blockit-agent --verbose
+   ```
+2. Leave it running and use the Mac normally for about 10 minutes: Safari or Chrome, Mail, Finder, YouTube, a game. Every minute a `usage:` line shows its CPU and memory.
+3. A red card should **not** appear on ordinary pages. If one appears on something harmless, click **This is wrong** and note which app it was (the app only, not the page).
+4. Press Ctrl+C in Terminal to stop it.
+
+## 7. What to send back
+
+Copy and paste **only the text** Terminal printed, for steps 4, 5 and 6. Also send:
 - your Mac model and chip (Apple menu → About This Mac) and the macOS version;
 - whether the card showed and its buttons worked;
 - whether the card stayed out of your screenshot;
-- whether anything stuttered under load.
+- whether anything stuttered under load;
+- for step 6, whether a card ever showed on something harmless, and in which app.
 
 Never send screenshots or screen recordings, and nothing explicit. Only the text output.

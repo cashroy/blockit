@@ -48,7 +48,9 @@
 //!
 //! On macOS (S18) only the dev modes run: --capture-bench, --capture-check
 //! (ScreenCaptureKit), --ocr-file / --ocr-bench (Vision's fast recogniser,
-//! the default for the budget; --accurate = the accurate one) and --demo (AppKit overlay). The full agent loop is S19.
+//! the default for the budget; --accurate = the accurate one) and --demo (AppKit overlay).
+//! S19: with no dev flag it runs the agent ([`mac::watcher`]); `--managed`
+//! when launchd starts it, `--config FILE` standalone, `--version`.
 
 // The mac build has only the dev modes so far (S19 wires the agent loop).
 #![cfg_attr(target_os = "macos", allow(dead_code))]
@@ -408,11 +410,62 @@ fn main() {
         mac::tools::demo(flag("--show-in-capture").is_none(), after(i, 20) as u32, t);
         return;
     }
-    let _ = load_config(None);
+    if flag("--version").is_some() {
+        println!("blockit-agent {}", blockit_core::VERSION);
+        return;
+    }
+
+    // S19: the real agent (title, URL and accessibility text; screen
+    // scanning joins later). Config from the service unless a file is given.
+    let verbose = flag("--verbose").is_some();
+    let config_file = flag("--config")
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str);
+    let config = load_config(config_file);
+    let managed = flag("--managed").is_some();
+    let (config, link) = if config_file.is_some() {
+        (config, None)
+    } else {
+        let link = mac::link::Link::start();
+        let wait = Duration::from_secs(if managed { 10 } else { 3 });
+        let c = link.wait_config(wait).unwrap_or_else(|| {
+            eprintln!("blockit-agent: no config from the service yet; using defaults");
+            config
+        });
+        (c, Some(link))
+    };
+    if !mac::overlay::accessibility_trusted() {
+        eprintln!(
+            "blockit-agent: no Accessibility permission: titles and addresses can't be read (System Settings > Privacy & Security > Accessibility)"
+        );
+    }
     eprintln!(
-        "blockit-agent: on macOS only the dev modes work so far (--capture-bench, --capture-check, --ocr-file, --ocr-bench, --demo); the full agent is S19"
+        "blockit-agent {} watching (strictness {:?}, {})",
+        blockit_core::VERSION,
+        config.strictness,
+        if link.is_none() {
+            "standalone"
+        } else if managed {
+            "started by launchd"
+        } else {
+            "service link"
+        }
     );
-    std::process::exit(1);
+    let mut overlay = match mac::overlay::MacOverlay::new(true) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("blockit-agent: overlay unavailable: {e}");
+            std::process::exit(1);
+        }
+    };
+    let ctx = mac::context::MacContext::new();
+    let checker = blockit_detect::ContextChecker::builtin();
+    let mut agent = agent::Agent::new(ctx, checker, config, mac::usage::local_clock);
+    let svc = mac::watcher::Service {
+        link: link.as_ref(),
+        managed,
+    };
+    mac::watcher::run(&mut agent, &mut overlay, svc, verbose);
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
