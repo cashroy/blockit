@@ -23,6 +23,13 @@
 //!     Debug: shows IMG as a full screen (2× downscaled like the agent),
 //!     draws the image-like boxes (red) and the planned crops (blue). For
 //!     checking feed tiling on screens you're allowed to look at.
+//! blockit-eval run ... --dev [DIR]   |   blockit-eval dev [DIR] [model flags]
+//!     S16d: also (or only) the dev set: frames dev mode saved on this PC
+//!     when "This is wrong" was pressed (default %ProgramData%\blockit\dev,
+//!     admin terminal). They are all false blocks: FPR per app and per
+//!     signal. Gate: no frame the baseline let through blocks now
+//!     (`--save-baseline` records the current result as the baseline,
+//!     tools/eval/data/dev_baseline.json, local only).
 //! blockit-eval collect [--out DIR] [--every SECS] [--minutes N]
 //!     Saves a full-resolution screenshot every SECS (default 20) for N
 //!     minutes (default 30) while you use the PC normally (games, feeds,
@@ -34,6 +41,7 @@
 //! FPR ≤ 1 % at Standard, within the CPU/RAM budget.
 
 mod data;
+mod devset;
 mod screen;
 mod sweep;
 #[cfg(windows)]
@@ -249,7 +257,7 @@ impl Timing {
     }
 }
 
-fn record(r: &blockit_detect::image::ScanResult) -> Vec<CropRec> {
+pub(crate) fn record(r: &blockit_detect::image::ScanResult) -> Vec<CropRec> {
     r.crops
         .iter()
         .map(|c| CropRec {
@@ -261,7 +269,7 @@ fn record(r: &blockit_detect::image::ScanResult) -> Vec<CropRec> {
         .collect()
 }
 
-fn pct(x: f64) -> String {
+pub(crate) fn pct(x: f64) -> String {
     if x.is_nan() {
         "  n/a ".into()
     } else {
@@ -500,6 +508,9 @@ fn run(a: &Args) {
     } else {
         println!("full report (local, has file names): {}", out.display());
     }
+    if a.flag("--dev") {
+        pass &= dev_section(a, &mut p, &rec_t, &data);
+    }
     if provisional {
         println!(
             "GATE (provisional, Standard: FPR ≤ {}; recall not measured): {}",
@@ -514,6 +525,86 @@ fn run(a: &Args) {
             if pass { "PASS" } else { "FAIL" }
         );
     }
+    std::process::exit(if pass { 0 } else { 1 });
+}
+
+/// The `--dev` path: `--dev DIR` or the service's folder.
+fn dev_dir(a: &Args, pos: Option<&str>) -> PathBuf {
+    a.val("--dev")
+        .filter(|v| !v.starts_with("--"))
+        .or(pos)
+        .map_or_else(devset::default_dir, PathBuf::from)
+}
+
+/// Scan the dev set, print it, check it against the baseline. `true` = pass.
+fn dev_section(a: &Args, p: &mut Pipeline, rec_t: &Thresholds, data: &Path) -> bool {
+    let dir = dev_dir(a, None);
+    let Some(seal) = devset::seal() else {
+        eprintln!("blockit-eval: the dev set needs Windows (DPAPI)");
+        return false;
+    };
+    let dev = devset::load(&dir, seal.as_ref(), p, rec_t);
+    println!("dev set: {} ({} frames)", dir.display(), dev.len());
+    if dev.is_empty() {
+        println!(
+            "  nothing saved yet (turn on Settings → Developer mode, then press \"This is wrong\" on a wrong block)"
+        );
+        return true;
+    }
+    let now = devset::evaluate(&dev, None);
+    devset::print(&now);
+    let std = devset::evaluate(&dev, Some(Strictness::Standard));
+    println!(
+        "  at Standard for all: {} of {} blocked",
+        std.frames.blocked, std.frames.n
+    );
+    let base_path = data.join("dev_baseline.json");
+    if a.flag("--save-baseline") {
+        match devset::write_baseline(&base_path, &now) {
+            Ok(()) => println!("  baseline saved: {}", base_path.display()),
+            Err(e) => eprintln!("write {}: {e}", base_path.display()),
+        }
+        return true;
+    }
+    let base = devset::read_baseline(&base_path);
+    let bad = devset::regressions(&now, base.as_ref());
+    match &base {
+        None => println!("  no baseline yet (run once with --save-baseline before a change)"),
+        Some(b) => println!(
+            "  baseline: {} blocked, now {} ({} fixed, {} new)",
+            b.len(),
+            now.blocked.len(),
+            b.difference(&now.blocked).count(),
+            bad.len()
+        ),
+    }
+    for f in &bad {
+        println!("      newly blocked: {f}");
+    }
+    println!(
+        "DEV GATE (no frame newly blocked): {}",
+        if bad.is_empty() { "PASS" } else { "FAIL" }
+    );
+    bad.is_empty()
+}
+
+/// `dev [DIR]`: the dev set alone (fast loop while tuning).
+fn dev(a: &Args) {
+    let mut p = load_pipeline(a);
+    p.record = true;
+    let rec_t = Thresholds {
+        flag: RECORD_FLOOR,
+        ..Thresholds::for_strictness(Strictness::Strict)
+    };
+    let pos =
+        a.0.get(1)
+            .map(String::as_str)
+            .filter(|v| !v.starts_with("--"));
+    let mut b = Args(a.0.clone());
+    if let Some(d) = pos {
+        b.0.extend(["--dev".into(), d.into()]);
+    }
+    let pass = dev_section(&b, &mut p, &rec_t, &repo_root().join("tools/eval/data"));
     std::process::exit(if pass { 0 } else { 1 });
 }
 
@@ -899,9 +990,10 @@ fn main() {
         Some("collect") => collect(&a),
         Some("compare") => compare(&a),
         Some("blocks") => blocks(&a),
+        Some("dev") => dev(&a),
         _ => {
             eprintln!(
-                "usage: blockit-eval run|bench|collect|compare|blocks [options] (see tools/eval/README.md)"
+                "usage: blockit-eval run|dev|bench|collect|compare|blocks [options] (see tools/eval/README.md)"
             );
             std::process::exit(2);
         }

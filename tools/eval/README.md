@@ -107,6 +107,30 @@ target/release/blockit-eval.exe compare DIR/trials_fp32.json DIR/trials_int8.jso
 prints score drift and how many verdicts differ: the int8 check that works
 without positives.
 
+## Dev set (S16d): this PC's wrong blocks
+
+With **Settings → Developer mode** on (needs the settings password), every
+"This is wrong" saves that frame, sealed with this PC's DPAPI machine key, in
+`C:\ProgramData\blockit\dev` (admin-only, capped at 500 MB, oldest deleted
+first, "Delete all" on the same page). Frames are only saved for blocks you
+mark wrong, never for blocks you don't touch. Nothing leaves the PC; the eval
+decrypts them in memory and never writes them out.
+
+They are all false blocks, so they are extra negatives. From an
+**administrator** terminal on the same PC:
+
+```powershell
+target/release/blockit-eval.exe dev --int8 --save-baseline   # before a change: record what blocks now
+target/release/blockit-eval.exe dev --int8                   # after: FPR per app and per signal + DEV GATE
+target/release/blockit-eval.exe run --int8 --dev             # the normal gate and the dev gate together
+```
+
+`--dev DIR` / `dev DIR` reads another folder. **DEV GATE** fails if any frame
+the baseline let through blocks now (`data/dev_baseline.json`, local, file
+names only). A threshold or model change ships only if both `run` and the dev
+gate pass. Frames that blocked on text, a title or a site show in "by signal"
+but can't be fixed by pixel changes.
+
 ## 4. int8 (smaller RAM)
 
 ```powershell
