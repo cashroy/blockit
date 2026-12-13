@@ -58,7 +58,7 @@ desktop showing (a web page with text, or Finder). Nothing explicit needed.
 | `./blockit-agent --capture-check` | A small box flashes. Last line should say PASS. | a few seconds |
 | `./blockit-agent --capture-bench 30` | Captures the screen quietly, then prints timings. | 30 s |
 | `./blockit-agent --ocr-bench 30` | Reads the text on screen, then prints counts and timings. It never prints the text itself. | 30 s |
-| `./blockit-agent --demo 20` | After 2 s the red **block it.** card covers the window in front (Terminal), with a blurred box in the top-left corner, for 20 s. Its buttons only print a line in this test: click them and check a line appears afterwards. | 22 s |
+| `./blockit-agent --demo 20` | After 2 s the red **block it.** card covers the window in front (Terminal), with a blurred box in the top-left corner, for 20 s. Click **This is wrong**: a line should appear in Terminal afterwards. **Close** really closes the window underneath (with Accessibility on, that's the Terminal window), so try it last, then reopen Terminal. | 22 s |
 
 Also, while `--demo` is showing, take a screenshot (Cmd+Shift+3) and look at it yourself. The card should **not** appear in it. That is on purpose, so screen capture and OBS don't record the card. Don't send the screenshot.
 
