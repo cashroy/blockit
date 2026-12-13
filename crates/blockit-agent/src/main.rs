@@ -45,9 +45,18 @@
 //!                                               counts, timings, CPU, RAM
 //!   blockit-agent --capture-check               flash a small overlay box and
 //!                                               check DXGI can't see it
+//!
+//! On macOS (S18) only the dev modes run: --capture-bench, --capture-check
+//! (ScreenCaptureKit), --ocr-file / --ocr-bench (Vision; --fast = the fast
+//! recogniser) and --demo (AppKit overlay). The full agent loop is S19.
+
+// The mac build has only the dev modes so far (S19 wires the agent loop).
+#![cfg_attr(target_os = "macos", allow(dead_code))]
 
 mod agent;
 mod game;
+#[cfg(target_os = "macos")]
+mod mac;
 mod recall;
 #[cfg(windows)]
 mod win;
@@ -345,9 +354,68 @@ fn main() {
     win::watcher::run(&mut agent, &mut overlay, px.as_ref(), svc, verbose);
 }
 
-#[cfg(not(windows))]
+/// S18: macOS dev modes (capture, OCR, overlay). The full agent loop
+/// (context source, scan thread, service link) is S19.
+#[cfg(target_os = "macos")]
+fn main() {
+    use std::time::Duration;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let flag = |f: &str| args.iter().position(|a| a == f);
+    let num = |f: &str, d: f64| {
+        flag(f)
+            .and_then(|i| args.get(i + 1))
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(d)
+    };
+    let after = |i: usize, d: u64| args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(d);
+    let fast = flag("--fast").is_some();
+
+    if let Some(i) = flag("--capture-bench") {
+        mac::tools::capture_bench(
+            after(i, 60),
+            Duration::from_millis(num("--interval", 500.0) as u64),
+            num("--max-width", 1024.0) as u32,
+        );
+        return;
+    }
+    if let Some(i) = flag("--ocr-file") {
+        let Some(path) = args.get(i + 1) else {
+            eprintln!("usage: blockit-agent --ocr-file IMG [--scale F] [--fast]");
+            std::process::exit(2);
+        };
+        mac::ocr::ocr_file(path, num("--scale", 1.0) as f32, fast);
+        return;
+    }
+    if let Some(i) = flag("--ocr-bench") {
+        mac::ocr::bench(after(i, 60), num("--max-width", 1920.0) as u32, fast);
+        return;
+    }
+    if flag("--capture-check").is_some() {
+        std::process::exit(if mac::tools::capture_check() { 0 } else { 1 });
+    }
+    if let Some(i) = flag("--demo") {
+        let mut t = agent::card_text(blockit_core::event::Category::AdultDomain, true);
+        let content = blockit_core::config::Content {
+            verses: flag("--verses").is_some(),
+            ..Default::default()
+        };
+        let mut p = blockit_core::quotes::Picker::new();
+        t.quote = (0..40)
+            .filter_map(|i| p.pick(&content, blockit_core::quotes::seed() ^ i))
+            .find(|q| !content.verses || q.attribution.contains(':'));
+        mac::tools::demo(flag("--show-in-capture").is_none(), after(i, 20) as u32, t);
+        return;
+    }
+    let _ = load_config(None);
+    eprintln!(
+        "blockit-agent: on macOS only the dev modes work so far (--capture-bench, --capture-check, --ocr-file, --ocr-bench, --demo); the full agent is S19"
+    );
+    std::process::exit(1);
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn main() {
     let _ = load_config(None);
-    eprintln!("blockit-agent: only Windows is supported so far (macOS: S18)");
+    eprintln!("blockit-agent: only Windows and macOS are supported");
     std::process::exit(1);
 }

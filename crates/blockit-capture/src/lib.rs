@@ -8,9 +8,14 @@
 //!   regions and says whether the pixel classifier needs to run.
 //! - [`Scanner`]: polls every monitor and runs each frame through its gate.
 //!
-//! A ScreenCaptureKit backend is planned for macOS (S18).
+//! - [`mac::SckCapture`] (macOS 14+): ScreenCaptureKit, one stream per
+//!   display, scaled to the thumbnail size on the GPU.
+//! - [`quartz`]: pure macOS coordinate helpers (tested on every platform).
 
 pub mod gate;
+#[cfg(target_os = "macos")]
+pub mod mac;
+pub mod quartz;
 #[cfg(windows)]
 pub mod win;
 

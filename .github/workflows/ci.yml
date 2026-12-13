@@ -1,0 +1,54 @@
+# Build and test on Windows and macOS (S18). Free: the repo is public.
+# Tests here need no screen, no models and no onnxruntime: anything that
+# captures, draws or loads a model is a dev mode run by hand, not a test.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --workspace --locked
+      - run: cargo clippy --workspace --all-targets --locked
+      - run: cargo test --workspace --locked
+
+  macos:
+    # Apple silicon, macOS 14+ (the ScreenCaptureKit minimum we target).
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --workspace --locked
+      - run: cargo clippy --workspace --all-targets --locked
+      - run: cargo test --workspace --locked
+      # The agent's mac dev modes must at least start and fail cleanly
+      # without a screen permission (no Screen Recording on CI runners).
+      - name: agent starts on macOS
+        run: |
+          set +e
+          ./target/debug/blockit-agent
+          test $? -eq 1

@@ -161,6 +161,31 @@ impl WordBoxes {
     }
 }
 
+/// The whitespace-separated words of an OCR line with their ranges in UTF-16
+/// code units (`location`, `length`), as macOS Vision's
+/// `boundingBoxForRange:` wants them (S18). Windows OCR gives word boxes
+/// directly, so only the macOS backend uses this.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn utf16_words(line: &str) -> Vec<(&str, usize, usize)> {
+    let mut out = Vec::new();
+    let mut at = 0usize; // UTF-16 offset of the current char
+    let mut start: Option<(usize, usize)> = None; // (byte, utf16) of the word
+    for (b, c) in line.char_indices() {
+        if c.is_whitespace() {
+            if let Some((sb, su)) = start.take() {
+                out.push((&line[sb..b], su, at - su));
+            }
+        } else if start.is_none() {
+            start = Some((b, at));
+        }
+        at += c.len_utf16();
+    }
+    if let Some((sb, su)) = start {
+        out.push((&line[sb..], su, at - su));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,5 +258,15 @@ mod tests {
         let mut b = WordBoxes::default();
         b.set(A, (0..100).map(|i| r(0, i * 20, 30, 10)).collect());
         assert_eq!(b.iter().count(), MAX_BOXES);
+    }
+
+    #[test]
+    fn utf16_word_ranges() {
+        assert_eq!(
+            utf16_words("  hello  wide\u{1F600}x end "),
+            vec![("hello", 2, 5), ("wide\u{1F600}x", 9, 7), ("end", 17, 3)]
+        );
+        assert!(utf16_words(" \t ").is_empty());
+        assert_eq!(utf16_words("é"), vec![("é", 0, 1)]);
     }
 }
