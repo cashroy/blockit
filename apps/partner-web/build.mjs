@@ -190,9 +190,15 @@ writeFileSync(path.join(dist, '_headers'), `/*
 
 /app/*
   Cache-Control: no-cache
+
+/chunks/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/splash/*
+  Cache-Control: public, max-age=604800
 `);
 
-const shell = ['/', '/app/', '/app.js', '/landing.js', '/app.css', '/theme.css', '/manifest.webmanifest',
+const shell = ['/', '/app/', '/privacy.html', '/app.js', '/landing.js', '/app.css', '/theme.css', '/manifest.webmanifest',
   '/icons/icon.svg', '/icons/icon-180.png', '/icons/icon-192.png', '/icons/icon-512.png',
   // Shared chunks the pages import (and jsQR, so scanning works offline too).
   ...readdirSync(path.join(dist, 'chunks')).map((f) => `/chunks/${f}`)];

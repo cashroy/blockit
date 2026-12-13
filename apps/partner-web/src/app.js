@@ -13,6 +13,7 @@ import { codeFromText, pairLink, qrSvg } from './qr.js';
 import { canScan, scanQr } from './scan.js';
 import { lockPrefs, setLockPrefs, createLockTimer, isPin, weakPin, PIN_DIGITS, cachedMethods, cacheMethods } from './lock.js';
 import { pinLocal } from './pinlocal.js';
+import { TABS, ICONS, routeInfo, navDirection, pushVisit, pullToRefresh, edgeSwipeBack, standalone, tick } from './shell.js';
 
 const localPin = pinLocal();
 
@@ -32,7 +33,13 @@ const lockTimer = createLockTimer();
 
 function nav() {
   const queued = api.queue.items().length;
+  const info = routeInfo(location.hash);
+  const back = session && info.depth > 0
+    ? h('button', { type: 'button', class: 'back', 'aria-label': 'Back', onclick: () => { tick(); goBack(); } })
+    : null;
+  if (back) back.innerHTML = `${ICONS.back}<span>Back</span>`;
   return h('header', { class: 'top' },
+    back,
     h('a', { href: '#/', class: 'wordmark', 'aria-label': 'block it. home' }, brand()),
     session ? h('nav', {},
       h('a', { href: '#/' }, 'People'),
@@ -41,10 +48,78 @@ function nav() {
     queued ? h('span', { class: 'tag queued', title: 'Sent when you are back online' }, `${queued} waiting`) : null);
 }
 
+// S17b: the bottom tab bar (phones; wide screens keep the header links).
+function tabBar(info) {
+  return h('nav', { class: 'tabbar', 'aria-label': 'Main' }, TABS.map((t) => {
+    const a = h('a', {
+      href: t.hash, class: 'tab', 'aria-current': info.tab === t.id ? 'page' : null,
+      onclick: (e) => {
+        tick();
+        // Tapping the tab you're on: back to its top (or its first screen).
+        if (info.tab === t.id) {
+          e.preventDefault();
+          if (info.depth > 0) go(t.hash);
+          else window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      },
+    });
+    a.innerHTML = ICONS[t.id];
+    a.append(h('span', {}, t.label));
+    return a;
+  }));
+}
+
+// S17b: screen changes. `shownHash` is the screen on show; the first page()
+// for a new hash slides it in (direction from the visit stack) and restores
+// its scroll if we came back to it. Redraws of the same screen keep their
+// place and don't animate.
+let shownHash = null;
+let enterDir = 'tab';
+let loadTimer = null;
+const visits = [];
+const scrollMemo = new Map();
+const hashNow = () => location.hash || '#/';
+const view = () => root.querySelector('main.view');
+
+function goBack() {
+  if (visits.length >= 2) history.back();
+  else {
+    const info = routeInfo(location.hash);
+    location.replace(info.path === 'd' ? '#/' : (TABS.find((t) => t.id === info.tab)?.hash ?? '#/'));
+  }
+}
+
 function page(...kids) {
   if (locked && session) return; // a page that finished loading after the lock came up
-  root.replaceChildren(nav(), h('main', { class: 'wrap' }, ...kids));
-  window.scrollTo(0, 0);
+  clearTimeout(loadTimer);
+  const hash = hashNow();
+  const info = routeInfo(hash);
+  const fresh = hash !== shownHash;
+  const main = h('main', { class: 'wrap view' }, ...kids);
+  const withTabs = !!session && info.tabs;
+  document.body.classList.toggle('tabs', withTabs);
+  root.replaceChildren(nav(), main, withTabs ? tabBar(info) : '');
+  if (!fresh) return;
+  shownHash = hash;
+  main.classList.add(`enter-${enterDir}`);
+  main.addEventListener('animationend', () => main.classList.remove(`enter-${enterDir}`), { once: true });
+  window.scrollTo(0, enterDir === 'back' ? (scrollMemo.get(hash) ?? 0) : 0);
+}
+
+// "Loading…" without a blank flash: moving to a new screen keeps the old
+// one (dimmed, not tappable) for a moment; a redraw of the same screen
+// keeps what's there. Only a slow load shows the spinner.
+function loading() {
+  if (locked && session) return;
+  const hash = hashNow();
+  const cur = view();
+  if (cur && hash === shownHash) return;
+  const spin = () => page(h('div', { class: 'spinner', role: 'status', 'aria-label': 'Loading' }, h('span', { class: 'ptr-dot' })));
+  if (!cur) return spin();
+  cur.classList.add('leaving');
+  cur.inert = true;
+  clearTimeout(loadTimer);
+  loadTimer = setTimeout(() => { if (hashNow() === hash && view()?.classList.contains('leaving')) spin(); }, 350);
 }
 
 function route() {
@@ -336,7 +411,7 @@ const onHome = () => /^(#\/?)?$/.test(location.hash);
 async function homePage() {
   const cached = cachedHome();
   if (cached) drawHome(cached);
-  else page(h('p', { class: 'muted' }, 'Loading…'));
+  else loading();
   let fresh;
   try {
     const [people, notes] = await Promise.all([api.myPeople(session.user.id), api.notices()]);
@@ -438,7 +513,7 @@ async function pairPage(prefill = null) {
 
 // Parent: invite another parent to co-manage Parent-mode devices.
 async function invitePage() {
-  page(h('p', { class: 'muted' }, 'Loading…'));
+  loading();
   let pairs = [];
   try {
     pairs = (await api.myDevices(session.user.id)).filter((p) => p.device.mode === 'parent' && p.role === 'parent');
@@ -488,7 +563,7 @@ const MINUTES = [15, 30, 60, 120, 240];
 const minLabel = (m) => (m < 60 ? `${m} min` : `${m / 60} h`);
 
 async function devicePage(id) {
-  page(h('p', { class: 'muted' }, 'Loading…'));
+  loading();
   let pair;
   try {
     pair = (await api.myDevices(session.user.id)).find((p) => p.device_id === id);
@@ -768,7 +843,7 @@ async function renderDevicePartners(el, pair, w) {
 
 // S15b: a person: their devices, quotes, verse picks, built-in pack choice.
 async function personPage(id) {
-  page(h('p', { class: 'muted' }, 'Loading…'));
+  loading();
   let person;
   try {
     person = (await api.myPeople(session.user.id)).find((x) => x.id === id);
@@ -891,7 +966,7 @@ function renderMe(el, person, w) {
 // -------------------------------------------------------------- account
 
 async function accountPage() {
-  page(h('p', { class: 'muted' }, 'Loading…'));
+  loading();
   let keys = [];
   let myName = '';
   try {
@@ -1032,7 +1107,7 @@ async function lockPage() {
   if (lockDrawnFor === uid && root.querySelector('[data-lock]')) return; // keep what's typed
   const cached = cachedMethods(localStorage, uid);
   if (cached) drawLock(cached);
-  else root.replaceChildren(splash());
+  else { document.body.classList.remove('tabs'); shownHash = null; root.replaceChildren(splash()); }
   let fresh = null;
   try {
     const [keys, digits] = await Promise.all([api.listPasskeys(), api.appPinDigits()]);
@@ -1081,6 +1156,9 @@ function unlockNow() {
 }
 
 function lockShell(...kids) {
+  document.body.classList.remove('tabs');
+  shownHash = null;
+  enterDir = 'tab';
   root.replaceChildren(h('header', { class: 'top' }, h('span', { class: 'wordmark' }, brand())),
     h('main', { class: 'wrap', 'data-lock': '' }, ...kids));
 }
@@ -1180,7 +1258,7 @@ function lockNow() {
 
 // First sign-in on this phone: offer the app lock and notifications.
 async function lockSetupPage() {
-  page(h('p', { class: 'muted' }, 'Loading…'));
+  loading();
   let keys = [];
   let pin = 0;
   try {
@@ -1409,10 +1487,29 @@ async function boot() {
   const { data } = await api.sb.auth.getSession();
   if (hint && data.session?.user?.id !== hint.id) { locked = false; lockDrawnFor = null; }
   session = data.session;
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+  visits.push(hashNow());
   window.addEventListener('hashchange', () => {
     if (!location.hash.startsWith('#/d/')) { channel?.unsubscribe(); channel = null; }
+    const to = hashNow();
+    if (shownHash && shownHash !== to) scrollMemo.set(shownHash, window.scrollY);
+    enterDir = navDirection(visits, shownHash, to);
+    pushVisit(visits, to, enterDir);
     route();
   });
+  // S17b: pull to refresh on screens that show live data, and the iOS edge
+  // swipe back in the installed app.
+  pullToRefresh({
+    enabled: () => !!session && !locked && !recovering && ['', 'p', 'd', 'account'].includes(routeInfo(location.hash).path),
+    onRefresh: () => { flush(); return route(); },
+  });
+  edgeSwipeBack({
+    enabled: () => standalone() && !!session && !locked && routeInfo(location.hash).depth > 0,
+    view,
+    onBack: () => { enterDir = 'back'; goBack(); },
+  });
+  // iOS only shows :active (tap feedback) with a touch listener present.
+  document.addEventListener('touchstart', () => {}, { passive: true });
   const flush = () => api.queue.flush((item, e) => toast(`"${item.label}" was refused: ${friendly(e)}`, 'alert'))
     .then((n) => { if (n) { toast(`Sent ${n} saved action${n === 1 ? '' : 's'}.`); route(); } });
   window.addEventListener('online', () => { flush(); route(); });

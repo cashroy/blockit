@@ -28,6 +28,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S16 Own small model → pretrained checker** (2026-12-06): own models lost the recall proxy without explicit data; **OpenNSFW2 veto after v1's cascade** ships: Standard FPR 0.45% → 0.14%, apps 0.21% → 0.10%, smoke 15/20 kept.
 - ☑ **S16b Word blur + escape hatch** (2026-12-06): a few explicit words get small boxes instead of a block, hidden while the screen moves; every card has "Get me out" + Ctrl+Alt+Backspace + "This is wrong"; explicit sites remembered per session.
 - ☑ **S16c App redesign** (2026-12-13): 11 flat tabs → 5 (Home, Blocking, People, Block card, Settings) with rarely used parts one level down; same gates; RAM as S9.
+- ☑ **S17b Web app feels native** (2026-12-13): bottom tab bar, slide transitions without reloads, pull-to-refresh, edge-swipe back, no zoom/selection glitches, bottom sheets, richer manifest; lock and push unchanged.
 
 ## Still open from S0–S16c (read this; details in HISTORY)
 **Rules + conventions**
@@ -101,6 +102,11 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - Tray (S17) must use the app's words: "Open block it.", "Pause…", "I'm struggling", "Quit" (ARCHITECTURE "Settings app", Layout).
 - UI test without the service: `target\s16ctest\fake.js` + `bundle.py` (git-ignored) inline the UI with a fake `__TAURI__` (password `test`) into one file for the browser pane.
 
+**After S17b (web app feels native)**
+- Not yet tried on a real phone or as an installed app (headless Chrome at phone sizes only): check tab bar, swipe back (iOS standalone only), pull-to-refresh and the lock on the owner's iPhone.
+- No dark theme: the cashroy look is white, so the app says `color-scheme: light`; ask the owner if they want one.
+- Splash/icons are still the red-dot placeholder until the owner's icon.
+
 **After S16b (word blur)**
 - Installed: **0.1.6** (`target\s16btest\upgrade016.ps1`, git-ignored; each upgrade needs "Allow an update" on the app's Settings → Uninstall or update first, else msiexec exits 1602). 0.1.6 cut false image blocks (unconfirmed flags need checker ≥ 0.3, OBS-type apps never pixel-blocked; apps FPR 0.10% → 0.04%) and fixed the shortcut (waits for the keys to be let go). Owner confirmed on 0.1.5: box on the word, no flashing, "Get me out", "This is wrong". **Not yet confirmed by the owner on 0.1.6:** fewer false blocks in games/Claude/OBS/YouTube, Ctrl+Alt+Backspace every time, the shortcut over a full-screen game, Parent mode.
 - Parent mode "This is wrong" only reaches the local service log (see "Unblock requests" under After S14b).
@@ -125,8 +131,6 @@ All done (S12–S14b, see Done above).
 - ☐ **S17 Release** (only when you say so): make repo public, SignPath signing, auto-update, link from cashroy.github.io, docs.
   > _Prompt:_ "block it S17: read CLAUDE.md, docs/ROADMAP.md (Still open incl. After S16, After S16b and After S16c) and docs/ARCHITECTURE.md (Processes, App, Word blur). git pull first. Build the tray icon (owner request below) first; do the release steps (public repo, licence, SignPath, auto-update, links) only after I say so in this session, asking me before each. Bump the version, build the MSI and upgrade this PC in one UAC run (then have me try Ctrl+Alt+Backspace and "Get me out" over a full-screen game, see After S16b); measure the tray's and agent's CPU/RAM idle, while gaming and while streaming. Budgets and privacy rule as always."
   > **Owner request (2026-12-04): a tray icon, especially when the window is closed.** Today the app has no tray and closing the window ends it (ARCHITECTURE "App"). Build: a small tray process in the user session, started at sign-in (the service runs in session 0 and can't own a tray); the red-dot placeholder icon showing the state (protected / paused / offline); menu: Open block it., Pause (asks for the password), I'm struggling, Quit tray (protection keeps running); closing the window hides it to the tray and destroys the WebView so RAM stays low. Budgets: measure the tray's idle CPU and RAM (target a few MB, no WebView), fine while gaming and streaming. Update ARCHITECTURE when built.
-- ☐ **S17b Web app feels native** (owner goal 2026-12-13: "I wanna make sure that the web app feels like an actual app as much as possible").
-  > _Prompt:_ "block it S17b: read CLAUDE.md, docs/ROADMAP.md (Still open) and docs/ARCHITECTURE.md (partner web). git pull first. Make `apps/partner-web` feel like a real phone app, not a website. Check what already exists first (`public/`, `src/sw.js`, the PWA manifest) and build on it. Installable PWA: manifest, proper icons (red-dot placeholder until the owner's icon), splash screens, `display: standalone`, no browser chrome. Safe areas (`env(safe-area-inset-*)`, `viewport-fit=cover`) and an iOS status-bar style. App-like navigation: bottom tab bar, no page reloads, no white flash at start, transitions, haptic-like feedback (`navigator.vibrate` where supported, pressed states), pull-to-refresh where it fits. Offline shell through the service worker, fast first load. Keep the Face ID / PIN lock exactly as it is. Test at iPhone (390x844, 430x932) and Android (360x800, 412x915) sizes in the browser pane, light and dark. design/theme.css look, free tiers only (Cloudflare Pages), privacy rule as always."
 
 ## Phase 5 — macOS
 **Owner goal (2026-12-13): a Mac version of block it.** with the same features and budgets as Windows. Constraints:

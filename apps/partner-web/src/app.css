@@ -181,3 +181,101 @@ main.wrap > .card ul { padding-left: 20px; }
 .pencil:hover, .pencil:focus-visible { color: var(--red, #e10600); }
 .rename { display: inline-flex; gap: 8px; align-items: center; flex: 1 1 220px; }
 .rename-input { flex: 1; min-width: 0; font: inherit; padding: 8px 14px; border: 1.5px solid var(--ink, #0b0b0b); border-radius: 999px; }
+
+/* ---------- S17b: feels like a phone app ---------- */
+:root { color-scheme: light; }
+html { background: var(--paper); overscroll-behavior-y: contain; }
+/* No double-tap zoom, no grey tap flash, no long-press menus or text
+   selection on the UI itself (inputs and codes you copy still select). */
+* { touch-action: manipulation; }
+body { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+input, textarea, select, [contenteditable], .secret, .selectable { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+.secret { -webkit-user-select: all; user-select: all; }
+img, svg { -webkit-user-drag: none; }
+input[type=text], input[type=email], input[type=password], input[type=search], input[type=number], input[type=tel], textarea, select, .rename-input { font-size: max(16px, 1em); }
+
+/* Notch / home bar / landscape sides. */
+.wrap { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+header.top { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right));
+  flex-wrap: nowrap; background: rgba(255, 255, 255, .92); -webkit-backdrop-filter: saturate(1.6) blur(14px); backdrop-filter: saturate(1.6) blur(14px); }
+header.top .wordmark { white-space: nowrap; }
+
+/* Back button on deeper screens. */
+.back { display: inline-flex; align-items: center; gap: 2px; margin: -6px 0 -6px -8px; padding: 6px 10px 6px 4px; min-height: 44px; border: 0; border-radius: 999px;
+  background: none; color: var(--red); font: inherit; font-weight: 800; font-size: 17px; cursor: pointer; }
+.back svg { width: 24px; height: 24px; stroke-width: 2.4; }
+.back:active { opacity: .5; }
+.back + .wordmark { font-size: 20px !important; }
+
+/* Bottom tab bar. */
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; justify-content: space-around;
+  padding: 4px max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  background: rgba(255, 255, 255, .92); -webkit-backdrop-filter: saturate(1.6) blur(14px); backdrop-filter: saturate(1.6) blur(14px);
+  border-top: 1.5px solid var(--line); transition: transform .25s var(--ease); }
+.tab { flex: 1 1 0; max-width: 140px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-height: 52px;
+  color: var(--soft); text-decoration: none; font-size: 11px; font-weight: 800; letter-spacing: .02em; border-radius: 14px; }
+.tab svg { width: 26px; height: 26px; transition: transform .2s var(--ease); }
+.tab[aria-current="page"] { color: var(--red); }
+.tab[aria-current="page"] svg { stroke-width: 2.4; }
+.tab:active svg { transform: scale(.86); }
+body.tabs { padding-bottom: 0; }
+body.tabs main.wrap { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+body.tabs .toast { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+/* The keyboard is up: the bar gets out of the way. */
+body.tabs:has(:is(input, textarea, select):focus) .tabbar { transform: translateY(110%); }
+@media (max-width: 899px) { body.tabs header.top nav { display: none; } }
+@media (min-width: 900px) {
+  .tabbar { display: none; }
+  body.tabs main.wrap { padding-bottom: 64px; }
+  body.tabs .toast { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* Screen changes: push from the right, back from the left, tabs fade.
+   (fill-mode backwards: no transform is left on the screen afterwards.) */
+main.view.enter-forward { animation: view-fwd .34s var(--ease) backwards; }
+main.view.enter-back { animation: view-back .34s var(--ease) backwards; }
+main.view.enter-tab { animation: view-tab .26s var(--ease) backwards; }
+main.view.leaving { opacity: .5; transition: opacity .2s .08s; pointer-events: none; }
+@keyframes view-fwd { from { opacity: 0; transform: translateX(36px); } }
+@keyframes view-back { from { opacity: 0; transform: translateX(-36px); } }
+@keyframes view-tab { from { opacity: 0; transform: translateY(6px); } }
+.spinner { display: grid; place-items: center; min-height: 40vh; }
+.spinner .ptr-dot { animation: dot-pulse .9s ease-in-out infinite; }
+@keyframes dot-pulse { 50% { transform: scale(.55); opacity: .5; } }
+
+/* Pull to refresh: a red dot drops in under the header. */
+.ptr { position: fixed; z-index: 15; left: 50%; top: calc(64px + env(safe-area-inset-top)); width: 40px; height: 40px; display: grid; place-items: center;
+  border-radius: 50%; background: var(--paper); border: 1.5px solid var(--line); box-shadow: 0 4px 14px rgba(11, 11, 11, .12);
+  opacity: 0; transform: translate(-50%, -56px); pointer-events: none; }
+.ptr-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--red); transition: transform .2s var(--ease); }
+.ptr.ready .ptr-dot { transform: scale(1.3); }
+.ptr.spin .ptr-dot { animation: dot-pulse .8s ease-in-out infinite; }
+
+/* Instant tap feedback (and no hover colours stuck on after a tap). */
+@media (hover: none) {
+  .btn:hover { background: var(--paper); color: var(--ink); }
+  .btn.primary:hover { background: var(--red); border-color: var(--red); color: var(--paper); }
+  .btn.ink:hover { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+  .btn.danger:hover { background: var(--paper); color: var(--red); }
+  a.panel:hover { transform: none; border-color: var(--ink); }
+  header.top nav a:hover { color: inherit; }
+}
+.btn:active { transform: scale(.96); transition-duration: .05s; }
+.btn:not(.primary):not(.ink):not(.danger):active { background: var(--ink); color: var(--paper); }
+.btn.primary:active { background: var(--red-deep); border-color: var(--red-deep); }
+.btn.ink:active, .btn.danger:active { opacity: .8; }
+.pill:active, .pencil:active, .toast-close:active { transform: scale(.94); }
+button.link:active, .device-link:active, .person-head:active, a.panel:active { opacity: .5; }
+.pill, .btn, .pencil, .device-link, .person-head { transition-property: background, color, border-color, transform, opacity; }
+
+/* Dialogs rise from the bottom on phones, like a sheet. */
+.dialog-back { animation: fade-in .2s ease both; }
+.dialog { animation: sheet-in .3s var(--ease) both; }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes sheet-in { from { opacity: 0; transform: translateY(24px); } }
+@media (max-width: 560px) {
+  .dialog-back { place-items: end center; padding: 12px max(12px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+  .dialog { width: 100%; border-radius: 24px; }
+  .dialog .row { flex-wrap: nowrap; }
+  .dialog .row .btn { flex: 1; }
+}
