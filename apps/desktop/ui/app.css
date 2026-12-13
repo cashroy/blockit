@@ -248,3 +248,16 @@ h4 { margin: 6px 0 0; font-size: 15px; font-weight: 800; letter-spacing: .02em; 
 .linkrow:hover .go { transform: translateX(4px); }
 .linkrow:hover strong { color: var(--red); }
 .bars.small { height: 56px; gap: 4px; }
+
+/* ---------- S16d storage: dev frame list ---------- */
+.tag { flex: none; }
+.devframe { display: flex; align-items: center; gap: 14px; }
+.devframe + .devframe { padding-top: 12px; border-top: 1px solid var(--line); }
+.devframe .text { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.devframe .text strong { font-weight: 800; overflow-wrap: anywhere; }
+.devframe .text span { color: var(--soft); font-size: 14px; }
+.devthumb { flex: none; width: 160px; height: 90px; object-fit: cover; border-radius: 10px; border: var(--border); cursor: pointer; clip-path: inset(0 round 10px); }
+.devthumb.blur { filter: blur(14px); }
+.devthumb.none { display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--soft); cursor: default; }
+.keep { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; color: var(--soft); line-height: 1.45; cursor: pointer; }
+.keep input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--red); }

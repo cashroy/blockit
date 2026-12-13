@@ -18,6 +18,8 @@ mod content;
 #[cfg(windows)]
 mod link;
 #[cfg(windows)]
+mod storage;
+#[cfg(windows)]
 mod update;
 
 #[cfg(windows)]
@@ -115,7 +117,7 @@ fn launched_for_pause() -> bool {
 /// itself) has run.
 #[cfg(windows)]
 #[tauri::command]
-fn run_uninstaller(app: tauri::AppHandle) -> Result<(), String> {
+fn run_uninstaller(app: tauri::AppHandle, keep_stats: Option<bool>) -> Result<(), String> {
     use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED};
     use windows::Win32::UI::Shell::{
         SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
@@ -133,7 +135,9 @@ fn run_uninstaller(app: tauri::AppHandle) -> Result<(), String> {
     // Not the app's own working folder (the Start menu entry starts it in
     // the install folder): msiexec holding it open left it behind, empty.
     let dir = HSTRING::from(system32.as_os_str());
-    let params = HSTRING::from(format!("/x {code} /passive /norestart"));
+    // S16d: "Keep my stats" keeps stats.json and recall.json (msica).
+    let keep = if keep_stats == Some(true) { " KEEPSTATS=1" } else { "" };
+    let params = HSTRING::from(format!("/x {code} /passive /norestart{keep}"));
     let verb = HSTRING::from("runas");
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -165,6 +169,9 @@ fn run_uninstaller(app: tauri::AppHandle) -> Result<(), String> {
 
 #[cfg(windows)]
 fn main() {
+    // S16d: the Storage page asked to clear the window's cache (in use
+    // while the window was open).
+    storage::clear_pending();
     // S17: opening the app undoes the tray's "Quit" and brings it back.
     if !launched_for_uninstall()
         && let Some(dir) = std::env::current_exe()
@@ -193,6 +200,8 @@ fn main() {
             content::suggested_verses,
             content::quote_pack,
             content::verse_text,
+            storage::local_storage,
+            storage::clear_local_store,
             update::update_check,
             update::update_open
         ])

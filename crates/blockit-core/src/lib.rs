@@ -29,6 +29,7 @@ pub mod quotes;
 #[cfg(unix)]
 pub mod sock;
 pub mod stats;
+pub mod storage;
 #[cfg(windows)]
 pub mod tray;
 

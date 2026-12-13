@@ -189,7 +189,7 @@
                   Execute="commit" Impersonate="no" Return="ignore" />
     <SetProperty Id="BlockitGate" Value="[INSTALLFOLDER]|[UPGRADINGPRODUCTCODE]"
                  Before="BlockitGate" Sequence="execute" Condition="REMOVE" />
-    <SetProperty Id="BlockitPurge" Value="[DATAFOLDER]"
+    <SetProperty Id="BlockitPurge" Value="[DATAFOLDER]|[KEEPSTATS]"
                  Before="BlockitPurge" Sequence="execute" Condition="REMOVE AND NOT UPGRADINGPRODUCTCODE" />
     <InstallExecuteSequence>
       <Custom Action="BlockitGate" After="InstallInitialize" Condition="REMOVE" />

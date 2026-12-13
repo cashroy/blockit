@@ -42,6 +42,7 @@ pub fn load(
     let store = DevStore::new(dir.to_path_buf());
     let mut out = Vec::new();
     let mut bad = 0;
+    let mut numbers = 0;
     for (path, _) in store.list() {
         let file = path
             .file_name()
@@ -59,6 +60,11 @@ pub fn load(
                 continue;
             }
         };
+        // Strong blocks are saved without pixels (S16d safety rule).
+        if !meta.has_pixels() {
+            numbers += 1;
+            continue;
+        }
         let bgra = to_bgra(&bgr);
         let view = ImageView {
             width: meta.width,
@@ -85,6 +91,9 @@ pub fn load(
             scans: vec![rec],
         };
         out.push(DevTrial { file, meta, trial });
+    }
+    if numbers > 0 {
+        eprintln!("{numbers} dev records are numbers only (strong blocks keep no pixels); not scanned");
     }
     if bad > 0 {
         eprintln!(

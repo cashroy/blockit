@@ -996,6 +996,17 @@ fn ui_request(ctx: &Ctx, conn: &mut UiConn, req: UiToService) -> ServiceToUi {
         Some(l) if matches!(*l, UiToService::GetDev | UiToService::ClearDev) => {
             dev_reply(ctx, &st.config, &l)
         }
+        Some(l)
+            if matches!(
+                *l,
+                UiToService::GetStorage
+                    | UiToService::ClearStore { .. }
+                    | UiToService::ListDevFrames { .. }
+                    | UiToService::DeleteDevFrame { .. }
+            ) =>
+        {
+            storage_reply(ctx, st, &l)
+        }
         Some(l) => st.local_reply(&l),
         None => out.reply.unwrap_or(ServiceToUi::Ok),
     };
@@ -1219,6 +1230,105 @@ fn dev_reply(ctx: &Ctx, config: &Config, req: &UiToService) -> ServiceToUi {
         frames: u.frames,
         bytes: u.bytes,
         cap_bytes: store.cap,
+    })
+}
+
+/// S16d Storage page. Sizes are worked out here, on request only.
+fn storage_reply(ctx: &Ctx, st: &mut State, req: &UiToService) -> ServiceToUi {
+    use blockit_core::storage::{self, StoreId};
+    let paths = storage::ServicePaths {
+        data: ctx.data.clone(),
+        install: ctx.agent_exe.parent().map(PathBuf::from).unwrap_or_default(),
+    };
+    match req {
+        UiToService::ListDevFrames { offset } => return dev_frames_page(ctx, *offset),
+        UiToService::DeleteDevFrame { name, offset } => {
+            if dev_store(ctx).delete(name) {
+                slog!("a dev frame was deleted from the app");
+            }
+            return dev_frames_page(ctx, *offset);
+        }
+        UiToService::ClearStore { store } => match store {
+            StoreId::DevFrames => {
+                let n = dev_store(ctx).clear();
+                slog!("storage: dev frames cleared ({n})");
+            }
+            StoreId::ServiceLog => {
+                storage::delete_files(&paths.files(StoreId::ServiceLog));
+                slog!("storage: the service log was cleared from the app");
+            }
+            StoreId::Events => {
+                // Keep what isn't online yet, so a partner still gets it.
+                let cursor = crate::cloud::load_creds(&ctx.data, &Dpapi)
+                    .filter(|c| c.device_id.is_some())
+                    .map(|c| c.event_cursor_ms);
+                let _ = std::fs::remove_file(ctx.data.join("events.1.jsonl"));
+                let live = ctx.data.join("events.jsonl");
+                let text = std::fs::read_to_string(&live).unwrap_or_default();
+                if let Err(e) = crate::state::write_atomic(&live, storage::trim_events(&text, cursor).as_bytes()) {
+                    slog!("storage: events.jsonl: {e}");
+                }
+                slog!("storage: the event history was cleared from the app");
+            }
+            StoreId::Stats => {
+                storage::delete_files(&paths.files(StoreId::Stats));
+                st.recall = RecallStore::load(ctx.data.join("recall.json"));
+                st.stats = crate::state::StatsStore::load(ctx.data.join("stats.json"));
+                st.stats.streaks.begin(crate::win::svc::local_day());
+                let _ = st.stats.save();
+                slog!("storage: stats cleared from the app");
+            }
+            // Needed, or kept by the app itself.
+            _ => {}
+        },
+        _ => {}
+    }
+    ServiceToUi::Storage {
+        items: paths.inventory(dev_store(ctx).cap, blockit_core::stats::KEEP_DAYS as u32),
+    }
+}
+
+/// Dev frames per page: thumbnails stay well under the 1 MiB pipe frame.
+const DEV_PAGE: usize = 8;
+const DEV_THUMB_W: u32 = 192;
+
+fn dev_frames_page(ctx: &Ctx, offset: u32) -> ServiceToUi {
+    use blockit_core::dev::{decode_plain, open_file};
+    let store = dev_store(ctx);
+    let mut all = store.list();
+    all.reverse();
+    let mut frames = Vec::new();
+    let mut budget: usize = 640 * 1024;
+    for (path, bytes) in all.iter().skip(offset as usize).take(DEV_PAGE) {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let Ok((meta, bgr)) = std::fs::read(path)
+            .ok()
+            .and_then(|b| open_file(&b, &blockit_core::dpapi::DpapiMachine).ok())
+            .ok_or(())
+            .and_then(|p| decode_plain(&p).map_err(|_| ()))
+        else {
+            continue;
+        };
+        let thumb = blockit_core::storage::thumb_png(&bgr, meta.width, meta.height, DEV_THUMB_W)
+            .map(|png| format!("data:image/png;base64,{}", blockit_core::dev::b64_encode(&png)))
+            .filter(|t| t.len() <= budget);
+        budget -= thumb.as_ref().map_or(0, String::len);
+        frames.push(blockit_core::ipc::DevFrameInfo {
+            name,
+            bytes: *bytes,
+            at_ms: meta.at_ms,
+            top: meta.crops.iter().map(|c| c.classes[1] + c.classes[3]).reduce(f32::max),
+            app: meta.app,
+            source: meta.source,
+            score: meta.score.filter(|s| s.is_finite()),
+            strictness: meta.strictness,
+            thumb,
+        });
+    }
+    ServiceToUi::DevFrames(blockit_core::ipc::DevFramesView {
+        total: all.len() as u32,
+        offset,
+        frames,
     })
 }
 

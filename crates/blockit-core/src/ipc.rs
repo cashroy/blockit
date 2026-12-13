@@ -26,7 +26,8 @@ use thiserror::Error;
 /// 6 (S15): stats, quotes, "I'm struggling", the verse switch, first-run
 /// setup before a password exists.
 /// 7 (S16d): dev mode (dev frames, `SetDevMode`, `GetDev`, `ClearDev`) and
-/// "Help improve block it." samples.
+/// "Help improve block it." samples; the Storage page (`GetStorage`,
+/// `ClearStore`, `ListDevFrames`, `DeleteDevFrame`).
 pub const PROTOCOL_VERSION: u32 = 7;
 
 /// The service's pipe.
@@ -246,6 +247,18 @@ pub enum UiToService {
     GetDev,
     /// S16d, unlocked: delete every saved dev frame.
     ClearDev,
+    /// S16d Storage page, unlocked: the service's stores with sizes (worked
+    /// out now, never in the background).
+    GetStorage,
+    /// S16d, unlocked: delete one store (not the needed ones). Answered with
+    /// [`ServiceToUi::Storage`].
+    ClearStore { store: crate::storage::StoreId },
+    /// S16d, unlocked: a page of dev frames (newest first) with small
+    /// thumbnails.
+    ListDevFrames { offset: u32 },
+    /// S16d, unlocked: delete one dev frame (by its file name). Answered
+    /// with the page at `offset`.
+    DeleteDevFrame { name: String, offset: u32 },
 }
 
 /// S16d: what the Developer mode page shows.
@@ -255,6 +268,31 @@ pub struct DevView {
     pub frames: u32,
     pub bytes: u64,
     pub cap_bytes: u64,
+}
+
+/// S16d: one saved dev frame on the Storage page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DevFrameInfo {
+    /// File name (what [`UiToService::DeleteDevFrame`] takes).
+    pub name: String,
+    pub bytes: u64,
+    pub at_ms: i64,
+    pub app: String,
+    pub source: crate::event::Source,
+    pub score: Option<f32>,
+    pub strictness: crate::config::Strictness,
+    /// Highest classifier explicit score in the fresh scan.
+    pub top: Option<f32>,
+    /// `data:image/png;base64,…`, `None` for a numbers-only frame.
+    pub thumb: Option<String>,
+}
+
+/// S16d: a page of dev frames.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DevFramesView {
+    pub total: u32,
+    pub offset: u32,
+    pub frames: Vec<DevFrameInfo>,
 }
 
 /// Online state for the settings app (S13).
@@ -318,6 +356,9 @@ pub enum ServiceToUi {
     Content(Box<crate::config::Content>),
     /// S16d.
     Dev(DevView),
+    /// S16d Storage page.
+    Storage { items: Vec<crate::storage::StoreItem> },
+    DevFrames(DevFramesView),
     Error {
         code: UiErrorCode,
         message: String,

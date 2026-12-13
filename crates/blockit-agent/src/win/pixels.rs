@@ -805,6 +805,18 @@ impl<'a> Scan<'a> {
             crops,
             ..g.meta
         };
+        // S16d safety rule: a strong block keeps its numbers, never pixels.
+        let levels = blockit_core::dev::StrongLevels {
+            sure: t.sure,
+            detector: t.detector,
+            tier: t.tier,
+        };
+        let meta = if blockit_core::dev::is_strong(&meta, &levels) {
+            eprintln!("[{}] dev frame: strong block, numbers only", crate::now_ms());
+            blockit_core::dev::numbers_only(meta)
+        } else {
+            meta
+        };
         match blockit_core::dev::encode_plain(&meta, &data, w as usize * 4) {
             Ok(p) => Some(p),
             Err(e) => {

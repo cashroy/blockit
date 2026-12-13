@@ -35,9 +35,23 @@ pub fn ensure_message_queue() {
     }
 }
 
+/// The open agent log (append mode), for [`cap_log`].
+static LOG: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+
+/// S16d: keep `agent.log` under [`blockit_core::storage::AGENT_LOG_MAX`]
+/// (emptied when it gets there; one size check, called every few minutes).
+pub fn cap_log() {
+    if let Some(f) = LOG.get()
+        && f.metadata().is_ok_and(|m| m.len() >= blockit_core::storage::AGENT_LOG_MAX)
+        && f.set_len(0).is_ok()
+    {
+        eprintln!("[{}] log emptied at its 1 MB cap", crate::now_ms());
+    }
+}
+
 /// Agents the service starts have no console, so their stderr went nowhere.
 /// Send it to `%LOCALAPPDATA%\blockit\agent.log` (started fresh each run,
-/// the previous run kept as `agent.old.log`). Same content as the console:
+/// the previous run kept as `agent.old.log`, capped by [`cap_log`]). Same content as the console:
 /// never titles, URLs or screen text. Returns `true` when an `agent.verbose`
 /// file sits next to it (turns on `--verbose` without a new command line).
 pub fn log_to_file() -> bool {
@@ -52,10 +66,15 @@ pub fn log_to_file() -> bool {
     let _ = std::fs::create_dir_all(&dir);
     let log = dir.join("agent.log");
     let _ = std::fs::rename(&log, dir.join("agent.old.log"));
-    if let Ok(f) = std::fs::File::create(&log) {
+    // Append mode: every write goes to the end, so emptying the file (cap,
+    // or the app's Storage page) never leaves a gap.
+    let opened = std::fs::File::create(&log)
+        .and_then(|_| std::fs::OpenOptions::new().append(true).open(&log));
+    if let Ok(f) = opened {
         // Rust's stderr looks the handle up on every write, so this
-        // redirects `eprintln!` too. The file stays open for the process.
-        let f = std::mem::ManuallyDrop::new(f);
+        // redirects `eprintln!` too. The file stays open for the process
+        // (kept in `LOG`, never closed).
+        let f = LOG.get_or_init(|| f);
         // SAFETY: valid handle that is never closed.
         unsafe {
             let _ = SetStdHandle(STD_ERROR_HANDLE, HANDLE(f.as_raw_handle()));

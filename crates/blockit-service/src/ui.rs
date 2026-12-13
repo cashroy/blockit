@@ -21,7 +21,8 @@
 //!   same throttle. The token is used up on success.
 //! - `SetDevMode` (S16d) needs an unlocked connection **and** the password
 //!   typed again; `SetConfig` can't change `dev`. `GetDev` / `ClearDev`
-//!   need an unlocked connection.
+//!   and the Storage page (sizes, deletes, the dev frame list) need an
+//!   unlocked connection.
 //! - Nothing here logs a password, and the hash never leaves the service.
 
 use crate::state::{Lockout, Record};
@@ -480,7 +481,12 @@ pub fn handle(req: UiToService, conn: &mut UiConn, st: &mut UiState<'_>) -> Outc
             }
         }
         // Counted / cleared by the service (files on disk).
-        UiToService::GetDev | UiToService::ClearDev => Outcome {
+        UiToService::GetDev
+        | UiToService::ClearDev
+        | UiToService::GetStorage
+        | UiToService::ClearStore { .. }
+        | UiToService::ListDevFrames { .. }
+        | UiToService::DeleteDevFrame { .. } => Outcome {
             local: Some(Box::new(req)),
             ..Outcome::default()
         },
@@ -574,6 +580,15 @@ mod tests {
         assert_eq!(code(&w.run(&mut other, on("hunter22"))), Some(UiErrorCode::Locked));
         assert_eq!(code(&w.run(&mut other, UiToService::GetDev)), Some(UiErrorCode::Locked));
         assert_eq!(code(&w.run(&mut other, UiToService::ClearDev)), Some(UiErrorCode::Locked));
+        for r in [
+            UiToService::GetStorage,
+            UiToService::ListDevFrames { offset: 0 },
+            UiToService::DeleteDevFrame { name: "x".into(), offset: 0 },
+            UiToService::ClearStore { store: blockit_core::storage::StoreId::Stats },
+        ] {
+            assert_eq!(code(&w.run(&mut other, r.clone())), Some(UiErrorCode::Locked));
+            assert!(w.run(&mut c, r).local.is_some());
+        }
         assert!(w.run(&mut c, UiToService::GetDev).local.is_some());
         assert!(w.run(&mut c, UiToService::ClearDev).local.is_some());
     }

@@ -763,6 +763,7 @@ pub fn run<C: ContextSource>(
                     }
                     if last_usage.elapsed() >= USAGE_EVERY {
                         last_usage = Instant::now();
+                        crate::win::cap_log();
                         let u = usage.sample();
                         svc.send(AgentToService::Usage {
                             cpu_ppm: (u.cpu_percent * 10_000.0).round() as u32,

@@ -9,9 +9,11 @@
 //!   nothing changes). The gate itself stops the service and its agents and
 //!   removes the hosts block, browser policies and family DNS.
 //! - [`BlockitPurge`] (commit, as SYSTEM, full uninstall only): deletes the
-//!   data folder (`%ProgramData%\blockit`) and each user's
-//!   `%LOCALAPPDATA%\blockit` (agent logs, recall counts) once the
-//!   uninstall can no longer roll back.
+//!   data folder (`%ProgramData%\blockit`), each user's
+//!   `%LOCALAPPDATA%\blockit` (agent logs) and the app window's WebView
+//!   data (`%LOCALAPPDATA%\app.blockit.settings`) once the uninstall can no
+//!   longer roll back. `KEEPSTATS=1` (the app's "Keep my stats" tick, S16d)
+//!   keeps `stats.json` and `recall.json` in the data folder.
 //!
 //! The logic lives in the service exe so it shares the service's code;
 //! this DLL only exists to show a message and return the right code.
@@ -133,7 +135,10 @@ pub unsafe extern "system" fn BlockitGate(h: MSIHANDLE) -> u32 {
     }
 }
 
-/// Every local profile's `AppData\Local\blockit`.
+/// Files "Keep my stats" leaves in the data folder.
+const STATS_FILES: [&str; 2] = ["stats.json", "recall.json"];
+
+/// Every local profile's `AppData\Local\blockit` and the app's WebView data.
 fn user_dirs() -> Vec<PathBuf> {
     let Some(users) = std::env::var_os("PUBLIC")
         .map(PathBuf::from)
@@ -145,34 +150,86 @@ fn user_dirs() -> Vec<PathBuf> {
         .into_iter()
         .flatten()
         .flatten()
-        .map(|e| e.path().join(r"AppData\Local\blockit"))
+        .flat_map(|e| {
+            let local = e.path().join(r"AppData\Local");
+            [local.join("blockit"), local.join("app.blockit.settings")]
+        })
         .filter(|p| p.is_dir())
         .collect()
 }
 
-/// `CustomActionData` = the data folder. Never fails the uninstall.
+/// Delete `dir`, or with `keep`, everything in it but those files.
+fn purge(dir: &Path, keep: &[&str]) -> std::io::Result<()> {
+    if keep.is_empty() {
+        return std::fs::remove_dir_all(dir);
+    }
+    for e in std::fs::read_dir(dir)?.flatten() {
+        let name = e.file_name();
+        if keep.iter().any(|k| name.eq_ignore_ascii_case(k)) {
+            continue;
+        }
+        let p = e.path();
+        if e.file_type()?.is_dir() {
+            std::fs::remove_dir_all(&p)?;
+        } else {
+            std::fs::remove_file(&p)?;
+        }
+    }
+    Ok(())
+}
+
+/// `CustomActionData` = `<data folder>|<KEEPSTATS>`. Never fails the
+/// uninstall.
 ///
 /// # Safety
 /// Called by msiexec with a valid install handle.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BlockitPurge(h: MSIHANDLE) -> u32 {
-    let data = PathBuf::from(property(h, "CustomActionData").trim());
+    let raw = property(h, "CustomActionData");
+    let (data, keep_stats) = raw.split_once('|').unwrap_or((&raw, ""));
+    let data = PathBuf::from(data.trim());
+    let keep: &[&str] = if keep_stats.trim() == "1" { &STATS_FILES } else { &[] };
     // Only ever a folder named blockit (a bad property must not wipe
     // anything else).
-    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut dirs: Vec<(PathBuf, &[&str])> = Vec::new();
     if data
         .file_name()
         .is_some_and(|n| n.eq_ignore_ascii_case("blockit"))
     {
-        dirs.push(data);
+        dirs.push((data, keep));
     }
-    dirs.extend(user_dirs());
-    for d in dirs {
-        match std::fs::remove_dir_all(&d) {
+    dirs.extend(user_dirs().into_iter().map(|d| (d, &[][..])));
+    for (d, keep) in dirs {
+        match purge(&d, keep) {
             Ok(()) => log(h, &format!("removed {}", d.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => log(h, &format!("couldn't remove {}: {e}", d.display())),
         }
     }
     ERROR_SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keep_stats_leaves_only_the_stats() {
+        let d = std::env::temp_dir().join(format!("blockit-purge-{}", std::process::id())).join("blockit");
+        std::fs::create_dir_all(d.join("dev")).unwrap();
+        for f in ["stats.json", "recall.json", "config.dat", "events.jsonl", "dev/a.bdev"] {
+            std::fs::write(d.join(f), b"x").unwrap();
+        }
+        purge(&d, &STATS_FILES).unwrap();
+        let mut left: Vec<String> = std::fs::read_dir(&d)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["recall.json", "stats.json"]);
+        purge(&d, &[]).unwrap();
+        assert!(!d.exists());
+        let _ = std::fs::remove_dir_all(d.parent().unwrap());
+    }
 }

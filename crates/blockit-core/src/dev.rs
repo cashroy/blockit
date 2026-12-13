@@ -63,6 +63,57 @@ pub struct DevMeta {
     pub crops: Vec<DevCrop>,
 }
 
+/// Checker score at or above which a block counts as strong (S16d safety
+/// rule): the second classifier is all but sure.
+pub const DEV_STRONG_CHECK: f32 = 0.9;
+
+/// The levels a block is judged against (the thresholds the agent used).
+#[derive(Debug, Clone, Copy)]
+pub struct StrongLevels {
+    /// Classifier explicit score that blocks without the detector.
+    pub sure: f32,
+    /// Detector score that confirms a flag.
+    pub detector: f32,
+    /// Detector tier (index into [`DevCrop::det`]).
+    pub tier: usize,
+}
+
+/// S16d safety rule: "This is wrong" can be pressed on a real block, so a
+/// frame keeps its pixels only for a **borderline** image block. Numbers
+/// only for: a strong image block (a detector-confirmed hit, a classifier
+/// score at "sure", or a checker score at [`DEV_STRONG_CHECK`] or above, in
+/// the hit or in any crop of the fresh scan) and every block that wasn't
+/// an image check (title, text, site, app: pixel tuning can't fix those).
+pub fn is_strong(meta: &DevMeta, l: &StrongLevels) -> bool {
+    let hit = match (meta.source, meta.score) {
+        (_, None) => true,
+        (_, Some(s)) if !s.is_finite() => true,
+        (Source::Detector, _) => true,
+        (Source::Classifier, Some(s)) => s >= l.sure,
+        _ => true,
+    };
+    hit || meta.crops.iter().any(|c| {
+        c.classes[1] + c.classes[3] >= l.sure
+            || c.det.is_some_and(|d| d.get(l.tier).is_some_and(|&x| x >= l.detector))
+            || c.check.is_some_and(|x| x >= DEV_STRONG_CHECK)
+    })
+}
+
+/// Numbers only: no pixels, no window box.
+pub fn numbers_only(mut meta: DevMeta) -> DevMeta {
+    meta.width = 0;
+    meta.height = 0;
+    meta.window = None;
+    meta
+}
+
+impl DevMeta {
+    /// Saved without pixels ([`is_strong`]).
+    pub fn has_pixels(&self) -> bool {
+        self.width > 0 && self.height > 0
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum DevError {
     #[error("not a block it. dev frame")]
@@ -116,6 +167,9 @@ pub fn peek_meta(plain: &[u8]) -> Result<DevMeta, DevError> {
 pub fn decode_plain(plain: &[u8]) -> Result<(DevMeta, Vec<u8>), DevError> {
     let meta = peek_meta(plain)?;
     let n = u32::from_le_bytes(plain[4..8].try_into().map_err(|_| DevError::Format)?) as usize;
+    if meta.width == 0 && meta.height == 0 {
+        return Ok((meta, Vec::new()));
+    }
     let want = meta.width as usize * meta.height as usize * 3;
     if want == 0 || want > 64 * 1024 * 1024 {
         return Err(DevError::Format);
@@ -243,6 +297,15 @@ impl DevStore {
         for p in prune_plan(&files, self.cap) {
             let _ = std::fs::remove_file(p);
         }
+    }
+
+    /// Delete one frame by its file name (nothing else: no paths).
+    pub fn delete(&self, name: &str) -> bool {
+        let ok = name.len() <= 64
+            && name.strip_suffix(&format!(".{FILE_EXT}")).is_some_and(|stem| {
+                !stem.is_empty() && stem.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+            });
+        ok && std::fs::remove_file(self.dir.join(name)).is_ok()
     }
 
     /// Delete every frame. Returns how many were removed.
@@ -373,6 +436,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn strong_blocks_keep_numbers_only() {
+        let l = StrongLevels { sure: 0.95, detector: 0.5, tier: 1 };
+        // Borderline: classifier 0.91 < sure, det 0.2 < 0.5, no checker.
+        let m = meta(4, 2);
+        assert!(!is_strong(&m, &l));
+        let with = |f: &dyn Fn(&mut DevMeta)| {
+            let mut m = meta(4, 2);
+            f(&mut m);
+            is_strong(&m, &l)
+        };
+        assert!(with(&|m| m.source = Source::Detector));
+        assert!(with(&|m| m.score = Some(0.97)));
+        assert!(with(&|m| m.score = None));
+        assert!(with(&|m| m.score = Some(f32::INFINITY)));
+        assert!(with(&|m| m.crops[0].det = Some([0.0, 0.6, 0.0])));
+        assert!(with(&|m| m.crops[0].check = Some(0.92)));
+        assert!(with(&|m| m.crops[0].classes = [0.0, 0.5, 0.0, 0.5, 0.0]));
+        // Not an image check: numbers only.
+        assert!(with(&|m| {
+            m.source = Source::Ocr;
+            m.score = Some(3.0);
+        }));
+        // Numbers only round-trips with no pixels.
+        let n = numbers_only(meta(4, 2));
+        assert!(!n.has_pixels() && n.window.is_none());
+        let p = encode_plain(&n, &[], 0).unwrap();
+        let (back, px) = decode_plain(&p).unwrap();
+        assert_eq!((back, px.len()), (n, 0));
+    }
+
     /// XOR "seal" so the tests run anywhere.
     struct Xor;
     impl SecretStore for Xor {
@@ -441,7 +535,13 @@ mod tests {
         assert_eq!(back, plain);
         assert!(store.save(b"junk", 1, &Xor).is_err());
         assert_eq!(store.usage().frames, 2);
-        assert_eq!(store.clear(), 2);
+        // Delete one, by name only.
+        let name = l[0].0.file_name().unwrap().to_str().unwrap().to_owned();
+        assert!(!store.delete("../config.dat"));
+        assert!(!store.delete(&format!("..\\{name}")));
+        assert!(store.delete(&name));
+        assert!(!store.delete(&name));
+        assert_eq!(store.clear(), 1);
         assert_eq!(store.usage(), DevUsage::default());
         let _ = std::fs::remove_dir_all(dir);
     }

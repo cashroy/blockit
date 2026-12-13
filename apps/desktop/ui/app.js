@@ -272,10 +272,11 @@ async function approveUninstall(proof) {
   return call({ type: "approve_uninstall", proof });
 }
 
-async function startUninstaller() {
+// keepStats: S16d "Keep my stats" (stats.json + recall.json stay).
+async function startUninstaller(keepStats) {
   const tauri = window.__TAURI__;
   try {
-    await tauri.core.invoke("run_uninstaller");
+    await tauri.core.invoke("run_uninstaller", { keepStats: !!keepStats });
     return null;
   } catch (e) {
     return String(e);
@@ -298,7 +299,7 @@ $("gate-token").addEventListener("submit", async (e) => {
     return input.focus();
   }
   input.value = "";
-  const problem = await startUninstaller();
+  const problem = await startUninstaller($("keep-stats").checked);
   err.textContent = problem || "";
 });
 
@@ -318,7 +319,7 @@ $("gate-remove").addEventListener("submit", async (e) => {
     err.textContent = r.message;
     return input.focus();
   }
-  const problem = await startUninstaller();
+  const problem = await startUninstaller($("keep-stats").checked);
   err.textContent = problem || "";
 });
 
@@ -447,7 +448,7 @@ const NAV = [
   ["card", "Block card"],
   ["settings", "Settings"],
 ];
-const PARENT = { numbers: "home", schedules: "blocking", allowed: "blocking", locks: "blocking", speed: "settings", uninstall: "settings", improve: "settings", dev: "settings" };
+const PARENT = { numbers: "home", schedules: "blocking", allowed: "blocking", locks: "blocking", speed: "settings", uninstall: "settings", improve: "settings", dev: "settings", storage: "settings" };
 const tabOf = (id) => PARENT[id] || id;
 
 function subHead(title, sub) {
@@ -1023,6 +1024,7 @@ function settings() {
       linkRow("speed", "Games and speed", "Screen scanning, game, battery and stream modes.", null),
       linkRow("improve", "Help improve block it.", "Share numbers (never what's on screen) to make blocking better.", draft.improve.share ? "On" : "Off"),
       linkRow("dev", "Developer mode", "Keep wrong blocks on this PC to test changes.", null),
+      linkRow("storage", "Storage", "What block it. keeps on this PC, and deleting it.", null),
       linkRow("uninstall", "Uninstall or update", null, null)));
 }
 
@@ -1102,6 +1104,133 @@ function devPanels(v, body) {
       h("p", { class: "hint" }, "Folder: C:\\ProgramData\\blockit\\dev. tools/eval can test changes against these (see its README).")));
 }
 
+// ---------- S16d: storage (what's on disk, sizes, caps, delete) ----------
+
+// Same words in self and parent mode. `leaves`: what (if anything) is sent.
+const STORES = {
+  dev_frames: ["Developer mode frames", "Screens you marked as wrong while developer mode was on. Encrypted, readable only by an administrator. Never leave this PC."],
+  events: ["Block history", "The time, kind and app of each block. With a partner, these counts are sent to them; nothing else leaves this PC. Anything not yet sent is kept when you delete."],
+  stats: ["Stats and streaks", "Your streaks and daily counts. Only a weekly summary is sent, and only to a partner you paired. Deleting starts your streak again."],
+  service_log: ["Service log", "What the background service did and when. No titles, addresses or screen text. Never leaves this PC."],
+  agent_log: ["Screen checker log", "What the checker did on this Windows account. No titles, addresses or screen text. Never leaves this PC."],
+  app_cache: ["App window cache", "This window's own browser data (no browsing history). Never leaves this PC."],
+  settings: ["Settings and sign-in", "Your settings, the password check and the partner sign-in, encrypted. block it. can't run without them."],
+  packs: ["Verse pack", "The Bible verses for the card (quotes are built into the app). Part of the install; never sent."],
+  models: ["Detection models", "What checks the screen, on this PC. Part of the install; never sent."],
+};
+const ORDER = ["dev_frames", "events", "stats", "service_log", "agent_log", "app_cache", "settings", "packs", "models"];
+
+function fmtSize(b) {
+  if (b < 1024) return b + " B";
+  if (b < 1048576) return Math.round(b / 1024) + " KB";
+  if (b < 1073741824) return fmtMB(b);
+  return (b / 1073741824).toFixed(1) + " GB";
+}
+
+function capText(it) {
+  if (it.cap_bytes) return `Capped at ${fmtSize(it.cap_bytes)}; the oldest go first.`;
+  if (it.cap_days) return `Keeps the last ${it.cap_days} days.`;
+  return null;
+}
+
+async function localStorageItems() {
+  try { return await window.__TAURI__.core.invoke("local_storage"); } catch { return []; }
+}
+
+function storage() {
+  const box = h("div", { class: "stack" },
+    subHead("Storage", "Everything block it. keeps on this PC. Sizes are checked only while this page is open."));
+  const body = h("div", { class: "stack" }, panel(null, h("p", { class: "muted" }, "Checking…")));
+  box.append(body);
+  const load = async (req) => {
+    const [r, local] = await Promise.all([call(req || { type: "get_storage" }), localStorageItems()]);
+    if (isErr(r)) return handleError(r);
+    body.replaceChildren(storagePanels([...strip(r).items, ...local], load));
+  };
+  load();
+  return box;
+}
+
+function storagePanels(items, load) {
+  const by = Object.fromEntries(items.map((it) => [it.id, it]));
+  const total = items.reduce((a, it) => a + it.bytes, 0);
+  const del = async (it) => {
+    const [name] = STORES[it.id];
+    const extra = it.id === "stats" ? " Your streak starts again." : it.id === "app_cache" ? " It's cleared the next time you open the app." : "";
+    if (!(await ask({ title: "Delete " + name.toLowerCase(), body: `This deletes ${fmtSize(it.bytes)} from this PC.${extra} This can't be undone.`, ok: "Delete", danger: true }))) return;
+    if (it.id === "agent_log" || it.id === "app_cache") {
+      try { await window.__TAURI__.core.invoke("clear_local_store", { store: it.id }); }
+      catch (e) { return toast(String(e), true); }
+      toast(it.id === "app_cache" ? "Cleared the next time you open the app." : "Deleted.");
+      return load();
+    }
+    toast("Deleted.");
+    load({ type: "clear_store", store: it.id });
+  };
+  const rows = ORDER.filter((id) => by[id]).map((id) => {
+    const it = by[id];
+    const [name, line] = STORES[id];
+    const cap = capText(it);
+    const control = it.needed
+      ? h("span", { class: "tag" }, "needed")
+      : it.pending
+        ? h("span", { class: "tag" }, "on next open")
+        : h("button", { class: "btn small ghost", type: "button", disabled: !it.bytes, onclick: () => del(it) }, "Delete");
+    return row(`${name} · ${fmtSize(it.bytes)}`, cap ? `${line} ${cap}` : line, control);
+  });
+  const frames = h("div", { class: "stack" });
+  const showFrames = h("button", { class: "btn small ghost", type: "button", disabled: !(by.dev_frames && by.dev_frames.files), onclick: () => {
+    showFrames.remove();
+    devFrameList(frames, 0, load);
+  } }, "Show saved frames");
+  return h("div", { class: "stack" },
+    panel(`${fmtSize(total)} in all`, ...rows,
+      h("p", { class: "hint" }, "block it. doesn't download updates itself, so there are no installer leftovers. Uninstalling deletes all of this, unless you tick “Keep my stats”.")),
+    panel("Developer mode frames",
+      h("p", { class: "muted" }, "Frames are blurred until you tap them. A strong block keeps only its numbers, never the picture."),
+      h("div", {}, showFrames), frames));
+}
+
+async function devFrameList(box, offset, load) {
+  box.replaceChildren(h("p", { class: "muted" }, "Opening…"));
+  const r = await call({ type: "list_dev_frames", offset });
+  if (isErr(r)) return handleError(r);
+  paintFrames(box, strip(r), load);
+}
+
+function paintFrames(box, v, load) {
+  const SRC = { classifier: "image check", detector: "confirmed image check", window_title: "window title", process: "app", browser_url: "site", uia_text: "page text", ocr: "screen text" };
+  const when = (ms) => new Date(ms).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const cards = v.frames.map((f) => {
+    const img = f.thumb
+      ? h("img", { class: "devthumb blur", src: f.thumb, alt: "Saved frame", onclick: (e) => e.target.classList.toggle("blur") })
+      : h("div", { class: "devthumb none" }, "numbers only");
+    const score = f.score != null ? ` · score ${f.score.toFixed(2)}` : "";
+    const rm = async () => {
+      if (!(await ask({ title: "Delete this frame", body: "It's deleted from this PC. This can't be undone.", ok: "Delete", danger: true }))) return;
+      const r = await call({ type: "delete_dev_frame", name: f.name, offset: v.offset });
+      if (isErr(r)) return handleError(r);
+      toast("Frame deleted.");
+      paintFrames(box, strip(r), load);
+      load();
+    };
+    return h("div", { class: "devframe" }, img,
+      h("div", { class: "text" },
+        h("strong", {}, f.app || "Unknown app"),
+        h("span", {}, `${when(f.at_ms)} · ${SRC[f.source] || f.source}${score} · ${STRICT[f.strictness] || f.strictness} · ${fmtSize(f.bytes)}`)),
+      h("button", { class: "btn small ghost", type: "button", onclick: rm }, "Delete"));
+  });
+  const pager = h("div", { class: "btn-row" },
+    v.offset > 0 && h("button", { class: "btn small ghost", type: "button", onclick: () => devFrameList(box, Math.max(0, v.offset - 8), load) }, "← Newer"),
+    v.offset + v.frames.length < v.total && h("button", { class: "btn small ghost", type: "button", onclick: () => devFrameList(box, v.offset + 8, load) }, "Older →"));
+  box.replaceChildren(
+    h("p", { class: "hint" }, v.total ? `${v.offset + 1}–${v.offset + v.frames.length} of ${v.total}, newest first.` : "No saved frames."),
+    ...cards, pager);
+}
+
+// Same words in the app and in Windows' Uninstall (index.html #keep-stats).
+const KEEP_STATS = "Keep my stats (streaks and daily counts) on this PC. Everything else block it. kept is deleted.";
+
 function uninstall() {
   return h("div", { class: "stack" }, subHead("Uninstall or update"), uninstallPanel());
 }
@@ -1109,6 +1238,7 @@ function uninstall() {
 function uninstallPanel() {
   const err = h("p", { class: "error", role: "alert" });
   const pw = h("input", { type: "password", required: true, autocomplete: "off" });
+  const keep = h("input", { type: "checkbox" });
   async function go(update) {
     if (!pw.value) return (err.textContent = "Type your password to confirm.");
     if (!update && !(await ask({ title: "Uninstall block it", body: "SafeSearch, the browser locks and family DNS are removed too.", ok: "Uninstall", danger: true }))) return;
@@ -1120,19 +1250,20 @@ function uninstallPanel() {
     }
     err.textContent = "";
     if (update) return toast("Updates allowed for 10 minutes. Run the new installer now.");
-    const problem = await startUninstaller();
+    const problem = await startUninstaller(keep.checked);
     if (problem) err.textContent = problem;
   }
   return panel(null,
     h("p", { class: "muted" }, "Uninstalling removes block it. and what it changed on this PC: SafeSearch, the browser locks and family DNS. An update keeps everything. Either one needs your password, and Windows will ask for an administrator's OK."),
     h("label", { class: "field" }, h("span", {}, "Password"), pw),
+    h("label", { class: "keep" }, keep, h("span", {}, KEEP_STATS)),
     err,
     h("div", { class: "btn-row" },
       h("button", { class: "btn primary", type: "button", onclick: () => go(false) }, "Uninstall block it."),
       h("button", { class: "btn ghost", type: "button", onclick: () => go(true) }, "Allow an update")));
 }
 
-const RENDER = { home, numbers, blocking, schedules, allowed, locks, people, card, settings, speed, uninstall, improve, dev };
+const RENDER = { home, numbers, blocking, schedules, allowed, locks, people, card, settings, speed, uninstall, improve, dev, storage };
 
 function render() {
   if (!draft) return;
