@@ -54,6 +54,20 @@ jobs:
       # session and permissions: tested by hand, tools/mac/MAC-TEST.md).
       - name: agent starts on macOS
         run: ./target/debug/blockit-agent --version
+      # The service (S19) binds its socket in --console mode and stops
+      # cleanly on Ctrl+C; the gate lets a first install through.
+      - name: service starts on macOS
+        run: |
+          ./target/debug/blockit-service --version
+          ./target/debug/blockit-service --console &
+          pid=$!
+          sock="${TMPDIR%/}/blockit-dev.sock"
+          for i in $(seq 1 20); do [ -S "$sock" ] && break; sleep 0.5; done
+          test -S "$sock"
+          kill -INT "$pid"
+          wait "$pid"
+          test ! -e "$sock"
+          ./target/debug/blockit-service pkg-gate
       # Per-frame cost of the change gate (synthetic frames, no screen).
       - name: gate per-frame cost
         run: cargo run --release --locked -p blockit-capture --example gate_bench
@@ -86,4 +100,22 @@ jobs:
         with:
           name: blockit-mac-test
           path: ${{ runner.temp }}/blockit-mac-test.zip
+          retention-days: 30
+      # The installer (S19): universal service + agent in an unsigned .pkg.
+      - name: Mac installer
+        run: |
+          cargo build --release --locked -p blockit-service -p blockit-agent --target x86_64-apple-darwin
+          cargo build --release --locked -p blockit-service
+          bins="$RUNNER_TEMP/bins"
+          mkdir -p "$bins"
+          for b in blockit-service blockit-agent; do
+            lipo -create -output "$bins/$b" target/release/$b target/x86_64-apple-darwin/release/$b
+            codesign --force --sign - "$bins/$b"
+          done
+          sh installer/mac/build-pkg.sh "$bins" "$RUNNER_TEMP/pkg"
+          pkgutil --payload-files "$RUNNER_TEMP"/pkg/*.pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blockit-mac-pkg
+          path: ${{ runner.temp }}/pkg/*.pkg
           retention-days: 30

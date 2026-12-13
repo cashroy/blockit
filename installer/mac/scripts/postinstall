@@ -1,0 +1,20 @@
+#!/bin/sh
+# block it. postinstall (runs as root): fix ownership, start the daemon,
+# and start the agent for whoever is at the screen (others get it at their
+# next login, from /Library/LaunchAgents).
+set -u
+DIR="/Library/Application Support/blockit"
+chown -R root:wheel "$DIR/bin" "$DIR/uninstall.sh"
+chmod 755 "$DIR/bin/blockit-service" "$DIR/bin/blockit-agent" "$DIR/uninstall.sh"
+for p in /Library/LaunchDaemons/uk.cashroy.blockit.service.plist /Library/LaunchAgents/uk.cashroy.blockit.agent.plist; do
+    chown root:wheel "$p"
+    chmod 644 "$p"
+done
+launchctl bootstrap system /Library/LaunchDaemons/uk.cashroy.blockit.service.plist 2>/dev/null \
+    || launchctl kickstart -k system/uk.cashroy.blockit.service
+uid=$(stat -f %u /dev/console)
+if [ "$uid" != "0" ]; then
+    launchctl bootstrap "gui/$uid" /Library/LaunchAgents/uk.cashroy.blockit.agent.plist 2>/dev/null \
+        || launchctl kickstart -k "gui/$uid/uk.cashroy.blockit.agent"
+fi
+exit 0

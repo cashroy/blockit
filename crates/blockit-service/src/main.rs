@@ -26,6 +26,17 @@
 //!   blockit-service install | uninstall | start
 //!                                      dev helpers (elevated); uninstall
 //!                                      goes through the same gate
+//!
+//! macOS (S19, `mac`): a root launch daemon on a Unix socket.
+//!   blockit-service                    run as the daemon (launchd starts it)
+//!   blockit-service --console          run as you until Ctrl+C: data in
+//!                                      $TMPDIR/blockit-service-dev, the dev
+//!                                      socket, and the blockit-agent next
+//!                                      to this exe may connect
+//!   blockit-service pkg-gate [--upgrade]
+//!                                      the uninstall/update gate the .pkg
+//!                                      and uninstall.sh run as root: exit
+//!                                      0 = go ahead, 10 = no approval
 
 pub mod cloud;
 pub mod gate;
@@ -33,6 +44,8 @@ pub mod log;
 pub mod protect;
 pub mod state;
 pub mod ui;
+#[cfg(target_os = "macos")]
+mod mac;
 #[cfg(windows)]
 mod win;
 
@@ -76,8 +89,37 @@ fn main() {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn main() {
-    eprintln!("blockit-service: only Windows is supported so far (macOS: S19)");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let has = |f: &str| args.iter().any(|a| a == f);
+    let r = match args.first().map(String::as_str) {
+        None => mac::serve(false),
+        Some("--console") => mac::serve(true),
+        Some("pkg-gate") => match mac::pkg_gate(has("--upgrade")) {
+            Ok(0) => Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(e) => Err(e),
+        },
+        Some("--version") => {
+            println!(
+                "blockit-service {} (protocol {}, config v{})",
+                blockit_core::VERSION,
+                blockit_core::ipc::PROTOCOL_VERSION,
+                blockit_core::config::CONFIG_VERSION,
+            );
+            Ok(())
+        }
+        Some(other) => Err(std::io::Error::other(format!("unknown argument {other}"))),
+    };
+    if let Err(e) = r {
+        eprintln!("blockit-service: {e}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn main() {
+    eprintln!("blockit-service: only Windows and macOS are supported");
     std::process::exit(1);
 }

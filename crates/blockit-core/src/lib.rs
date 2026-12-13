@@ -13,6 +13,8 @@
 //!   Windows implements them first; macOS plugs in a second backend later.
 
 pub mod bible;
+#[cfg(unix)]
+pub mod clock;
 pub mod config;
 pub mod crypto;
 pub mod dev;

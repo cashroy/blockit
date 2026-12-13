@@ -70,6 +70,9 @@ impl Usage {
     }
 }
 
+/// Local weekday and minute of the day (schedules).
+pub use blockit_core::clock::local_clock;
+
 #[cfg(test)]
 mod tests {
     use super::parse_time;
@@ -83,44 +86,3 @@ mod tests {
     }
 }
 
-/// Local weekday and minute of the day (schedules), via `localtime_r`.
-pub fn local_clock() -> (blockit_core::config::Weekday, u16) {
-    use blockit_core::config::Weekday;
-    #[repr(C)]
-    struct Tm {
-        sec: i32,
-        min: i32,
-        hour: i32,
-        mday: i32,
-        mon: i32,
-        year: i32,
-        wday: i32,
-        yday: i32,
-        isdst: i32,
-        gmtoff: std::ffi::c_long,
-        zone: *const std::ffi::c_char,
-    }
-    unsafe extern "C" {
-        fn time(t: *mut i64) -> i64;
-        fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
-    }
-    // SAFETY: plain libc calls with out-pointers to locals.
-    let tm = unsafe {
-        let now = time(std::ptr::null_mut());
-        let mut tm: Tm = std::mem::zeroed();
-        if localtime_r(&now, &mut tm).is_null() {
-            return (Weekday::Mon, 0);
-        }
-        tm
-    };
-    let day = match tm.wday {
-        0 => Weekday::Sun,
-        1 => Weekday::Mon,
-        2 => Weekday::Tue,
-        3 => Weekday::Wed,
-        4 => Weekday::Thu,
-        5 => Weekday::Fri,
-        _ => Weekday::Sat,
-    };
-    (day, (tm.hour * 60 + tm.min).clamp(0, 1439) as u16)
-}
