@@ -31,7 +31,9 @@ pub const CHECKER_FILE: &str = "nsfw_checker.onnx";
 pub const CHECKER_INT8_FILE: &str = "nsfw_checker.int8.onnx";
 #[cfg(windows)]
 pub const RUNTIME_FILE: &str = "onnxruntime.dll";
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub const RUNTIME_FILE: &str = "libonnxruntime.dylib";
+#[cfg(not(any(windows, target_os = "macos")))]
 pub const RUNTIME_FILE: &str = "libonnxruntime.so";
 pub const CLASSIFIER_SIZE: u32 = 224;
 pub const DETECTOR_SIZE: u32 = 320;

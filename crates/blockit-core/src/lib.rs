@@ -24,6 +24,8 @@ pub mod ipc;
 pub mod pipe;
 pub mod platform;
 pub mod quotes;
+#[cfg(unix)]
+pub mod sock;
 pub mod stats;
 #[cfg(windows)]
 pub mod tray;

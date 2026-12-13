@@ -6,6 +6,8 @@
 //! Built and unit-tested on CI (macOS runner); not yet run on a real Mac.
 //! The full agent loop (context source, watcher, service link) is S19.
 
+pub mod context;
+pub mod link;
 pub mod ocr;
 pub mod overlay;
 pub mod tools;

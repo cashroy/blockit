@@ -44,7 +44,8 @@ pub struct Policy<'a> {
     pub allowlist: &'a Allowlist,
 }
 
-/// Executables we read the address bar of.
+/// Executables we read the address bar of (Windows `.exe` names, then the
+/// macOS executable names).
 pub const BROWSERS: &[&str] = &[
     "chrome.exe",
     "msedge.exe",
@@ -61,6 +62,19 @@ pub const BROWSERS: &[&str] = &[
     "arc.exe",
     "thorium.exe",
     "yandex.exe",
+    // macOS: the executable's file name inside the .app bundle.
+    "Google Chrome",
+    "Safari",
+    "firefox",
+    "Microsoft Edge",
+    "Brave Browser",
+    "Arc",
+    "Opera",
+    "Vivaldi",
+    "Chromium",
+    "LibreWolf",
+    "Zen",
+    "Orion",
 ];
 
 pub fn is_browser(exe: &str) -> bool {
