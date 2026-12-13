@@ -7,6 +7,7 @@ version = "0.1.7"
 edition = "2024"
 rust-version = "1.92"
 publish = false
+license = "AGPL-3.0-only"
 
 # Every third-party version is pinned here (exact `=`) so builds are reproducible.
 # Crates use `dep = { workspace = true }`. Bump deliberately, one at a time.
