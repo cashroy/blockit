@@ -447,7 +447,7 @@ const NAV = [
   ["card", "Block card"],
   ["settings", "Settings"],
 ];
-const PARENT = { numbers: "home", schedules: "blocking", allowed: "blocking", locks: "blocking", speed: "settings", uninstall: "settings" };
+const PARENT = { numbers: "home", schedules: "blocking", allowed: "blocking", locks: "blocking", speed: "settings", uninstall: "settings", improve: "settings", dev: "settings" };
 const tabOf = (id) => PARENT[id] || id;
 
 function subHead(title, sub) {
@@ -1021,7 +1021,85 @@ function settings() {
       h("p", { class: "hint" }, "Forgot it? There's no reset link on purpose. A paired partner or parent can reset it from their phone, or give you a one-time uninstall token (enter it on the lock screen).")),
     panel(null,
       linkRow("speed", "Games and speed", "Screen scanning, game, battery and stream modes.", null),
+      linkRow("improve", "Help improve block it.", "Share numbers (never what's on screen) to make blocking better.", draft.improve.share ? "On" : "Off"),
+      linkRow("dev", "Developer mode", "Keep wrong blocks on this PC to test changes.", null),
       linkRow("uninstall", "Uninstall or update", null, null)));
+}
+
+// ---------- S16d: help improve (opt-in numbers) + developer mode ----------
+
+const IMPROVE_BODY = "When a block happens, or you press \u201cThis is wrong\u201d, block it. sends: the check that fired, its score, the kind of content, the app's name, your strictness, the time and whether you said it was wrong. Never screenshots, never what was on screen, never page titles or addresses, never your name or email. A random id groups your samples; it isn't tied to you.";
+
+function improve() {
+  const im = draft.improve;
+  const sw = h("input", { type: "checkbox", role: "switch", checked: im.share, onchange: async (e) => {
+    if (e.target.checked) {
+      const yes = await ask({ title: "Share numbers to help", body: IMPROVE_BODY, ok: "Share numbers" });
+      if (!yes) { e.target.checked = false; return; }
+    }
+    im.share = e.target.checked;
+    changed();
+  } });
+  return h("div", { class: "stack" },
+    subHead("Help improve block it.", "Off unless you turn it on. You can stop at any time."),
+    panel("What's sent",
+      h("p", { class: "muted" }, IMPROVE_BODY),
+      h("p", { class: "hint" }, "Sent about every ten minutes, a few hundred bytes at a time, to block it.'s own database. Only the project can read it. Turning this off stops sending at once and drops anything not yet sent.")),
+    panel(null, row("Share numbers", "Scores and counts only.", h("label", { class: "switch" }, sw, h("span", { class: "track" })))));
+}
+
+const fmtMB = (b) => (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + " MB";
+
+function dev() {
+  const box = h("div", { class: "stack" },
+    subHead("Developer mode", "For testing changes to blocking. Off by default."));
+  const body = h("div", { class: "stack" }, panel(null, h("p", { class: "muted" }, "Checking…")));
+  box.append(body);
+  (async () => {
+    const r = await call({ type: "get_dev" });
+    if (isErr(r)) return handleError(r);
+    body.replaceChildren(devPanels(strip(r), body));
+  })();
+  return box;
+}
+
+function devPanels(v, body) {
+  const err = h("p", { class: "error", role: "alert" });
+  const pw = h("input", { type: "password", required: true, autocomplete: "off" });
+  const redraw = async () => {
+    const r = await call({ type: "get_dev" });
+    if (!isErr(r)) body.replaceChildren(devPanels(strip(r), body));
+  };
+  const flip = async () => {
+    if (!pw.value) return (err.textContent = "Type your password to confirm.");
+    const r = await call({ type: "set_dev_mode", password: pw.value, on: !v.enabled });
+    pw.value = "";
+    if (isErr(r)) {
+      if (r.code === "internal") return handleError(r);
+      return (err.textContent = r.message);
+    }
+    const c = await call({ type: "get_config" });
+    if (!isErr(c)) { saved.dev = strip(c).dev; draft.dev = clone(saved.dev); }
+    toast(v.enabled ? "Developer mode off." : "Developer mode on.");
+    redraw();
+  };
+  const clear = async () => {
+    if (!(await ask({ title: "Delete saved frames", body: "Every saved frame on this PC is deleted. This can't be undone.", ok: "Delete all", danger: true }))) return;
+    const r = await call({ type: "clear_dev" });
+    if (isErr(r)) return handleError(r);
+    toast("Saved frames deleted.");
+    body.replaceChildren(devPanels(strip(r), body));
+  };
+  return h("div", { class: "stack" },
+    panel(v.enabled ? "On" : "Off",
+      h("p", { class: "muted" }, "While it's on, pressing \u201cThis is wrong\u201d on a card saves that screen on this PC, with its scores, the check that fired, the app's name and the time. Only blocks you mark as wrong are saved, nothing else. Frames are encrypted, readable only by an administrator, and never leave this PC."),
+      h("label", { class: "field" }, h("span", {}, "Password"), pw),
+      err,
+      h("div", {}, h("button", { class: "btn " + (v.enabled ? "ghost" : "primary"), type: "button", onclick: flip }, v.enabled ? "Turn off" : "Turn on"))),
+    panel("Saved frames",
+      row(`${v.frames} saved`, `${fmtMB(v.bytes)} of ${fmtMB(v.cap_bytes)}. The oldest go first when it's full.`,
+        h("button", { class: "btn small ghost", type: "button", disabled: !v.frames, onclick: clear }, "Delete all")),
+      h("p", { class: "hint" }, "Folder: C:\\ProgramData\\blockit\\dev. tools/eval can test changes against these (see its README).")));
 }
 
 function uninstall() {
@@ -1054,7 +1132,7 @@ function uninstallPanel() {
       h("button", { class: "btn ghost", type: "button", onclick: () => go(true) }, "Allow an update")));
 }
 
-const RENDER = { home, numbers, blocking, schedules, allowed, locks, people, card, settings, speed, uninstall };
+const RENDER = { home, numbers, blocking, schedules, allowed, locks, people, card, settings, speed, uninstall, improve, dev };
 
 function render() {
   if (!draft) return;

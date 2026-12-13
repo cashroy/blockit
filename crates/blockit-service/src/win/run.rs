@@ -209,6 +209,15 @@ impl Ctx {
         self.lock().config.clone()
     }
 
+    /// S16d: the "Help improve" section only (no full clone).
+    pub fn improve(&self) -> blockit_core::config::Improve {
+        self.lock().config.improve
+    }
+
+    pub fn dev_enabled(&self) -> bool {
+        self.lock().config.dev.enabled
+    }
+
     /// Change the config from inside the service (S13: pairing, partners),
     /// store it sealed and push it to agents.
     pub fn update_config(&self, f: impl FnOnce(&mut Config)) -> std::io::Result<()> {
@@ -881,8 +890,15 @@ fn serve_agent(
                 .is_ok()
         });
     if ok {
+        let mut frames = blockit_core::dev::Assembler::default();
         loop {
             match reader.next::<AgentToService>(&[ctx.stop.raw()], 30_000) {
+                Ok(Next::Msg(AgentToService::DevFrame {
+                    id,
+                    part,
+                    parts,
+                    data,
+                })) => dev_frame(ctx, session, &mut frames, id, part, parts, &data),
                 Ok(Next::Msg(m)) => handle(ctx, session, pipe, m),
                 Ok(Next::Timeout) => {}
                 Ok(Next::Woken(_)) => break,
@@ -965,6 +981,7 @@ fn ui_request(ctx: &Ctx, conn: &mut UiConn, req: UiToService) -> ServiceToUi {
         effective_strictness: st.config.effective_strictness(day, minute),
         now: Instant::now(),
         now_ms: unix_ms(),
+        fresh_id: random_uuid(),
     };
     let mut out = crate::ui::handle(req, conn, &mut view);
     st.paused_until_ms = view.paused_until_ms;
@@ -976,6 +993,9 @@ fn ui_request(ctx: &Ctx, conn: &mut UiConn, req: UiToService) -> ServiceToUi {
         st.record(r);
     }
     let mut reply = match out.local.take() {
+        Some(l) if matches!(*l, UiToService::GetDev | UiToService::ClearDev) => {
+            dev_reply(ctx, &st.config, &l)
+        }
         Some(l) => st.local_reply(&l),
         None => out.reply.unwrap_or(ServiceToUi::Ok),
     };
@@ -1127,6 +1147,91 @@ fn handle(ctx: &Ctx, session: u32, pipe: &Pipe, m: AgentToService) {
                 app,
             });
         }
-        AgentToService::Hello { .. } => {}
+        AgentToService::Improve(s) => {
+            let imp = st.config.improve;
+            drop(st);
+            if imp.share && imp.install_id.is_some() {
+                let mut q = ctx.cloud.improve.lock().unwrap_or_else(|p| p.into_inner());
+                if q.len() < crate::win::cloud::IMPROVE_QUEUE {
+                    q.push(s.cleaned());
+                }
+                if q.len() >= crate::win::cloud::IMPROVE_BATCH {
+                    ctx.cloud_wake.set();
+                }
+            }
+        }
+        // Taken by `serve_agent`.
+        AgentToService::DevFrame { .. } | AgentToService::Hello { .. } => {}
+    }
+}
+
+/// S16d: where dev frames are kept (admin-only, under the data folder).
+fn dev_store(ctx: &Ctx) -> blockit_core::dev::DevStore {
+    blockit_core::dev::DevStore::new(ctx.data.join("dev"))
+}
+
+/// S16d: one chunk of a "This is wrong" frame. Saved (sealed, capped) only
+/// while dev mode is on; the work happens off the state lock.
+fn dev_frame(
+    ctx: &Ctx,
+    session: u32,
+    frames: &mut blockit_core::dev::Assembler,
+    id: u64,
+    part: u32,
+    parts: u32,
+    data: &str,
+) {
+    let Some(bytes) = blockit_core::dev::b64_decode(data) else {
+        slog!("dev frame from session {session}: bad chunk; dropped");
+        return;
+    };
+    let Some(plain) = frames.add(id, part, parts, &bytes) else {
+        return;
+    };
+    if !ctx.dev_enabled() {
+        slog!("dev frame from session {session} ignored: developer mode is off");
+        return;
+    }
+    let at_ms = blockit_core::dev::peek_meta(&plain).map_or(unix_ms(), |m| m.at_ms);
+    let store = dev_store(ctx);
+    match store.save(&plain, at_ms, &blockit_core::dpapi::DpapiMachine) {
+        Ok(_) => {
+            let u = store.usage();
+            slog!(
+                "dev frame saved (session {session}); {} frames, {:.1} MB",
+                u.frames,
+                u.bytes as f64 / 1_048_576.0
+            );
+        }
+        Err(e) => slog!("couldn't save a dev frame: {e}"),
+    }
+}
+
+fn dev_reply(ctx: &Ctx, config: &Config, req: &UiToService) -> ServiceToUi {
+    let store = dev_store(ctx);
+    if matches!(req, UiToService::ClearDev) {
+        let n = store.clear();
+        slog!("dev frames cleared from the app ({n} deleted)");
+    }
+    let u = store.usage();
+    ServiceToUi::Dev(blockit_core::ipc::DevView {
+        enabled: config.dev.enabled,
+        frames: u.frames,
+        bytes: u.bytes,
+        cap_bytes: store.cap,
+    })
+}
+
+/// A random (v4) UUID from the OS CSPRNG (nil if it fails, which then
+/// just means no sharing id).
+fn random_uuid() -> uuid::Uuid {
+    use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
+    let mut b = [0u8; 16];
+    // SAFETY: writes exactly the slice we pass.
+    let st = unsafe { BCryptGenRandom(None, &mut b, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+    if st.is_ok() {
+        uuid::Builder::from_random_bytes(b).into_uuid()
+    } else {
+        uuid::Uuid::nil()
     }
 }

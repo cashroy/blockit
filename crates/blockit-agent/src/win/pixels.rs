@@ -129,7 +129,23 @@ pub enum ScanMsg {
     /// S16b: the screen changed in these regions (screen rects) under a word
     /// box or in the watched browser window.
     Moved(Vec<Rect>),
+    /// S16d dev mode: a saved frame (plain, unsealed; the service seals it).
+    DevFrame(Vec<u8>),
 }
+
+/// S16d dev mode: a frame to save after "This is wrong".
+#[derive(Debug)]
+pub struct DevGrab {
+    /// When the user clicked (the scan thread waits [`DEV_GRAB_WAIT`]).
+    pub at: Instant,
+    /// The window, in screen px.
+    pub window: Rect,
+    /// Filled in by the watcher; size, window and crops by the scan thread.
+    pub meta: blockit_core::dev::DevMeta,
+}
+
+/// Let the card go (and a new frame arrive) before taking the screen.
+const DEV_GRAB_WAIT: Duration = Duration::from_millis(300);
 
 /// Counters for `--verbose` (cumulative).
 #[derive(Debug, Default)]
@@ -140,6 +156,21 @@ pub struct ScanStats {
     pub ocr_passes: AtomicU64,
     pub ocr_regions: AtomicU64,
     pub throttle: AtomicU8,
+}
+
+fn dev_crop(c: &blockit_detect::image::model::CropResult) -> blockit_core::dev::DevCrop {
+    let s = c.scores;
+    blockit_core::dev::DevCrop {
+        rect: [c.crop.x, c.crop.y, c.crop.w as i32, c.crop.h as i32],
+        classes: [s.drawings, s.hentai, s.neutral, s.porn, s.sexy],
+        det: c.det,
+        check: c.check,
+        verdict: match c.verdict {
+            CropVerdict::Clean => 0,
+            CropVerdict::Weak => 1,
+            CropVerdict::Positive => 2,
+        },
+    }
 }
 
 /// State shared between the watcher (writer) and the scan thread (reader).
@@ -172,6 +203,8 @@ pub struct Shared {
     pub blur_toggled: Mutex<(Option<Instant>, Vec<Rect>)>,
     /// Stream mode (our windows are visible to capture).
     pub stream: AtomicBool,
+    /// S16d: one pending dev frame grab.
+    pub dev_grab: Mutex<Option<DevGrab>>,
     pub stats: ScanStats,
 }
 
@@ -589,6 +622,9 @@ impl<'a> Scan<'a> {
             let t0 = Instant::now();
             let t = Thresholds::for_screen(self.shared.strictness());
             if let Some(game) = self.shared.game() {
+                if self.take_dev_grab(false).is_some() {
+                    eprintln!("[{}] dev frame skipped: game mode", crate::now_ms());
+                }
                 // Game mode: no duplication at all between checks (the
                 // device and textures stay, so a check costs no new RAM).
                 if next_game_check.is_none() {
@@ -682,6 +718,12 @@ impl<'a> Scan<'a> {
                 sc.reset(None);
                 last_rescan = Instant::now();
             }
+            if let Some(g) = self.take_dev_grab(true)
+                && let Some(plain) = self.dev_frame(sc.capture(), g, &t)
+                && !self.send(ScanMsg::DevFrame(plain))
+            {
+                return;
+            }
             match self.tick(sc, &t) {
                 Ok(true) => {}
                 Ok(false) => return,
@@ -699,6 +741,75 @@ impl<'a> Scan<'a> {
             let every = self.interval();
             if spent < every {
                 std::thread::sleep(every - spent);
+            }
+        }
+    }
+
+    /// S16d: the pending grab (only once it has waited, if `ready`).
+    fn take_dev_grab(&self, ready: bool) -> Option<DevGrab> {
+        let mut g = self.shared.dev_grab.lock().ok()?;
+        if ready && g.as_ref()?.at.elapsed() < DEV_GRAB_WAIT {
+            return None;
+        }
+        g.take()
+    }
+
+    /// S16d: the last frame of the monitor most under the window, scanned
+    /// again for its scores, packed for the service. Only ever after the
+    /// user said a block was wrong.
+    fn dev_frame(&mut self, cap: &DxgiCapture, g: DevGrab, t: &Thresholds) -> Option<Vec<u8>> {
+        let overlap = |b: Rect| {
+            let x0 = b.x.max(g.window.x);
+            let y0 = b.y.max(g.window.y);
+            let x1 = (b.x + b.w as i32).min(g.window.x + g.window.w as i32);
+            let y1 = (b.y + b.h as i32).min(g.window.y + g.window.h as i32);
+            i64::from((x1 - x0).max(0)) * i64::from((y1 - y0).max(0))
+        };
+        let (mon, _) = cap.monitor_bounds().into_iter().max_by_key(|(_, b)| overlap(*b))?;
+        let Some((w, h, data, map)) = cap.last_thumb(mon) else {
+            eprintln!("[{}] dev frame skipped: no frame yet", crate::now_ms());
+            return None;
+        };
+        let view = ImageView {
+            width: w,
+            height: h,
+            stride: w * 4,
+            format: PixelFormat::Bgra8,
+            data: &data,
+        };
+        let crops = match self.pipeline.scan(&view, &[], t) {
+            Ok(s) => {
+                if self.pipeline.has_pending() {
+                    self.pending_map = Some(map);
+                }
+                s.crops.iter().map(dev_crop).collect()
+            }
+            Err(e) => {
+                eprintln!("blockit-agent: dev scan: {e}");
+                Vec::new()
+            }
+        };
+        let sx = |v: i32, o: i32| ((v - o) as f32 * map.scale).round() as i32;
+        let (x0, y0) = (
+            sx(g.window.x, map.origin_x).clamp(0, w as i32),
+            sx(g.window.y, map.origin_y).clamp(0, h as i32),
+        );
+        let (x1, y1) = (
+            sx(g.window.x + g.window.w as i32, map.origin_x).clamp(0, w as i32),
+            sx(g.window.y + g.window.h as i32, map.origin_y).clamp(0, h as i32),
+        );
+        let meta = blockit_core::dev::DevMeta {
+            width: w,
+            height: h,
+            window: Some([x0, y0, x1 - x0, y1 - y0]),
+            crops,
+            ..g.meta
+        };
+        match blockit_core::dev::encode_plain(&meta, &data, w as usize * 4) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                eprintln!("blockit-agent: dev frame: {e}");
+                None
             }
         }
     }

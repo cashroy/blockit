@@ -236,6 +236,9 @@ fn handle<C: ContextSource>(
         }
         // Category, source, action and app only: never title, URL or text.
         // (Domains, when the owner allows them, come with S13.)
+        if agent.config().improve.share {
+            svc.send(AgentToService::Improve(improve_sample(agent, app, *hit, false)));
+        }
         svc.send(AgentToService::Blocked(BlockEvent {
             at_ms: crate::now_ms() as i64,
             category: hit.category,
@@ -372,13 +375,18 @@ fn update_modes<C: ContextSource>(
     game_win
 }
 
-fn drain<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut WinOverlay, svc: Service<'_>) {
+fn drain<C: ContextSource>(
+    agent: &mut Agent<C>,
+    overlay: &mut WinOverlay,
+    px: Option<&PixelThread>,
+    svc: Service<'_>,
+) {
     for ev in overlay.take_events() {
         crate::log_event(&ev);
         match ev {
             OverlayEvent::WindowGone(w) => agent.forget(w),
             OverlayEvent::Struggling(_) => open_support_screen(),
-            OverlayEvent::Wrong(w) => this_is_wrong(agent, overlay, w, svc),
+            OverlayEvent::Wrong(w) => this_is_wrong(agent, overlay, w, px, svc),
             OverlayEvent::Closed(_) => {}
         }
     }
@@ -391,6 +399,7 @@ fn this_is_wrong<C: ContextSource>(
     agent: &mut Agent<C>,
     overlay: &mut WinOverlay,
     w: WindowId,
+    px: Option<&PixelThread>,
     svc: Service<'_>,
 ) {
     let parent = agent.config().mode == blockit_core::config::Mode::Parent;
@@ -398,6 +407,16 @@ fn this_is_wrong<C: ContextSource>(
         return;
     }
     let app = agent.app_of(w).unwrap_or_default();
+    // S16d: read what blocked before the reset below.
+    let reason = agent.reason_of(w);
+    if let Some(hit) = reason {
+        if agent.config().improve.share {
+            svc.send(AgentToService::Improve(improve_sample(agent, &app, hit, true)));
+        }
+        if agent.config().dev.enabled {
+            dev_grab(agent, px, w, &app, hit, parent);
+        }
+    }
     svc.send(AgentToService::FalseBlockReport {
         app: app.clone(),
         domain: None,
@@ -415,6 +434,98 @@ fn this_is_wrong<C: ContextSource>(
     if let Err(e) = overlay.show(&agent.covers()) {
         eprintln!("blockit-agent: overlay: {e}");
     }
+}
+
+/// S16d "Help improve block it.": numbers and the app name only.
+fn improve_sample<C: ContextSource>(
+    agent: &Agent<C>,
+    app: &str,
+    hit: blockit_detect::context::Hit,
+    wrong: bool,
+) -> blockit_core::dev::ImproveSample {
+    blockit_core::dev::ImproveSample {
+        at_ms: crate::now_ms() as i64,
+        app: app.to_owned(),
+        source: hit.source,
+        category: hit.category,
+        score: hit.score.is_finite().then_some(hit.score),
+        strictness: agent.strictness(),
+        wrong,
+    }
+}
+
+/// S16d dev mode: ask the scan thread to save this screen (the user said
+/// the block is wrong). Nothing is taken without that click.
+fn dev_grab<C: ContextSource>(
+    agent: &Agent<C>,
+    px: Option<&PixelThread>,
+    w: WindowId,
+    app: &str,
+    hit: blockit_detect::context::Hit,
+    parent: bool,
+) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Some(px) = px else {
+        eprintln!("[{}] dev frame skipped: no screen scanning", crate::now_ms());
+        return;
+    };
+    // Parent mode keeps the card up; in stream mode capture would see it.
+    if parent && px.shared.stream.load(Relaxed) {
+        eprintln!("[{}] dev frame skipped: the card is visible to capture", crate::now_ms());
+        return;
+    }
+    let mut r = windows::Win32::Foundation::RECT::default();
+    // SAFETY: plain query on a window handle (fails harmlessly if gone).
+    if unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(HWND(w.0 as *mut _), &mut r) }.is_err() {
+        return;
+    }
+    let window = Rect {
+        x: r.left,
+        y: r.top,
+        w: (r.right - r.left).max(0) as u32,
+        h: (r.bottom - r.top).max(0) as u32,
+    };
+    let grab = crate::win::pixels::DevGrab {
+        at: Instant::now(),
+        window,
+        meta: blockit_core::dev::DevMeta {
+            at_ms: crate::now_ms() as i64,
+            app: app.to_owned(),
+            source: hit.source,
+            category: hit.category,
+            score: hit.score.is_finite().then_some(hit.score),
+            strictness: agent.strictness(),
+            width: 0,
+            height: 0,
+            window: None,
+            crops: Vec::new(),
+        },
+    };
+    if let Ok(mut g) = px.shared.dev_grab.lock() {
+        *g = Some(grab);
+    }
+}
+
+/// S16d: send a saved frame to the service in pipe-sized chunks.
+fn send_dev_frame(svc: Service<'_>, plain: &[u8]) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let chunks: Vec<&[u8]> = plain.chunks(blockit_core::dev::DEV_CHUNK).collect();
+    let parts = chunks.len() as u32;
+    for (i, c) in chunks.into_iter().enumerate() {
+        svc.send(AgentToService::DevFrame {
+            id,
+            part: i as u32,
+            parts,
+            data: blockit_core::dev::b64_encode(c),
+        });
+    }
+    eprintln!(
+        "[{}] dev frame sent ({:.0} KB, {parts} parts)",
+        crate::now_ms(),
+        plain.len() as f64 / 1024.0
+    );
 }
 
 /// Ctrl, Alt, Shift, Win or Backspace still held down.
@@ -503,6 +614,10 @@ fn pixels<C: ContextSource>(
         let ts = match msg {
             ScanMsg::Pixels(obs) => agent.on_pixels(&obs, Instant::now()),
             ScanMsg::Text(obs) => agent.on_ocr(&obs, Instant::now()),
+            ScanMsg::DevFrame(plain) => {
+                send_dev_frame(svc, &plain);
+                Vec::new()
+            }
             ScanMsg::Moved(regions) => {
                 agent.on_moved(&regions);
                 if let Some(w) = agent.browser_watch()
@@ -621,7 +736,7 @@ pub fn run<C: ContextSource>(
                                 agent::GET_OUT_KEYS
                             );
                         }
-                        drain(agent, overlay, svc);
+                        drain(agent, overlay, px, svc);
                     }
                 } else if id != 0 && id == RELOCATE.get() {
                     let _ = KillTimer(None, id);
@@ -640,7 +755,7 @@ pub fn run<C: ContextSource>(
                     if overlay.is_active() {
                         let _ = overlay.refresh();
                     }
-                    drain(agent, overlay, svc);
+                    drain(agent, overlay, px, svc);
                     // The inbox too, in case a wake-up message was lost.
                     service_msgs(agent, overlay, svc);
                     for s in std::mem::take(&mut agent.recall.finished) {
@@ -709,12 +824,12 @@ pub fn run<C: ContextSource>(
             }
             if msg.hwnd.is_invalid() && msg.message == WM_APP_GEOMETRY {
                 let _ = overlay.refresh();
-                drain(agent, overlay, svc);
+                drain(agent, overlay, px, svc);
                 continue;
             }
             if msg.hwnd.is_invalid() && msg.message == WM_APP_INPUT {
                 overlay.handle_input();
-                drain(agent, overlay, svc);
+                drain(agent, overlay, px, svc);
                 continue;
             }
             if msg.message == WM_HOTKEY && msg.wParam.0 == GET_OUT_HOTKEY as usize {

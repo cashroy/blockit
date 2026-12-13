@@ -491,6 +491,23 @@ impl DxgiCapture {
         })
     }
 
+    /// S16d dev mode: the last thumbnail `monitor` delivered (BGRA, the
+    /// same pixels the scan saw) and its mapping. `None` until it has a
+    /// frame. A copy, made only when the user clicks "This is wrong".
+    pub fn last_thumb(&self, monitor: MonitorId) -> Option<(u32, u32, Vec<u8>, Mapping)> {
+        let o = self.outputs.iter().find(|o| o.info.id == monitor)?;
+        let s = o.scaler.as_ref()?;
+        if !o.primed || o.buf.len() != (s.w * s.h * 4) as usize {
+            return None;
+        }
+        Some((s.w, s.h, o.buf.clone(), self.mapping(monitor)?))
+    }
+
+    /// Monitors with their screen bounds.
+    pub fn monitor_bounds(&self) -> Vec<(MonitorId, Rect)> {
+        self.outputs.iter().map(|o| (o.info.id, o.info.bounds)).collect()
+    }
+
     /// Read `screen` (clamped to its monitor, capped at `max_w`×`max_h`) at
     /// full resolution from the last frame the monitor delivered. Only
     /// that rectangle crosses to the CPU (a small staging texture made for

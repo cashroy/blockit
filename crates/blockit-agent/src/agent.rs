@@ -643,6 +643,12 @@ impl<C: ContextSource> Agent<C> {
         self.asked.contains(&window)
     }
 
+    /// S16d: what a window's card is about (read before "This is wrong"
+    /// resets it).
+    pub fn reason_of(&self, window: WindowId) -> Option<Hit> {
+        self.windows.get(&window).and_then(Tracked::reason)
+    }
+
     /// The app (exe name) of a tracked window, for counts-only reports.
     pub fn app_of(&self, window: WindowId) -> Option<String> {
         self.windows.get(&window).map(|t| t.app.clone())

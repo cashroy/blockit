@@ -25,7 +25,9 @@ use thiserror::Error;
 /// 5 (S13): online features (registration, pairing code, partners).
 /// 6 (S15): stats, quotes, "I'm struggling", the verse switch, first-run
 /// setup before a password exists.
-pub const PROTOCOL_VERSION: u32 = 6;
+/// 7 (S16d): dev mode (dev frames, `SetDevMode`, `GetDev`, `ClearDev`) and
+/// "Help improve block it." samples.
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// The service's pipe.
 pub const PIPE_NAME: &str = r"\\.\pipe\blockit";
@@ -110,6 +112,17 @@ pub enum AgentToService {
         from_ms: i64,
         to_ms: i64,
     },
+    /// S16d dev mode: one chunk of a frame the user marked "This is wrong"
+    /// ([`crate::dev`] plain form, base64). Saved only while dev mode is on.
+    DevFrame {
+        id: u64,
+        part: u32,
+        parts: u32,
+        data: String,
+    },
+    /// S16d "Help improve block it.": numbers only. Sent on only while
+    /// sharing is on.
+    Improve(crate::dev::ImproveSample),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -223,6 +236,25 @@ pub enum UiToService {
         #[serde(default)]
         hidden: Vec<String>,
     },
+    /// S16d: developer mode on or off. Needs the password typed again
+    /// (throttled like unlocking), even on an unlocked connection.
+    SetDevMode {
+        password: String,
+        on: bool,
+    },
+    /// S16d, unlocked: dev mode state and the saved frames' count and size.
+    GetDev,
+    /// S16d, unlocked: delete every saved dev frame.
+    ClearDev,
+}
+
+/// S16d: what the Developer mode page shows.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DevView {
+    pub enabled: bool,
+    pub frames: u32,
+    pub bytes: u64,
+    pub cap_bytes: u64,
 }
 
 /// Online state for the settings app (S13).
@@ -284,6 +316,8 @@ pub enum ServiceToUi {
     },
     /// S15: the content section (own + synced quotes and verses).
     Content(Box<crate::config::Content>),
+    /// S16d.
+    Dev(DevView),
     Error {
         code: UiErrorCode,
         message: String,

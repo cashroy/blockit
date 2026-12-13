@@ -83,7 +83,16 @@ pub struct Shared {
     pub flush_now: AtomicBool,
     /// Realtime is joined and recently heard from.
     live: AtomicBool,
+    /// S16d "Help improve block it." samples waiting to be sent.
+    pub improve: Mutex<Vec<blockit_core::dev::ImproveSample>>,
 }
+
+/// S16d: samples per request (the server takes at most this many).
+pub const IMPROVE_BATCH: usize = 50;
+/// S16d: samples kept while offline (the oldest are kept; later ones drop).
+pub const IMPROVE_QUEUE: usize = 200;
+/// S16d: send at most this often unless a batch is full.
+const IMPROVE_EVERY: Duration = Duration::from_secs(10 * 60);
 
 impl std::fmt::Debug for Job {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -100,6 +109,7 @@ impl Shared {
             view: Mutex::new(RemoteView::default()),
             flush_now: AtomicBool::new(false),
             live: AtomicBool::new(false),
+            improve: Mutex::new(Vec::new()),
         }
     }
 }
@@ -193,6 +203,8 @@ impl Rt {
 }
 
 struct Worker {
+    /// S16d: last "Help improve" send.
+    last_improve: Option<Instant>,
     ctx: Arc<Ctx>,
     http: Arc<WinHttp>,
     project: Project,
@@ -255,6 +267,7 @@ pub fn run(ctx: Arc<Ctx>) {
         content_rev: None,
         last_refresh: None,
         next_push: now,
+        last_improve: None,
     };
     loop {
         let wait = w.next_wait();
@@ -271,13 +284,48 @@ pub fn run(ctx: Arc<Ctx>) {
             let _ = job.reply.send(r);
         }
         w.tick();
+        w.improve(false);
         ctx.cloud.live.store(w.online() && w.rt.live(), Ordering::Relaxed);
     }
     w.final_flush();
+    w.improve(true);
     w.rt.close();
 }
 
 impl Worker {
+    /// S16d: send queued "Help improve" samples (anonymous RPC, any install,
+    /// online features or not). Numbers only.
+    fn improve(&mut self, stopping: bool) {
+        let cfg = self.ctx.improve();
+        let mut q = lock(&self.ctx.cloud.improve);
+        let Some(id) = cfg.install_id.filter(|id| cfg.share && !id.is_nil()) else {
+            q.clear();
+            return;
+        };
+        let due = self.last_improve.is_none_or(|t| t.elapsed() >= IMPROVE_EVERY);
+        if q.is_empty() || !(stopping || due || q.len() >= IMPROVE_BATCH) {
+            return;
+        }
+        let n = q.len().min(IMPROVE_BATCH);
+        let batch: Vec<_> = q.drain(..n).collect();
+        drop(q);
+        self.last_improve = Some(Instant::now());
+        let args = serde_json::json!({ "p_install": id, "p_samples": batch });
+        match self.client().rpc_anon("submit_improve", args) {
+            Ok(()) => slog!("sent {n} improve samples"),
+            // Refused (limit, bad row): drop them, never retry in a loop.
+            Err(NetError::Status(s, m)) if (400..500).contains(&s) => {
+                slog!("improve samples refused ({s}: {m}); dropped");
+            }
+            Err(e) => {
+                slog!("improve samples not sent ({e}); kept for later");
+                let mut q = lock(&self.ctx.cloud.improve);
+                let room = IMPROVE_QUEUE.saturating_sub(q.len());
+                q.splice(0..0, batch.into_iter().take(room));
+            }
+        }
+    }
+
     fn client(&self) -> Client<'_> {
         Client {
             http: &*self.http,

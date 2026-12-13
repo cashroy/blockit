@@ -11,7 +11,8 @@
 use crate::platform::{PlatformError, PlatformResult, SecretStore};
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::Security::Cryptography::{
-    CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+    CRYPT_INTEGER_BLOB, CRYPTPROTECT_LOCAL_MACHINE, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData,
+    CryptUnprotectData,
 };
 use windows::core::w;
 
@@ -87,9 +88,69 @@ impl SecretStore for Dpapi {
     }
 }
 
+const DEV_ENTROPY: &[u8] = b"blockit.dev.v1";
+
+/// S16d dev frames: DPAPI **machine** scope, so an admin terminal running
+/// `tools/eval` can read what the service (SYSTEM) saved. The files sit in
+/// the admin-only `%ProgramData%\blockit\dev`; the seal keeps them unreadable
+/// off this PC (another machine, a copied disk image without this Windows).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct DpapiMachine;
+
+impl SecretStore for DpapiMachine {
+    fn seal(&self, plaintext: &[u8]) -> PlatformResult<Vec<u8>> {
+        let input = blob(plaintext);
+        let entropy = blob(DEV_ENTROPY);
+        let mut out = CRYPT_INTEGER_BLOB::default();
+        // SAFETY: input/entropy borrow live slices; DPAPI only reads them.
+        unsafe {
+            CryptProtectData(
+                &input,
+                w!("block it dev frame"),
+                Some(&entropy),
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN | CRYPTPROTECT_LOCAL_MACHINE,
+                &mut out,
+            )
+            .map_err(|e| PlatformError::Other(format!("DPAPI seal: {e}")))?;
+            Ok(take(out))
+        }
+    }
+
+    fn unseal(&self, sealed: &[u8]) -> PlatformResult<Vec<u8>> {
+        let input = blob(sealed);
+        let entropy = blob(DEV_ENTROPY);
+        let mut out = CRYPT_INTEGER_BLOB::default();
+        // SAFETY: as in `seal`.
+        unsafe {
+            CryptUnprotectData(
+                &input,
+                None,
+                Some(&entropy),
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
+            .map_err(|e| PlatformError::Other(format!("DPAPI unseal: {e}")))?;
+            Ok(take(out))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn machine_scope_round_trip() {
+        let d = DpapiMachine;
+        let sealed = d.seal(b"frame").unwrap();
+        assert_eq!(d.unseal(&sealed).unwrap(), b"frame");
+        // Different entropy: the config store can't open a dev blob.
+        assert!(Dpapi.unseal(&sealed).is_err());
+    }
 
     #[test]
     fn seal_round_trip_and_tamper() {

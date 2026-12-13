@@ -19,6 +19,9 @@
 //! - `ApproveUninstall` (S11) needs the password typed again, or a
 //!   partner's one-time token (also while locked); both count towards the
 //!   same throttle. The token is used up on success.
+//! - `SetDevMode` (S16d) needs an unlocked connection **and** the password
+//!   typed again; `SetConfig` can't change `dev`. `GetDev` / `ClearDev`
+//!   need an unlocked connection.
 //! - Nothing here logs a password, and the hash never leaves the service.
 
 use crate::state::{Lockout, Record};
@@ -60,6 +63,8 @@ pub struct UiState<'a> {
     pub effective_strictness: Strictness,
     pub now: Instant,
     pub now_ms: i64,
+    /// S16d: a fresh random id, used if "Help improve" is turned on now.
+    pub fresh_id: uuid::Uuid,
 }
 
 /// What the caller must do after a request.
@@ -131,6 +136,8 @@ pub fn changed_sections(a: &Config, b: &Config) -> Vec<String> {
     check("quotes", a.content.own_quotes == b.content.own_quotes);
     check("verses", a.content.own_verses == b.content.own_verses && a.content.verses == b.content.verses);
     check("struggling", a.content.struggling_notice == b.content.struggling_notice);
+    check("dev", a.dev == b.dev);
+    check("improve", a.improve.share == b.improve.share);
     v.dedup();
     v
 }
@@ -392,6 +399,15 @@ pub fn handle(req: UiToService, conn: &mut UiConn, st: &mut UiState<'_>) -> Outc
             c.content.pack_off = st.config.content.pack_off;
             c.content.pack_hidden = st.config.content.pack_hidden.clone();
             c.content.pack_dirty = st.config.content.pack_dirty;
+            // S16d: dev mode has its own (password) request; the sharing id
+            // is the service's: kept while on, new when turned on, dropped
+            // when off.
+            c.dev = st.config.dev;
+            c.improve.install_id = match (c.improve.share, st.config.improve.install_id) {
+                (false, _) => None,
+                (true, Some(id)) if st.config.improve.share => Some(id),
+                (true, _) => Some(st.fresh_id),
+            };
             c.normalize();
             if let Err(e) = c.validate() {
                 return err(UiErrorCode::InvalidConfig, e.to_string());
@@ -438,6 +454,36 @@ pub fn handle(req: UiToService, conn: &mut UiConn, st: &mut UiState<'_>) -> Outc
                 ..Outcome::default()
             }
         }
+        UiToService::SetDevMode { password, on } => {
+            if !password_set {
+                return err(UiErrorCode::Locked, "Set up a password first.");
+            }
+            if let Err(o) = check_password(st, &password) {
+                return o;
+            }
+            if st.config_unreadable {
+                return err(UiErrorCode::Internal, "The stored settings can't be read.");
+            }
+            if st.config.dev.enabled == on {
+                return reply(ServiceToUi::Ok);
+            }
+            let mut c = st.config.clone();
+            c.dev.enabled = on;
+            Outcome {
+                reply: Some(ServiceToUi::Ok),
+                new_config: Some(Box::new(c)),
+                records: vec![Record::SettingsChanged {
+                    at_ms: st.now_ms,
+                    sections: vec!["dev".into()],
+                }],
+                ..Outcome::default()
+            }
+        }
+        // Counted / cleared by the service (files on disk).
+        UiToService::GetDev | UiToService::ClearDev => Outcome {
+            local: Some(Box::new(req)),
+            ..Outcome::default()
+        },
         UiToService::EnableRemote { .. }
         | UiToService::DisableRemote
         | UiToService::CreatePairingCode
@@ -483,6 +529,7 @@ mod tests {
                 effective_strictness: Strictness::Standard,
                 now: self.now,
                 now_ms: 1_000_000,
+                fresh_id: uuid::Uuid::from_u128(0x1234),
             };
             let o = handle(req, conn, &mut st);
             self.paused = st.paused_until_ms;
@@ -491,6 +538,66 @@ mod tests {
             }
             o
         }
+    }
+
+    #[test]
+    fn dev_mode_needs_the_password_again() {
+        let mut w = World::new();
+        let mut c = UiConn::new(w.now);
+        let on = |p: &str| UiToService::SetDevMode {
+            password: p.into(),
+            on: true,
+        };
+        // No password yet: refused.
+        assert_eq!(code(&w.run(&mut c, on("x"))), Some(UiErrorCode::Locked));
+        w.run(
+            &mut c,
+            UiToService::SetupPassword {
+                password: "hunter22".into(),
+            },
+        );
+        assert!(c.unlocked);
+        // Unlocked, but a wrong password still fails (and counts).
+        assert_eq!(code(&w.run(&mut c, on("nope"))), Some(UiErrorCode::WrongPassword));
+        assert!(!w.config.dev.enabled);
+        let o = w.run(&mut c, on("hunter22"));
+        assert!(matches!(o.reply, Some(ServiceToUi::Ok)));
+        assert!(w.config.dev.enabled);
+        assert!(matches!(&o.records[..], [Record::SettingsChanged { sections, .. }] if sections == &["dev"]));
+        // SetConfig can't turn it off.
+        let mut cfg = w.config.clone();
+        cfg.dev.enabled = false;
+        w.run(&mut c, UiToService::SetConfig(Box::new(cfg)));
+        assert!(w.config.dev.enabled);
+        // Locked: no dev requests at all.
+        let mut other = UiConn::new(w.now);
+        assert_eq!(code(&w.run(&mut other, on("hunter22"))), Some(UiErrorCode::Locked));
+        assert_eq!(code(&w.run(&mut other, UiToService::GetDev)), Some(UiErrorCode::Locked));
+        assert_eq!(code(&w.run(&mut other, UiToService::ClearDev)), Some(UiErrorCode::Locked));
+        assert!(w.run(&mut c, UiToService::GetDev).local.is_some());
+        assert!(w.run(&mut c, UiToService::ClearDev).local.is_some());
+    }
+
+    #[test]
+    fn improve_id_belongs_to_the_service() {
+        let mut w = World::new();
+        let mut c = UiConn::new(w.now);
+        let mut cfg = w.config.clone();
+        cfg.improve.share = true;
+        cfg.improve.install_id = Some(uuid::Uuid::from_u128(99));
+        let o = w.run(&mut c, UiToService::SetConfig(Box::new(cfg)));
+        assert!(matches!(&o.records[..], [Record::SettingsChanged { sections, .. }] if sections == &["improve"]));
+        assert_eq!(w.config.improve.install_id, Some(uuid::Uuid::from_u128(0x1234)));
+        // Kept while on.
+        let mut cfg = w.config.clone();
+        cfg.improve.install_id = None;
+        w.run(&mut c, UiToService::SetConfig(Box::new(cfg)));
+        assert_eq!(w.config.improve.install_id, Some(uuid::Uuid::from_u128(0x1234)));
+        // Dropped when off.
+        let mut cfg = w.config.clone();
+        cfg.improve.share = false;
+        w.run(&mut c, UiToService::SetConfig(Box::new(cfg)));
+        assert_eq!(w.config.improve.install_id, None);
     }
 
     fn code(o: &Outcome) -> Option<UiErrorCode> {

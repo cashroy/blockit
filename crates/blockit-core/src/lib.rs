@@ -15,6 +15,7 @@
 pub mod bible;
 pub mod config;
 pub mod crypto;
+pub mod dev;
 #[cfg(windows)]
 pub mod dpapi;
 pub mod event;

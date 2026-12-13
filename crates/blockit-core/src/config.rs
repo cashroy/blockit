@@ -34,6 +34,31 @@ pub struct Config {
     /// S15: quotes and Bible verses for the block card and the "I'm
     /// struggling" screen.
     pub content: Content,
+    /// S16d: developer mode (saves frames the user marks as wrong, on this
+    /// PC only). Changed only through `SetDevMode` with the password.
+    pub dev: DevMode,
+    /// S16d: opt-in "Help improve block it." (numbers only).
+    pub improve: Improve,
+}
+
+/// S16d developer mode. Off by default; needs the settings password to
+/// change. When on, "This is wrong" saves that frame (encrypted, admin-only,
+/// capped) for `tools/eval`. Never frames of blocks nobody marked as wrong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DevMode {
+    pub enabled: bool,
+}
+
+/// S16d "Help improve block it.": scores, which check fired, app name,
+/// strictness and the "this was wrong" flag. Never screenshots or text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Improve {
+    pub share: bool,
+    /// Random id sent with samples (rate limiting only); new each time
+    /// sharing is turned on, dropped when it is turned off.
+    pub install_id: Option<Uuid>,
 }
 
 impl Default for Config {
@@ -66,6 +91,8 @@ impl Config {
             security: Security::default(),
             remote: RemotePairing::default(),
             content: Content::default(),
+            dev: DevMode::default(),
+            improve: Improve::default(),
         }
     }
 

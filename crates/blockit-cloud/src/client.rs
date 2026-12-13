@@ -172,6 +172,19 @@ impl Client<'_> {
         serde_json::from_slice(&body).map_err(|e| NetError::Bad(format!("{name}: {e}")))
     }
 
+    /// S16d: an RPC as the anonymous role (publishable key only, no
+    /// account): "Help improve block it." works for every install.
+    pub fn rpc_anon(&self, name: &str, args: Value) -> Result<(), NetError> {
+        self.call(
+            Method::Post,
+            &format!("/rest/v1/rpc/{name}"),
+            None,
+            &[],
+            Some(&args),
+        )
+        .map(|_| ())
+    }
+
     /// Read rows: `query` is PostgREST's (`select=…&order=…`). RLS decides
     /// which rows come back.
     pub fn select<T: DeserializeOwned>(
