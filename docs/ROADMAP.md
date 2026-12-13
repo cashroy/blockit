@@ -31,7 +31,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S17 Release** (2026-12-13): tray icon, 0.1.7 MSI, AGPL-3.0, update check, repo public (Gmail scrubbed from history), v0.1.7 on GitHub Releases, cashroy.github.io/blockit/.
 - ☑ **S17b Web app feels native** (2026-12-13): bottom tab bar, slide transitions without reloads, pull-to-refresh, edge-swipe back, no zoom/selection glitches, bottom sheets, richer manifest; lock and push unchanged.
 - ☑ **S18 macOS capture + OCR** (2026-12-13): ScreenCaptureKit capture + change gate, Vision OCR, AppKit overlay (blur + card), mac dev modes; CI on Windows + macOS runners. Not yet run on a real Mac.
-- ☑ **S16d Dev mode + accuracy loop** (2026-12-13): dev-mode frames of wrong blocks (sealed on this PC), eval dev set + gate, opt-in numbers-only "Help improve". Notes: HISTORY.
+- ☑ **S16d Dev mode + accuracy loop** (2026-12-13): dev-mode frames of wrong blocks (sealed, numbers only for strong blocks), eval dev set + gate, Storage page, opt-in numbers-only "Help improve". Notes: HISTORY.
 - ☑ **S19 macOS daemon + install** (2026-12-13): mac agent loop (title/URL/AX text, card, service link), root launch daemon + per-user launch agent with the same IPC and password gate, unsigned .pkg + gated uninstall, Mac test pack (pre-release v0.2.0-mac-test). Not yet run on a real Mac.
 - ☐ **S16e Image blur** (owner 2026-12-13, after S16d: same pixel code): blur only a flagged image (thumbnail, album art, post) instead of blocking the whole window, following scrolling like word blur; still block the window for a big or playing video, several flagged images or a very strong score. Must pass the FPR gate + the S16d dev set. Also fixes the word-box colour (nearly invisible on white pages).
 - ☐ **S17c Pre-release polish** (owner 2026-12-13, after S16d; can run beside S16e if it stays out of the pixel/blur code):
@@ -158,6 +158,11 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - The **UIA text stage** (S2, not new) takes ~0.5 s per read on long Wikipedia pages (`visible_text` walks every Text element; every 10 s in front): build its text from the hit-test viewport range instead (as `visible_words` now does, 20–50 ms).
 - The managed agent's `%LOCALAPPDATA%lockitgent.log` held 10-day-old lines after the 0.1.3 restart (not written by the new agent?): check where a service-launched agent's stderr goes (environment block of `CreateProcessAsUser`).
 - Box colour is the veil tint (#fff4f3): nearly invisible on white pages (reads as a gap), a pale block on dark pages.
+
+**After S16d (dev mode, storage)**
+- **MSI 0.1.8 is built, not installed** (`target\installer\blockit-0.1.8-x64.msi`): the PC still runs 0.1.7. Installing needs the owner: Settings → Uninstall or update → "Allow an update", then the MSI with UAC.
+- Not visually checked: Developer mode, Storage, Help improve pages and the "Keep my stats" tick (no service-backed preview); check after installing 0.1.8. Not hit live: the improve 429 rate-limit path; uninstall with "Keep my stats".
+- No real dev frames yet: the eval dev gate ran on 5 fixture frames only. S17c will change the "This is wrong" flow; keep the strong-block rule (ARCHITECTURE).
 
 **Not verified / not covered yet**
 - Chrome/Firefox/Brave address bars (only Edge tested); `chrome://policy` / `edge://policy`; exclusive-fullscreen games + the minimise path; battery mode on a laptop; Game Bar recording detection; multi-monitor game checks; rotated monitors.
