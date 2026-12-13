@@ -6,7 +6,7 @@ Status key: ☐ not started · ◐ in progress · ☑ done
 
 Full notes, measurements and old prompts for finished milestones are in `docs/HISTORY.md`. Don't read it up front: open it (or grep it) only when a task touches that area.
 
-## Done (S0–S16c)
+## Done (S0–S17b)
 - ☑ **S0 Research + plan**: research, architecture, theme, workspace.
 - ☑ **S1 Toolchain + skeleton** (2026-11-24): Rust MSVC + VS 2022 Build Tools + Node, Cargo workspace, `blockit-core` config/IPC/Argon2id/OS traits.
 - ☑ **S2 Context + text detection** (2026-11-24): `blockit-detect` normalize/text/domain/context; agent's Windows `ContextSource` + event-driven watcher.
@@ -28,13 +28,13 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S16 Own small model → pretrained checker** (2026-12-06): own models lost the recall proxy without explicit data; **OpenNSFW2 veto after v1's cascade** ships: Standard FPR 0.45% → 0.14%, apps 0.21% → 0.10%, smoke 15/20 kept.
 - ☑ **S16b Word blur + escape hatch** (2026-12-06): a few explicit words get small boxes instead of a block, hidden while the screen moves; every card has "Get me out" + Ctrl+Alt+Backspace + "This is wrong"; explicit sites remembered per session.
 - ☑ **S16c App redesign** (2026-12-13): 11 flat tabs → 5 (Home, Blocking, People, Block card, Settings) with rarely used parts one level down; same gates; RAM as S9.
+- ☑ **S17 Release** (2026-12-13): tray icon, 0.1.7 MSI, AGPL-3.0, update check, repo public (Gmail scrubbed from history), v0.1.7 on GitHub Releases, cashroy.github.io/blockit/.
 - ☑ **S17b Web app feels native** (2026-12-13): bottom tab bar, slide transitions without reloads, pull-to-refresh, edge-swipe back, no zoom/selection glitches, bottom sheets, richer manifest; lock and push unchanged.
 
-## Still open from S0–S16c (read this; details in HISTORY)
+## Still open from S0–S17b (read this; details in HISTORY)
 **Rules + conventions**
 - Deps are pinned exactly in root `[workspace.dependencies]` (add there first); cargo warns on unused deps, so add a dep only in the session that uses it. `windows` crate `=0.62.2` features live there too.
 - Logs never contain titles, URLs or screen text. Budget counts **working set**.
-- **License not chosen**: ask the owner before the repo goes public (S17).
 - Fonts: no LT Superior files in `design/fonts/` yet (UI falls back to Segoe UI); drop them in and `build.rs` embeds them.
 - Any change to `image/blocks.rs` must re-run the full COCO gate (~25 min) and `_smoke`; `_runs/coco600` is a 4-min first check.
 
@@ -69,7 +69,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - Tamper alerts: a sleeping laptop whose `service_stop/sleep` upload didn't get out before the network dropped gets a `silent` flag (the late sleep event explains it), and now also a push.
 
 **After S15**
-- **Installed on this PC** (2026-12-04, upgraded in place to **0.1.1** in S15b; first installed as the S15 MSI, paired with "Charlie", Standard, verses on). Same-version MSIs don't upgrade: bump the workspace version before the next installer, or remove (needs "Allow an update") then install.
+- **Installed on this PC** (2026-12-04, upgraded in place to **0.1.1** in S15b; first installed as the S15 MSI, paired with the owner's name, Standard, verses on). Same-version MSIs don't upgrade: bump the workspace version before the next installer, or remove (needs "Allow an update") then install.
 - **Google sign-in on the PC** (loopback `http://127.0.0.1:*/callback`, added in the dashboard): pairing worked; Google's consent screen names `…supabase.co` until **brand verification** (submitted 2026-12-02 in Google Cloud > Branding, project `block-it-516310`) passes. **Checked 2026-12-04: not passed** (the only issue: home page `https://blockit.cashroy.uk` "not registered to you"). Fixed the same day with the owner: `cashroy.uk` verified in Search Console (Domain property, Cloudflare DNS, owner's Google account); `blockit.dpdns.org` removed from the client's JS origins and the authorized domains; `blockit@cashroy.uk` added as project Owner. **Re-verified 2026-12-06: branding verified, not yet published.** Before publishing (owner's choice): accept the Google Cloud Owner invite for blockit@cashroy.uk (pending; that account sees "You need additional access"), then, signed in as it, pick it as the user support email (shown to users), save, and Publish on the Branding page. Or publish with the owner's Google account.
 - **False positives in apps**: S15 raised the screen-scan thresholds for apps (`Thresholds::for_screen`: Standard needs classifier ≥ 0.97 alone or detector ≥ 0.5; Strict no longer weighs "sexy"). Measured in S16 (eval `apps` line, COCO + screens): v1 int8 Standard 0.21%, Strict 0.45%; **with the S16 checker 0.10% / 0.14%**.
 - The weekly summary push was not seen live (first one is due a week after pairing).
@@ -88,7 +88,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 
 **After S16 (accuracy)**
 - **Installed (2026-12-06):** 0.1.2 (checker) then 0.1.3 (checker + word blur) on this PC. Measured: idle 0.010% CPU / 10 MB; Rainbow Six Siege + OBS 0.149% / 21 MB avg (26.5 peak); service 0.000% / 11.7 MB. `blockit.exe`'s file version still reads 0.1.1 (Tauri's own version; the MSI/registry say 0.1.3).
-- **Models zip not uploaded:** `models-1` has no S16 asset yet (no `gh` CLI on this PC). The Surface can rebuild everything with `tools/models/setup.py` + `quantize.py` (checker included, SHA-checked), or the owner uploads a new zip of `models\` to the private release.
+- **Models zip not uploaded:** `models-1` has no S16 asset yet (`gh` is on this PC now, see After S17; `models-1` is public since S17). The Surface can rebuild everything with `tools/models/setup.py` + `quantize.py` (checker included, SHA-checked), or the owner uploads a new zip of `models\` to the private release.
 - **Training data (owner decision 2026-12-06):** **B (downloading an explicit dataset): no** (risk of illegal or non-consensual material). **C (LSPD, request to its authors, non-profit research only) is the path to a real recall measurement**, later. Until then the gate stays provisional: FPR measured, **recall not measured, no recall claims**; the 20 smoke screens are a proxy only. A (normal-only distillation, `tools/train`) stays as a fallback, but it lost recall in S16.
 - With a positive set (C): re-run the full gate, re-tune `score::CHECK` (0.1, from 20 screens: the weakest true block scored 0.13), re-quantize with explicit images in calibration, and retry `tools/train` (the MobileNetV4-small student runs 3–4× faster than v1).
 - Marqo ViT-tiny was the runner-up veto (keeps smoke to τ 0.3 but cuts fewer false blocks, 114 ms/crop); Falconsai is over budget.
@@ -98,9 +98,17 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - Parent mode: anyone with the password can pause (hiding Pause from a child is open).
 
 **After S16c (app redesign)**
-- The new layout is only in a dev build: it reaches this PC with the next MSI (S17 bumps the version; "Allow an update" now sits under Settings → Uninstall or update). The owner hasn't seen it live yet.
-- Tray (S17) must use the app's words: "Open block it.", "Pause…", "I'm struggling", "Quit" (ARCHITECTURE "Settings app", Layout).
+- The new layout reaches this PC with the 0.1.7 install (see After S17). The owner hasn't seen it live yet.
 - UI test without the service: `target\s16ctest\fake.js` + `bundle.py` (git-ignored) inline the UI with a fake `__TAURI__` (password `test`) into one file for the browser pane.
+
+**After S17 (release)**
+- **0.1.7 not installed on this PC** (owner skipped it): press "Allow an update" (Settings → Uninstall or update), then one UAC run of `target\s17test\upgrade017.ps1` (git-ignored; installs `target\s17test\blockit-017.msi`, the same file as the v0.1.7 release asset). Then test: tray menu (Open block it., Pause… asks for the password, I'm struggling, Quit; the app brings it back), the tray icon's state, Ctrl+Alt+Backspace and "Get me out" over a full-screen game (After S16b), no update panel on 0.1.7.
+- **Measured without installing** (60 s idle): 0.1.6 agent 0.049% CPU / 31.5 MB working set; 0.1.7 tray 0.000% / 7.1 MB. **Not measured:** gaming and streaming with the tray (`target\s17test\measure.ps1 <label> [secs]`, git-ignored).
+- **Unsigned:** SmartScreen warns. Owner signs up for SignPath Foundation (free): steps in `docs/SIGNING.md`; then Claude moves the release build to GitHub Actions.
+- **History rewritten (2026-12-13)** to remove a personal email: the **Surface needs a fresh clone** (or save local work, `git fetch`, `git reset --hard origin/main`). Backup bundle of the old history: owner's call to keep or delete (`blockit-before-scrub.bundle`, Claude scratchpad, may be cleared). GitHub can still show the old commits by SHA until GitHub Support purges them (optional).
+- **Releasing:** bump `[workspace.package] version`, `installer\build.ps1`, then `gh release create vX.Y.Z target\installer\blockit-X.Y.Z-x64.msi --title "block it. X.Y.Z" --notes-file …` (not a prerelease: the app's update check and the site's download button follow `releases/latest`). `gh` is portable at `%LOCALAPPDATA%\Programs\gh\bin\gh.exe` (not on PATH), signed in as `cashroy` on this PC only.
+- **Site:** `https://cashroy.github.io/blockit/` + a card in Apps (repo `cashroy/cashroy.github.io`). The page says "Under 1% CPU and 60 MB" and lists features: keep it in step with releases.
+- `models-1` is public now (models zip + `s11test-scripts.zip`; checked: throwaway test passwords only).
 
 **After S17b (web app feels native)**
 - Not yet tried on a real phone or as an installed app (headless Chrome at phone sizes only): check tab bar, swipe back (iOS standalone only), pull-to-refresh and the lock on the owner's iPhone.
@@ -128,9 +136,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 All done (S12–S14b, see Done above).
 
 ## Phase 4 — Polish & extras
-- ☐ **S17 Release** (only when you say so): make repo public, SignPath signing, auto-update, link from cashroy.github.io, docs.
-  > _Prompt:_ "block it S17: read CLAUDE.md, docs/ROADMAP.md (Still open incl. After S16, After S16b and After S16c) and docs/ARCHITECTURE.md (Processes, App, Word blur). git pull first. Build the tray icon (owner request below) first; do the release steps (public repo, licence, SignPath, auto-update, links) only after I say so in this session, asking me before each. Bump the version, build the MSI and upgrade this PC in one UAC run (then have me try Ctrl+Alt+Backspace and "Get me out" over a full-screen game, see After S16b); measure the tray's and agent's CPU/RAM idle, while gaming and while streaming. Budgets and privacy rule as always."
-  > **Owner request (2026-12-04): a tray icon, especially when the window is closed.** Today the app has no tray and closing the window ends it (ARCHITECTURE "App"). Build: a small tray process in the user session, started at sign-in (the service runs in session 0 and can't own a tray); the red-dot placeholder icon showing the state (protected / paused / offline); menu: Open block it., Pause (asks for the password), I'm struggling, Quit tray (protection keeps running); closing the window hides it to the tray and destroys the WebView so RAM stays low. Budgets: measure the tray's idle CPU and RAM (target a few MB, no WebView), fine while gaming and streaming. Update ARCHITECTURE when built.
+All done (S16–S17b, see Done above).
 
 ## Phase 5 — macOS
 **Owner goal (2026-12-13): a Mac version of block it.** with the same features and budgets as Windows. Constraints:
@@ -138,6 +144,7 @@ All done (S12–S14b, see Done above).
 - A real Mac is needed to test capture, overlay and permissions: ask the owner to find one or a trusted tester.
 - Signing + notarisation need the paid Apple Developer account (≈$99 USD/yr), so **flag it before buying**. Until then ship unsigned with right-click → Open instructions.
 - ☐ **S18 macOS capture + OCR**: ScreenCaptureKit backend, Vision OCR, overlay window.
+  > _Prompt:_ "block it S18: read CLAUDE.md, docs/ROADMAP.md (Phase 5, Still open) and docs/ARCHITECTURE.md (Processes, Detection cascade, Crate layout). git pull first. Start the Mac version behind the existing OS traits: a ScreenCaptureKit capture backend with the change gate, Vision OCR, and a click-through overlay window kept out of screen capture. There's no Mac here, so add a GitHub Actions workflow on a macOS runner (free now that the repo is public) that builds the workspace for macOS and runs the tests that need no screen; keep Windows unchanged (run the Windows tests too). Ask me before anything needs a real Mac, and flag the paid Apple Developer account before buying. Budgets and privacy rule as always."
 - ☐ **S19 macOS daemon + install**: launch daemon/agent, uninstall gate, notarisation.
 
 ## Decisions (2026-11-24)
