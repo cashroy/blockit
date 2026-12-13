@@ -45,6 +45,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          targets: x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked
@@ -68,3 +69,24 @@ jobs:
           ./target/release/blockit-agent --ocr-file "$RUNNER_TEMP/page.png"
           ./target/release/blockit-agent --ocr-file "$RUNNER_TEMP/page.png" --accurate
           ./target/release/blockit-agent --ocr-file "$RUNNER_TEMP/page.png" --scale 0.5
+      # Mac test pack (S19): a universal agent + measure.sh + MAC-TEST.md,
+      # zipped with exec bits kept, for testing by hand on a real Mac.
+      # Unsigned (ad-hoc only): no Apple Developer account yet.
+      - name: Mac test pack
+        run: |
+          cargo build --release --locked -p blockit-agent --target x86_64-apple-darwin
+          pack="$RUNNER_TEMP/blockit-mac-test"
+          mkdir -p "$pack"
+          lipo -create -output "$pack/blockit-agent" \
+            target/release/blockit-agent \
+            target/x86_64-apple-darwin/release/blockit-agent
+          codesign --force --sign - "$pack/blockit-agent"
+          lipo -info "$pack/blockit-agent"
+          cp tools/mac/measure.sh tools/mac/MAC-TEST.md "$pack/"
+          chmod +x "$pack/blockit-agent" "$pack/measure.sh"
+          (cd "$RUNNER_TEMP" && ditto -c -k --keepParent blockit-mac-test blockit-mac-test.zip)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blockit-mac-test
+          path: ${{ runner.temp }}/blockit-mac-test.zip
+          retention-days: 30

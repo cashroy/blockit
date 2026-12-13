@@ -4,15 +4,21 @@
 #
 #   tools/mac/measure.sh [SECS]          # default 60 s per mode
 #
-# Builds the release agent, then runs each dev mode for SECS while sampling
+# Builds the release agent (or uses blockit-agent next to this script,
+# as in the Mac test pack), then runs each dev mode for SECS while sampling
 # the process's CPU and RSS once a second with ps. Prints averages and
 # peaks only (counts, never screen text). Budgets: < 1% avg CPU, < 60 MB.
 # Run it twice: once on an idle desktop, once with a game (and OBS) running.
 set -eu
 secs=${1:-60}
-cd "$(dirname "$0")/../.."
-cargo build --release -p blockit-agent
-bin=./target/release/blockit-agent
+here=$(cd "$(dirname "$0")" && pwd)
+if [ -x "$here/blockit-agent" ]; then
+    bin="$here/blockit-agent" # Mac test pack: the agent sits next to us
+else
+    cd "$here/../.."
+    cargo build --release -p blockit-agent
+    bin=./target/release/blockit-agent
+fi
 
 sample() { # name, then the command
     name=$1; shift
