@@ -573,7 +573,7 @@ scenario('unblock requests: device asks, its partners decide, a command is queue
   assert.equal((await s.rows('select * from public.commands')).length, 1);
 });
 
-scenario('every public table has RLS on, and anon has no grants', async (s) => {
+scenario('every public table has RLS on, and anon has no grants (but S16d submit_improve)', async (s) => {
   await s.as('postgres');
   const noRls = await s.rows(`select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity`);
@@ -583,7 +583,7 @@ scenario('every public table has RLS on, and anon has no grants', async (s) => {
   assert.deepEqual(anonGrants, []);
   const anonFns = await s.rows(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname in ('public', 'private') and has_function_privilege('anon', p.oid, 'execute')`);
-  assert.deepEqual(anonFns, []);
+  assert.deepEqual(anonFns, [{ proname: 'submit_improve' }]);
 });
 
 // ------------------------------------------------------------------- S13
@@ -1514,4 +1514,62 @@ scenario('S15b rename a PC: only the partners and parents of its person; the PC 
   assert.equal((await s.one("select public.device_checkin('0.1.1') as c")).c.name, 'Sam desktop');
   await s.as(pc2);
   assert.equal((await s.one("select public.device_checkin('0.1.1') as c")).c.name, 'Sam laptop');
+});
+
+// ---------------------------------------------------- S16d help improve
+
+const IMPROVE = 'select public.submit_improve($1, $2::jsonb) as n';
+const sample = (o = {}) => ({
+  at_ms: Date.now(), app: 'chrome.exe', source: 'detector', category: 'explicit_image',
+  score: 0.82, strictness: 'standard', wrong: true, ...o,
+});
+
+scenario('S16d improve samples: anyone may submit, nobody may read', async (s) => {
+  const install = randomUUID();
+  for (const who of [null, await s.device()]) {
+    await s.as(who);
+    assert.equal((await s.one(IMPROVE, [install, JSON.stringify([sample(), sample({ wrong: false, score: null })])])).n, 2);
+    await s.fails('select * from public.improve_samples', [], /permission denied/);
+    await s.fails("insert into public.improve_samples (install_id, at, app, source, category, strictness, wrong) values ($1, now(), 'x', 'ocr', 'explicit_text', 'standard', true)", [install], /permission denied/);
+    await s.fails('delete from public.improve_samples', [], /permission denied/);
+  }
+  await s.as(await s.partner());
+  await s.fails('select * from public.improve_samples', [], /permission denied/);
+  await s.as('postgres');
+  const rows = await s.rows('select app, source, wrong, score from public.improve_samples where install_id = $1', [install]);
+  assert.equal(rows.length, 4);
+});
+
+scenario('S16d improve samples: fields are checked', async (s) => {
+  await s.as(null);
+  const id = randomUUID();
+  const bad = [
+    { app: 'Chrome.exe' }, { app: 'a/b' }, { app: 'x'.repeat(65) }, { app: '' }, { app: null },
+    { source: 'screenshot' }, { category: 'other' }, { score: 1.5 }, { score: -0.1 },
+    { strictness: 'max' }, { wrong: null },
+  ];
+  for (const b of bad) {
+    await s.fails(IMPROVE, [id, JSON.stringify([sample(b)])]);
+  }
+  await s.fails(IMPROVE, [id, JSON.stringify({ not: 'an array' })], /bad batch/);
+  await s.fails(IMPROVE, [null, '[]'], /bad batch/);
+  await s.fails(IMPROVE, [id, JSON.stringify(Array.from({ length: 51 }, () => sample()))], /at most 50/);
+  assert.equal((await s.one(IMPROVE, [id, '[]'])).n, 0);
+  // A clock far off is pulled into the last 7 days.
+  await s.one(IMPROVE, [id, JSON.stringify([sample({ at_ms: 0 }), sample({ at_ms: Date.now() + 864e8 })])]);
+  await s.as('postgres');
+  const { ok } = await s.one(`select bool_and(at <= now() and at >= now() - interval '7 days') as ok
+    from public.improve_samples where install_id = $1`, [id]);
+  assert.equal(ok, true);
+});
+
+scenario('S16d improve samples: 200 per install per hour', async (s) => {
+  await s.as(null);
+  const id = randomUUID();
+  const fifty = JSON.stringify(Array.from({ length: 50 }, () => sample()));
+  for (let i = 0; i < 4; i++) await s.one(IMPROVE, [id, fifty]);
+  const e = await s.fails(IMPROVE, [id, JSON.stringify([sample()])], /too many/);
+  assert.equal(e.code, 'PT429');
+  // Another install isn't affected.
+  assert.equal((await s.one(IMPROVE, [randomUUID(), JSON.stringify([sample()])])).n, 1);
 });
