@@ -31,6 +31,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S17 Release** (2026-12-13): tray icon, 0.1.7 MSI, AGPL-3.0, update check, repo public (Gmail scrubbed from history), v0.1.7 on GitHub Releases, cashroy.github.io/blockit/.
 - ☑ **S17b Web app feels native** (2026-12-13): bottom tab bar, slide transitions without reloads, pull-to-refresh, edge-swipe back, no zoom/selection glitches, bottom sheets, richer manifest; lock and push unchanged.
 - ☑ **S18 macOS capture + OCR** (2026-12-13): ScreenCaptureKit capture + change gate, Vision OCR, AppKit overlay (blur + card), mac dev modes; CI on Windows + macOS runners. Not yet run on a real Mac.
+- ◐ **S16d Dev mode + accuracy loop** (2026-12-13): owner's PC keeps the frames they mark "This is wrong" (local, DPAPI, admin-only, capped), `tools/eval` uses them as an FPR set, opt-in "Help improve block it." (numbers only).
 
 ## Still open from S0–S18 (read this; details in HISTORY)
 **Rules + conventions**
