@@ -147,12 +147,21 @@ All done (S16–S17b, see Done above).
   > _Prompt:_ "block it S18: read CLAUDE.md, docs/ROADMAP.md (Phase 5, Still open) and docs/ARCHITECTURE.md (Processes, Detection cascade, Crate layout). git pull first. Start the Mac version behind the existing OS traits: a ScreenCaptureKit capture backend with the change gate, Vision OCR, and a click-through overlay window kept out of screen capture. There's no Mac here, so add a GitHub Actions workflow on a macOS runner (free now that the repo is public) that builds the workspace for macOS and runs the tests that need no screen; keep Windows unchanged (run the Windows tests too). Ask me before anything needs a real Mac, and flag the paid Apple Developer account before buying. Budgets and privacy rule as always."
 - ☐ **S19 macOS daemon + install**: launch daemon/agent, uninstall gate, notarisation.
 
+## Phase 6 — Chromebook
+**Owner goal (2026-12-13):** "Can we also pencil in for chromebooks too?"
+- ☐ **S20 Chromebook (Chrome extension)**.
+  - ChromeOS doesn't let apps capture the whole screen in the background. The practical route is a **Chrome extension**, which covers the browser only: capture the visible tab, run the detector on-device (ONNX Runtime Web / WASM), and reuse the text and word-blur logic.
+  - Parent mode: force-install and lock it through Family Link or the Google Admin console.
+  - Android apps on ChromeOS would need MediaProjection (a permission prompt and a visible cast icon): weaker, an option to look into.
+  - Same privacy rule; must work on low-end Chromebooks.
+  - Chrome Web Store has a one-time **$5 USD** developer fee: flag it to the owner before paying.
+
 ## Decisions (2026-11-24)
 - Audience: **both** — Self mode (optional partner) and Parent mode.
-- **Open source, but the repo stays private until the owner says otherwise.** Don't publish, push publicly, or link it anywhere public.
+- **Open source:** the repo was private until the owner opened it; **public since 2026-12-13** (AGPL-3.0, S17).
 - Platforms: Windows, then macOS.
 - Backend: Supabase. Website: Cloudflare Pages (free, works with a private repo).
-- **Owner decision 2026-11-29: free dpdns.org domain for now.** Website at a free `*.dpdns.org` subdomain on Cloudflare Pages (DNS on Cloudflare), auth email via Resend as Supabase custom SMTP (confirmation + password reset on); alerts by **web push** (S14b). Avoid us.kg (suspended) and spam-prone TLDs (.xyz/.top/.party/.online). Later, once there are real users, move to a paid domain (`cashroy.uk`, ≈$5.30 USD/yr at Cloudflare): config change + re-add passkeys/push. Fallback if dpdns stalls: *.pages.dev + Gmail SMTP (app password).
+- **Owner decision 2026-11-29: free dpdns.org domain for now.** Website at a free `*.dpdns.org` subdomain on Cloudflare Pages (DNS on Cloudflare), auth email via Resend as Supabase custom SMTP (confirmation + password reset on); alerts by **web push** (S14b). Avoid us.kg (suspended) and spam-prone TLDs (.xyz/.top/.party/.online). Later, once there are real users, move to a paid domain (`cashroy.uk`, ≈$5.30 USD/yr at Cloudflare): config change + re-add passkeys/push. Fallback if dpdns stalls: *.pages.dev + Gmail SMTP (app password). **Update 2026-12-01:** the site moved to `blockit.cashroy.uk`; the owner already owns `cashroy.uk`, so the move to a paid domain is done.
 - Everything must stay on free tiers.
 - **Later / paid:** Sign in with Apple needs a paid Apple Developer account (≈$99 USD/yr); not planned until the owner decides (also needed for macOS notarisation, S19).
 - Name: **"block it."**, all lowercase (red dot). Owner decision 2026-11-24. The owner will supply the icon later.
