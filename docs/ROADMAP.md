@@ -172,7 +172,7 @@ All done (S16–S17b, see Done above).
 
 ## Phase 6 — Chromebook
 **Owner goal (2026-12-13):** "Can we also pencil in for chromebooks too?"
-- ☐ **S20 Chromebook (Chrome extension)**.
+- ◐ **S20 Chromebook (Chrome extension)**.
   - ChromeOS doesn't let apps capture the whole screen in the background. The practical route is a **Chrome extension**, which covers the browser only: capture the visible tab, run the detector on-device (ONNX Runtime Web / WASM), and reuse the text and word-blur logic.
   - Parent mode: force-install and lock it through Family Link or the Google Admin console.
   - Android apps on ChromeOS would need MediaProjection (a permission prompt and a visible cast icon): weaker, an option to look into.

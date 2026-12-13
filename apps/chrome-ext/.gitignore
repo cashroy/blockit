@@ -1,0 +1,5 @@
+# Rust build output of the WASM bridge
+wasm/target/
+# built extension and its zip
+dist/
+*.zip

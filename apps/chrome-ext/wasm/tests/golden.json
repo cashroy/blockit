@@ -1,0 +1,3561 @@
+[
+  {
+    "req": {
+      "op": "text",
+      "strictness": "relaxed",
+      "text": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week"
+    },
+    "res": {
+      "decision": "clean",
+      "tokens": 36
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "relaxed",
+      "title": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week"
+    },
+    "res": {
+      "hit": null
+    }
+  },
+  {
+    "req": {
+      "op": "text",
+      "strictness": "standard",
+      "text": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week"
+    },
+    "res": {
+      "decision": "clean",
+      "tokens": 36
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "standard",
+      "title": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week"
+    },
+    "res": {
+      "hit": null
+    }
+  },
+  {
+    "req": {
+      "op": "text",
+      "strictness": "strict",
+      "text": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week"
+    },
+    "res": {
+      "decision": "clean",
+      "tokens": 36
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "strict",
+      "title": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week"
+    },
+    "res": {
+      "hit": null
+    }
+  },
+  {
+    "req": {
+      "op": "text",
+      "strictness": "relaxed",
+      "text": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week pornhub"
+    },
+    "res": {
+      "decision": "blur",
+      "tokens": 37,
+      "words": [
+        "pornhub"
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "relaxed",
+      "title": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week pornhub"
+    },
+    "res": {
+      "hit": null
+    }
+  },
+  {
+    "req": {
+      "op": "text",
+      "strictness": "standard",
+      "text": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week pornhub"
+    },
+    "res": {
+      "decision": "blur",
+      "tokens": 37,
+      "words": [
+        "pornhub"
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "standard",
+      "title": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week pornhub"
+    },
+    "res": {
+      "hit": {
+        "category": "explicit_text",
+        "score": 10.0
+      }
+    }
+  },
+  {
+    "req": {
+      "op": "text",
+      "strictness": "strict",
+      "text": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week pornhub"
+    },
+    "res": {
+      "decision": "blur",
+      "tokens": 37,
+      "words": [
+        "pornhub"
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "strict",
+      "title": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week pornhub"
+    },
+    "res": {
+      "hit": {
+        "category": "explicit_text",
+        "score": 10.0
+      }
+    }
+  },
+  {
+    "req": {
+      "op": "text",
+      "strictness": "relaxed",
+      "text": "pornhub sexcam pornhub sexcam pornhub sexcam pornhub"
+    },
+    "res": {
+      "decision": "block",
+      "hit": {
+        "category": "explicit_text",
+        "score": 45.0
+      },
+      "tokens": 7
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "relaxed",
+      "title": "pornhub sexcam pornhub sexcam pornhub sexcam pornhub"
+    },
+    "res": {
+      "hit": {
+        "category": "explicit_text",
+        "score": 45.0
+      }
+    }
+  },
+  {
+    "req": {
+      "op": "text",
+      "strictness": "standard",
+      "text": "pornhub sexcam pornhub sexcam pornhub sexcam pornhub"
+    },
+    "res": {
+      "decision": "block",
+      "hit": {
+        "category": "explicit_text",
+        "score": 45.0
+      },
+      "tokens": 7
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "standard",
+      "title": "pornhub sexcam pornhub sexcam pornhub sexcam pornhub"
+    },
+    "res": {
+      "hit": {
+        "category": "explicit_text",
+        "score": 45.0
+      }
+    }
+  },
+  {
+    "req": {
+      "op": "text",
+      "strictness": "strict",
+      "text": "pornhub sexcam pornhub sexcam pornhub sexcam pornhub"
+    },
+    "res": {
+      "decision": "block",
+      "hit": {
+        "category": "explicit_text",
+        "score": 45.0
+      },
+      "tokens": 7
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "strict",
+      "title": "pornhub sexcam pornhub sexcam pornhub sexcam pornhub"
+    },
+    "res": {
+      "hit": {
+        "category": "explicit_text",
+        "score": 45.0
+      }
+    }
+  },
+  {
+    "req": {
+      "op": "text",
+      "strictness": "relaxed",
+      "text": "pornhub sexcam"
+    },
+    "res": {
+      "decision": "blur",
+      "tokens": 2,
+      "words": [
+        "pornhub",
+        "sexcam"
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "relaxed",
+      "title": "pornhub sexcam"
+    },
+    "res": {
+      "hit": {
+        "category": "explicit_text",
+        "score": 20.0
+      }
+    }
+  },
+  {
+    "req": {
+      "op": "text",
+      "strictness": "standard",
+      "text": "pornhub sexcam"
+    },
+    "res": {
+      "decision": "blur",
+      "tokens": 2,
+      "words": [
+        "pornhub",
+        "sexcam"
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "standard",
+      "title": "pornhub sexcam"
+    },
+    "res": {
+      "hit": {
+        "category": "explicit_text",
+        "score": 20.0
+      }
+    }
+  },
+  {
+    "req": {
+      "op": "text",
+      "strictness": "strict",
+      "text": "pornhub sexcam"
+    },
+    "res": {
+      "decision": "blur",
+      "tokens": 2,
+      "words": [
+        "pornhub",
+        "sexcam"
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "strict",
+      "title": "pornhub sexcam"
+    },
+    "res": {
+      "hit": {
+        "category": "explicit_text",
+        "score": 20.0
+      }
+    }
+  },
+  {
+    "req": {
+      "op": "text",
+      "strictness": "relaxed",
+      "text": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week sexcam the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week"
+    },
+    "res": {
+      "decision": "blur",
+      "tokens": 109,
+      "words": [
+        "sexcam"
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "relaxed",
+      "title": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week sexcam the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week"
+    },
+    "res": {
+      "hit": null
+    }
+  },
+  {
+    "req": {
+      "op": "text",
+      "strictness": "standard",
+      "text": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week sexcam the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week"
+    },
+    "res": {
+      "decision": "blur",
+      "tokens": 109,
+      "words": [
+        "sexcam"
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "standard",
+      "title": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week sexcam the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week"
+    },
+    "res": {
+      "hit": {
+        "category": "explicit_text",
+        "score": 10.0
+      }
+    }
+  },
+  {
+    "req": {
+      "op": "text",
+      "strictness": "strict",
+      "text": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week sexcam the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week"
+    },
+    "res": {
+      "decision": "blur",
+      "tokens": 109,
+      "words": [
+        "sexcam"
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "strict",
+      "title": "the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week sexcam the weather was mild and we walked to the market to buy bread apples and coffee before the school run then read the news about the local council budget and the new library opening next week"
+    },
+    "res": {
+      "hit": {
+        "category": "explicit_text",
+        "score": 10.0
+      }
+    }
+  },
+  {
+    "req": {
+      "op": "text",
+      "strictness": "relaxed",
+      "text": ""
+    },
+    "res": {
+      "decision": "clean",
+      "tokens": 0
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "relaxed",
+      "title": ""
+    },
+    "res": {
+      "hit": null
+    }
+  },
+  {
+    "req": {
+      "op": "text",
+      "strictness": "standard",
+      "text": ""
+    },
+    "res": {
+      "decision": "clean",
+      "tokens": 0
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "standard",
+      "title": ""
+    },
+    "res": {
+      "hit": null
+    }
+  },
+  {
+    "req": {
+      "op": "text",
+      "strictness": "strict",
+      "text": ""
+    },
+    "res": {
+      "decision": "clean",
+      "tokens": 0
+    }
+  },
+  {
+    "req": {
+      "op": "title",
+      "strictness": "strict",
+      "title": ""
+    },
+    "res": {
+      "hit": null
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "relaxed",
+      "url": "https://example.com/news/today"
+    },
+    "res": {
+      "hit": null,
+      "host": "example.com"
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "standard",
+      "url": "https://example.com/news/today"
+    },
+    "res": {
+      "hit": null,
+      "host": "example.com"
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "strict",
+      "url": "https://example.com/news/today"
+    },
+    "res": {
+      "hit": null,
+      "host": "example.com"
+    }
+  },
+  {
+    "req": {
+      "allowed": true,
+      "op": "url",
+      "url": "https://example.com/news/today"
+    },
+    "res": {
+      "hit": null,
+      "host": "example.com"
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "relaxed",
+      "url": "https://www.pornhub.com/videos"
+    },
+    "res": {
+      "hit": {
+        "category": "adult_domain",
+        "score": 3.402823466385289e+38
+      },
+      "host": "www.pornhub.com",
+      "listed": true
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "standard",
+      "url": "https://www.pornhub.com/videos"
+    },
+    "res": {
+      "hit": {
+        "category": "adult_domain",
+        "score": 3.402823466385289e+38
+      },
+      "host": "www.pornhub.com",
+      "listed": true
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "strict",
+      "url": "https://www.pornhub.com/videos"
+    },
+    "res": {
+      "hit": {
+        "category": "adult_domain",
+        "score": 3.402823466385289e+38
+      },
+      "host": "www.pornhub.com",
+      "listed": true
+    }
+  },
+  {
+    "req": {
+      "allowed": true,
+      "op": "url",
+      "url": "https://www.pornhub.com/videos"
+    },
+    "res": {
+      "hit": {
+        "category": "adult_domain",
+        "score": 3.402823466385289e+38
+      },
+      "host": "www.pornhub.com",
+      "listed": true
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "relaxed",
+      "url": "https://sub.adultfriendfinder.com/"
+    },
+    "res": {
+      "hit": {
+        "category": "adult_domain",
+        "score": 3.402823466385289e+38
+      },
+      "host": "sub.adultfriendfinder.com",
+      "listed": true
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "standard",
+      "url": "https://sub.adultfriendfinder.com/"
+    },
+    "res": {
+      "hit": {
+        "category": "adult_domain",
+        "score": 3.402823466385289e+38
+      },
+      "host": "sub.adultfriendfinder.com",
+      "listed": true
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "strict",
+      "url": "https://sub.adultfriendfinder.com/"
+    },
+    "res": {
+      "hit": {
+        "category": "adult_domain",
+        "score": 3.402823466385289e+38
+      },
+      "host": "sub.adultfriendfinder.com",
+      "listed": true
+    }
+  },
+  {
+    "req": {
+      "allowed": true,
+      "op": "url",
+      "url": "https://sub.adultfriendfinder.com/"
+    },
+    "res": {
+      "hit": {
+        "category": "adult_domain",
+        "score": 3.402823466385289e+38
+      },
+      "host": "sub.adultfriendfinder.com",
+      "listed": true
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "relaxed",
+      "url": "https://www.google.com/search?q=pornhub+sexcam"
+    },
+    "res": {
+      "hit": {
+        "category": "explicit_text",
+        "score": 20.0
+      },
+      "host": "www.google.com"
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "standard",
+      "url": "https://www.google.com/search?q=pornhub+sexcam"
+    },
+    "res": {
+      "hit": {
+        "category": "explicit_text",
+        "score": 20.0
+      },
+      "host": "www.google.com"
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "strict",
+      "url": "https://www.google.com/search?q=pornhub+sexcam"
+    },
+    "res": {
+      "hit": {
+        "category": "explicit_text",
+        "score": 20.0
+      },
+      "host": "www.google.com"
+    }
+  },
+  {
+    "req": {
+      "allowed": true,
+      "op": "url",
+      "url": "https://www.google.com/search?q=pornhub+sexcam"
+    },
+    "res": {
+      "hit": null,
+      "host": "www.google.com"
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "relaxed",
+      "url": "https://pornhubsexcam.example/watch"
+    },
+    "res": {
+      "hit": {
+        "category": "adult_domain",
+        "score": 29.0
+      },
+      "host": "pornhubsexcam.example"
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "standard",
+      "url": "https://pornhubsexcam.example/watch"
+    },
+    "res": {
+      "hit": {
+        "category": "adult_domain",
+        "score": 29.0
+      },
+      "host": "pornhubsexcam.example"
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "strict",
+      "url": "https://pornhubsexcam.example/watch"
+    },
+    "res": {
+      "hit": {
+        "category": "adult_domain",
+        "score": 29.0
+      },
+      "host": "pornhubsexcam.example"
+    }
+  },
+  {
+    "req": {
+      "allowed": true,
+      "op": "url",
+      "url": "https://pornhubsexcam.example/watch"
+    },
+    "res": {
+      "hit": null,
+      "host": "pornhubsexcam.example"
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "relaxed",
+      "url": "chrome://settings"
+    },
+    "res": {
+      "hit": null,
+      "host": null
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "standard",
+      "url": "chrome://settings"
+    },
+    "res": {
+      "hit": null,
+      "host": null
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "strict",
+      "url": "chrome://settings"
+    },
+    "res": {
+      "hit": null,
+      "host": null
+    }
+  },
+  {
+    "req": {
+      "allowed": true,
+      "op": "url",
+      "url": "chrome://settings"
+    },
+    "res": {
+      "hit": null,
+      "host": null
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "relaxed",
+      "url": "about:blank"
+    },
+    "res": {
+      "hit": null,
+      "host": null
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "standard",
+      "url": "about:blank"
+    },
+    "res": {
+      "hit": null,
+      "host": null
+    }
+  },
+  {
+    "req": {
+      "op": "url",
+      "strictness": "strict",
+      "url": "about:blank"
+    },
+    "res": {
+      "hit": null,
+      "host": null
+    }
+  },
+  {
+    "req": {
+      "allowed": true,
+      "op": "url",
+      "url": "about:blank"
+    },
+    "res": {
+      "hit": null,
+      "host": null
+    }
+  },
+  {
+    "req": {
+      "h": 200,
+      "op": "synth_frame",
+      "seed": 1,
+      "w": 320
+    },
+    "res": {
+      "h": 200,
+      "ok": true,
+      "w": 320
+    }
+  },
+  {
+    "req": {
+      "op": "gate"
+    },
+    "res": {
+      "changed": true,
+      "fraction": 1.0,
+      "image_regions": [
+        [
+          0,
+          0,
+          320,
+          200
+        ]
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "plan",
+      "regions": []
+    },
+    "res": {
+      "later": [],
+      "max_crops": 8,
+      "now": [
+        [
+          0,
+          0,
+          200,
+          200
+        ],
+        [
+          120,
+          0,
+          200,
+          200
+        ]
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "plan",
+      "regions": [
+        [
+          0,
+          0,
+          160,
+          100
+        ],
+        [
+          10,
+          10,
+          40,
+          40
+        ]
+      ]
+    },
+    "res": {
+      "later": [],
+      "max_crops": 8,
+      "now": [
+        [
+          0,
+          0,
+          160,
+          160
+        ],
+        [
+          10,
+          10,
+          40,
+          40
+        ]
+      ]
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        0,
+        0,
+        320,
+        200
+      ],
+      "op": "fingerprint"
+    },
+    "res": {
+      "key": "dddccccccccceeeeeeeeeeeeccc898898898eeeeeeeeeeeeccc8988a88a8b97b97b97eddccc8986bb6bb898b85b85ddddddaba6bb6bb8a8b96b96eddeeeeee6bb6bbacceeeeeeeeeeeeeee9cc9ccbddeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        0,
+        0,
+        320,
+        200
+      ],
+      "digest": true,
+      "kind": "classifier",
+      "op": "prep"
+    },
+    "res": {
+      "digest": {
+        "pick": [
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212
+        ],
+        "sum": 117483.8268,
+        "wsum": 5638726.628
+      },
+      "len": 150528,
+      "ok": true,
+      "placement": [
+        0,
+        0,
+        320,
+        200,
+        1.4285714626312256,
+        0.8928571343421936
+      ],
+      "size": 224
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        0,
+        0,
+        320,
+        200
+      ],
+      "digest": true,
+      "kind": "detector",
+      "op": "prep"
+    },
+    "res": {
+      "digest": {
+        "pick": [
+          0.9333333969116212,
+          0.9333333969116212,
+          0.0,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.0,
+          0.9333333969116212,
+          0.0
+        ],
+        "sum": 149828.2603,
+        "wsum": 7190772.655
+      },
+      "len": 307200,
+      "ok": true,
+      "placement": [
+        0,
+        0,
+        320,
+        200,
+        1.0,
+        1.0
+      ],
+      "size": 320
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        80,
+        50,
+        160,
+        66
+      ],
+      "op": "fingerprint"
+    },
+    "res": {
+      "key": "898898898898cbadcbdcbdcb898898898898a85b85b85b858a88a88a88a8a86b85b85b856bb6bb6bb6bb6bba85b85b856ba6bb6ba6bb6bba85b85b856bb6bb6ba6bb6baa85b85b856bb6bb6bb6bb6baa85b85b856bb6bb6bb6bb6bba85b85b85"
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        80,
+        50,
+        160,
+        66
+      ],
+      "digest": true,
+      "kind": "classifier",
+      "op": "prep"
+    },
+    "res": {
+      "digest": {
+        "pick": [
+          0.5882353186607361,
+          0.5272935628890991,
+          0.540388822555542,
+          0.3855045437812805,
+          0.37620773911476135,
+          0.4532913863658905,
+          0.40091028809547424,
+          0.381950318813324
+        ],
+        "sum": 86889.5701,
+        "wsum": 4170957.387
+      },
+      "len": 150528,
+      "ok": true,
+      "placement": [
+        80,
+        50,
+        160,
+        66,
+        0.7142857313156128,
+        0.2946428656578064
+      ],
+      "size": 224
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        80,
+        50,
+        160,
+        66
+      ],
+      "digest": true,
+      "kind": "detector",
+      "op": "prep"
+    },
+    "res": {
+      "digest": {
+        "pick": [
+          0.5882353186607361,
+          0.4333333671092987,
+          0.0,
+          0.6117647290229797,
+          0.0,
+          0.0,
+          0.688235342502594,
+          0.0
+        ],
+        "sum": 73145.9024,
+        "wsum": 3510830.259
+      },
+      "len": 307200,
+      "ok": true,
+      "placement": [
+        80,
+        50,
+        160,
+        66,
+        0.5,
+        0.5
+      ],
+      "size": 320
+    }
+  },
+  {
+    "req": {
+      "h": 200,
+      "op": "synth_frame",
+      "seed": 11,
+      "w": 320
+    },
+    "res": {
+      "h": 200,
+      "ok": true,
+      "w": 320
+    }
+  },
+  {
+    "req": {
+      "op": "gate"
+    },
+    "res": {
+      "changed": true,
+      "fraction": 0.6461538672447205,
+      "image_regions": [
+        [
+          0,
+          16,
+          288,
+          176
+        ]
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "gate",
+      "reset": true
+    },
+    "res": {
+      "ok": true
+    }
+  },
+  {
+    "req": {
+      "h": 270,
+      "op": "synth_frame",
+      "seed": 2,
+      "w": 480
+    },
+    "res": {
+      "h": 270,
+      "ok": true,
+      "w": 480
+    }
+  },
+  {
+    "req": {
+      "op": "gate"
+    },
+    "res": {
+      "changed": true,
+      "fraction": 1.0,
+      "image_regions": [
+        [
+          0,
+          0,
+          480,
+          270
+        ]
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "plan",
+      "regions": []
+    },
+    "res": {
+      "later": [],
+      "max_crops": 8,
+      "now": [
+        [
+          0,
+          0,
+          270,
+          270
+        ],
+        [
+          210,
+          0,
+          270,
+          270
+        ]
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "plan",
+      "regions": [
+        [
+          0,
+          0,
+          240,
+          135
+        ],
+        [
+          10,
+          10,
+          40,
+          40
+        ]
+      ]
+    },
+    "res": {
+      "later": [],
+      "max_crops": 8,
+      "now": [
+        [
+          0,
+          0,
+          240,
+          240
+        ],
+        [
+          10,
+          10,
+          40,
+          40
+        ]
+      ]
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        0,
+        0,
+        480,
+        270
+      ],
+      "op": "fingerprint"
+    },
+    "res": {
+      "key": "eeeeeeeeeeeeeeedeeceeeeeeeeeeeeeeeeeeee5de4ddceeeeeeeeded9cc9cc4dd4deceeeeeeeecdd6bb6bb4dd4deceeeeeeeecdd6bb6bb5cc6dddeeeeeeeedee8a97a98a9cddeeeeeeeeeeee997897897dddeeeeeeeeeeeeb97b97b97eddeee"
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        0,
+        0,
+        480,
+        270
+      ],
+      "digest": true,
+      "kind": "classifier",
+      "op": "prep"
+    },
+    "res": {
+      "digest": {
+        "pick": [
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212
+        ],
+        "sum": 122448.694,
+        "wsum": 5877634.162
+      },
+      "len": 150528,
+      "ok": true,
+      "placement": [
+        0,
+        0,
+        480,
+        270,
+        2.142857074737549,
+        1.2053571939468384
+      ],
+      "size": 224
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        0,
+        0,
+        480,
+        270
+      ],
+      "digest": true,
+      "kind": "detector",
+      "op": "prep"
+    },
+    "res": {
+      "digest": {
+        "pick": [
+          0.9333333969116212,
+          0.9333333969116212,
+          0.0,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.0,
+          0.9333333969116212,
+          0.0
+        ],
+        "sum": 140565.9484,
+        "wsum": 6746417.753
+      },
+      "len": 307200,
+      "ok": true,
+      "placement": [
+        0,
+        0,
+        480,
+        270,
+        1.5,
+        1.5
+      ],
+      "size": 320
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        120,
+        67,
+        240,
+        90
+      ],
+      "op": "fingerprint"
+    },
+    "res": {
+      "key": "eeeeeeeeeeeeeeeeee7de4deeeeadd6bb6bb6bb6bb4cc4deeeebdc6bb6bb6bb6bb4cc4deeeeadd6bb6bb6bb6bb4cc4ddeeeadd6bb6bb6bb6bb4cc4ddeeeadd6bb6bb6bb6bb4cc4deeeebdc6bb6bb6bb6bb4cc4deeeeadd6bb6bb6bb6bb5cc5cc"
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        120,
+        67,
+        240,
+        90
+      ],
+      "digest": true,
+      "kind": "classifier",
+      "op": "prep"
+    },
+    "res": {
+      "digest": {
+        "pick": [
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212
+        ],
+        "sum": 106849.2383,
+        "wsum": 5128116.938
+      },
+      "len": 150528,
+      "ok": true,
+      "placement": [
+        120,
+        67,
+        240,
+        90,
+        1.0714285373687744,
+        0.4017857015132904
+      ],
+      "size": 224
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        120,
+        67,
+        240,
+        90
+      ],
+      "digest": true,
+      "kind": "detector",
+      "op": "prep"
+    },
+    "res": {
+      "digest": {
+        "pick": [
+          0.9333333969116212,
+          0.0,
+          0.0,
+          0.9333333969116212,
+          0.0,
+          0.0,
+          0.9333333969116212,
+          0.0
+        ],
+        "sum": 81759.7928,
+        "wsum": 3923998.128
+      },
+      "len": 307200,
+      "ok": true,
+      "placement": [
+        120,
+        67,
+        240,
+        90,
+        0.75,
+        0.75
+      ],
+      "size": 320
+    }
+  },
+  {
+    "req": {
+      "h": 270,
+      "op": "synth_frame",
+      "seed": 12,
+      "w": 480
+    },
+    "res": {
+      "h": 270,
+      "ok": true,
+      "w": 480
+    }
+  },
+  {
+    "req": {
+      "op": "gate"
+    },
+    "res": {
+      "changed": true,
+      "fraction": 0.45686274766922,
+      "image_regions": [
+        [
+          160,
+          16,
+          288,
+          254
+        ]
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "gate",
+      "reset": true
+    },
+    "res": {
+      "ok": true
+    }
+  },
+  {
+    "req": {
+      "h": 360,
+      "op": "synth_frame",
+      "seed": 3,
+      "w": 200
+    },
+    "res": {
+      "h": 360,
+      "ok": true,
+      "w": 200
+    }
+  },
+  {
+    "req": {
+      "op": "gate"
+    },
+    "res": {
+      "changed": true,
+      "fraction": 1.0,
+      "image_regions": [
+        [
+          0,
+          0,
+          200,
+          360
+        ]
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "plan",
+      "regions": []
+    },
+    "res": {
+      "later": [],
+      "max_crops": 8,
+      "now": [
+        [
+          0,
+          0,
+          200,
+          200
+        ],
+        [
+          0,
+          160,
+          200,
+          200
+        ]
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "plan",
+      "regions": [
+        [
+          0,
+          0,
+          100,
+          180
+        ],
+        [
+          10,
+          10,
+          40,
+          40
+        ]
+      ]
+    },
+    "res": {
+      "later": [],
+      "max_crops": 8,
+      "now": [
+        [
+          0,
+          0,
+          180,
+          180
+        ],
+        [
+          10,
+          10,
+          40,
+          40
+        ]
+      ]
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        0,
+        0,
+        200,
+        360
+      ],
+      "op": "fingerprint"
+    },
+    "res": {
+      "key": "eeeeeeeeeeeeeeeeddddceddeeeeeeeeeeeeeeeca8b85dbaeeeeeeeeeeeeeeeca8b85dbaeeeeeeeeeeeeeeeca8b85dbaddc9a99a9dedeeedbaca9dcccdc898898dddeeeeeeeeeeeecdc898898dddeeeeeeeeeeeeeedcdccdceeeeeeeeeeeeeee"
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        0,
+        0,
+        200,
+        360
+      ],
+      "digest": true,
+      "kind": "classifier",
+      "op": "prep"
+    },
+    "res": {
+      "digest": {
+        "pick": [
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212
+        ],
+        "sum": 125968.6247,
+        "wsum": 6046985.067
+      },
+      "len": 150528,
+      "ok": true,
+      "placement": [
+        0,
+        0,
+        200,
+        360,
+        0.8928571343421936,
+        1.6071428060531616
+      ],
+      "size": 224
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        0,
+        0,
+        200,
+        360
+      ],
+      "digest": true,
+      "kind": "detector",
+      "op": "prep"
+    },
+    "res": {
+      "digest": {
+        "pick": [
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212
+        ],
+        "sum": 143017.079,
+        "wsum": 6865390.718
+      },
+      "len": 307200,
+      "ok": true,
+      "placement": [
+        0,
+        0,
+        200,
+        360,
+        1.1235954761505127,
+        1.125
+      ],
+      "size": 320
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        50,
+        90,
+        100,
+        120
+      ],
+      "op": "fingerprint"
+    },
+    "res": {
+      "key": "eeeeeeeeeeeeeeeeeedcbb85eeeeeeeeeeeeeeeeeedcbb85eeeeeeeeeeeeeeeeeedcbb85eeeeeeeeeeeeeeeeeedcbb85eeeeeeeeeeeeeeeeeedcba85eeeeeeeeeeeeeeeeeedcbb85ccbccbdedeeeeeeeeedcbb85898898ddceeeeeeeeedccc97"
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        50,
+        90,
+        100,
+        120
+      ],
+      "digest": true,
+      "kind": "classifier",
+      "op": "prep"
+    },
+    "res": {
+      "digest": {
+        "pick": [
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.6090335845947266
+        ],
+        "sum": 127259.7937,
+        "wsum": 6107275.408
+      },
+      "len": 150528,
+      "ok": true,
+      "placement": [
+        50,
+        90,
+        100,
+        120,
+        0.4464285671710968,
+        0.5357142686843872
+      ],
+      "size": 224
+    }
+  },
+  {
+    "req": {
+      "crop": [
+        50,
+        90,
+        100,
+        120
+      ],
+      "digest": true,
+      "kind": "detector",
+      "op": "prep"
+    },
+    "res": {
+      "digest": {
+        "pick": [
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.9333333969116212,
+          0.5973039865493774,
+          0.9333333969116212,
+          0.9333333969116212
+        ],
+        "sum": 216701.7386,
+        "wsum": 10401504.947
+      },
+      "len": 307200,
+      "ok": true,
+      "placement": [
+        50,
+        90,
+        100,
+        120,
+        0.3745318353176117,
+        0.375
+      ],
+      "size": 320
+    }
+  },
+  {
+    "req": {
+      "h": 360,
+      "op": "synth_frame",
+      "seed": 13,
+      "w": 200
+    },
+    "res": {
+      "h": 360,
+      "ok": true,
+      "w": 200
+    }
+  },
+  {
+    "req": {
+      "op": "gate"
+    },
+    "res": {
+      "changed": true,
+      "fraction": 0.5652173757553101,
+      "image_regions": [
+        [
+          16,
+          32,
+          176,
+          304
+        ]
+      ]
+    }
+  },
+  {
+    "req": {
+      "op": "gate",
+      "reset": true
+    },
+    "res": {
+      "ok": true
+    }
+  },
+  {
+    "req": {
+      "op": "judge",
+      "probs": [
+        0.1,
+        0.0,
+        0.85,
+        0.02,
+        0.03
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.019999999552965164,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.019999999552965164,
+      "tier": 0,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "det": [
+        0.9,
+        0.6,
+        0.3
+      ],
+      "op": "judge",
+      "probs": [
+        0.1,
+        0.0,
+        0.85,
+        0.02,
+        0.03
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.019999999552965164,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.019999999552965164,
+      "tier": 0,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.2,
+      "det": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "op": "judge",
+      "probs": [
+        0.1,
+        0.0,
+        0.85,
+        0.02,
+        0.03
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.019999999552965164,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.019999999552965164,
+      "tier": 0,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.05,
+      "op": "judge",
+      "probs": [
+        0.1,
+        0.0,
+        0.85,
+        0.02,
+        0.03
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.019999999552965164,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.019999999552965164,
+      "tier": 0,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "op": "judge",
+      "probs": [
+        0.1,
+        0.0,
+        0.85,
+        0.02,
+        0.03
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.019999999552965164,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.019999999552965164,
+      "tier": 1,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "det": [
+        0.9,
+        0.6,
+        0.3
+      ],
+      "op": "judge",
+      "probs": [
+        0.1,
+        0.0,
+        0.85,
+        0.02,
+        0.03
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.019999999552965164,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.019999999552965164,
+      "tier": 1,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.2,
+      "det": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "op": "judge",
+      "probs": [
+        0.1,
+        0.0,
+        0.85,
+        0.02,
+        0.03
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.019999999552965164,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.019999999552965164,
+      "tier": 1,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.05,
+      "op": "judge",
+      "probs": [
+        0.1,
+        0.0,
+        0.85,
+        0.02,
+        0.03
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.019999999552965164,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.019999999552965164,
+      "tier": 1,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "op": "judge",
+      "probs": [
+        0.1,
+        0.0,
+        0.85,
+        0.02,
+        0.03
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.019999999552965164,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.019999999552965164,
+      "tier": 2,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "det": [
+        0.9,
+        0.6,
+        0.3
+      ],
+      "op": "judge",
+      "probs": [
+        0.1,
+        0.0,
+        0.85,
+        0.02,
+        0.03
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.019999999552965164,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.019999999552965164,
+      "tier": 2,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.2,
+      "det": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "op": "judge",
+      "probs": [
+        0.1,
+        0.0,
+        0.85,
+        0.02,
+        0.03
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.019999999552965164,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.019999999552965164,
+      "tier": 2,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.05,
+      "op": "judge",
+      "probs": [
+        0.1,
+        0.0,
+        0.85,
+        0.02,
+        0.03
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.019999999552965164,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.019999999552965164,
+      "tier": 2,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.1,
+        0.3,
+        0.4,
+        0.2
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.5,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.5,
+      "tier": 0,
+      "verdict": "weak"
+    }
+  },
+  {
+    "req": {
+      "det": [
+        0.9,
+        0.6,
+        0.3
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.1,
+        0.3,
+        0.4,
+        0.2
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.5,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.5,
+      "tier": 0,
+      "verdict": "positive"
+    }
+  },
+  {
+    "req": {
+      "check": 0.2,
+      "det": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.1,
+        0.3,
+        0.4,
+        0.2
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.5,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.5,
+      "tier": 0,
+      "verdict": "weak"
+    }
+  },
+  {
+    "req": {
+      "check": 0.05,
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.1,
+        0.3,
+        0.4,
+        0.2
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.5,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.5,
+      "tier": 0,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.1,
+        0.3,
+        0.4,
+        0.2
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.5,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.5,
+      "tier": 1,
+      "verdict": "weak"
+    }
+  },
+  {
+    "req": {
+      "det": [
+        0.9,
+        0.6,
+        0.3
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.1,
+        0.3,
+        0.4,
+        0.2
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.5,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.5,
+      "tier": 1,
+      "verdict": "positive"
+    }
+  },
+  {
+    "req": {
+      "check": 0.2,
+      "det": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.1,
+        0.3,
+        0.4,
+        0.2
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.5,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.5,
+      "tier": 1,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.05,
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.1,
+        0.3,
+        0.4,
+        0.2
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.5,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.5,
+      "tier": 1,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.1,
+        0.3,
+        0.4,
+        0.2
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.5,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.5,
+      "tier": 2,
+      "verdict": "weak"
+    }
+  },
+  {
+    "req": {
+      "det": [
+        0.9,
+        0.6,
+        0.3
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.1,
+        0.3,
+        0.4,
+        0.2
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.5,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.5,
+      "tier": 2,
+      "verdict": "weak"
+    }
+  },
+  {
+    "req": {
+      "check": 0.2,
+      "det": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.1,
+        0.3,
+        0.4,
+        0.2
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.5,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.5,
+      "tier": 2,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.05,
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.1,
+        0.3,
+        0.4,
+        0.2
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.5,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.5,
+      "tier": 2,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.2,
+        0.05,
+        0.7,
+        0.05
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.8999999761581421,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.8999999761581421,
+      "tier": 0,
+      "verdict": "weak"
+    }
+  },
+  {
+    "req": {
+      "det": [
+        0.9,
+        0.6,
+        0.3
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.2,
+        0.05,
+        0.7,
+        0.05
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.8999999761581421,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.8999999761581421,
+      "tier": 0,
+      "verdict": "positive"
+    }
+  },
+  {
+    "req": {
+      "check": 0.2,
+      "det": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.2,
+        0.05,
+        0.7,
+        0.05
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.8999999761581421,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.8999999761581421,
+      "tier": 0,
+      "verdict": "weak"
+    }
+  },
+  {
+    "req": {
+      "check": 0.05,
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.2,
+        0.05,
+        0.7,
+        0.05
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.8999999761581421,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.8999999761581421,
+      "tier": 0,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.2,
+        0.05,
+        0.7,
+        0.05
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.8999999761581421,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.8999999761581421,
+      "tier": 1,
+      "verdict": "weak"
+    }
+  },
+  {
+    "req": {
+      "det": [
+        0.9,
+        0.6,
+        0.3
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.2,
+        0.05,
+        0.7,
+        0.05
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.8999999761581421,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.8999999761581421,
+      "tier": 1,
+      "verdict": "positive"
+    }
+  },
+  {
+    "req": {
+      "check": 0.2,
+      "det": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.2,
+        0.05,
+        0.7,
+        0.05
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.8999999761581421,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.8999999761581421,
+      "tier": 1,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.05,
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.2,
+        0.05,
+        0.7,
+        0.05
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.8999999761581421,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.8999999761581421,
+      "tier": 1,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.2,
+        0.05,
+        0.7,
+        0.05
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.8999999761581421,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.8999999761581421,
+      "tier": 2,
+      "verdict": "weak"
+    }
+  },
+  {
+    "req": {
+      "det": [
+        0.9,
+        0.6,
+        0.3
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.2,
+        0.05,
+        0.7,
+        0.05
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.8999999761581421,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.8999999761581421,
+      "tier": 2,
+      "verdict": "weak"
+    }
+  },
+  {
+    "req": {
+      "check": 0.2,
+      "det": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.2,
+        0.05,
+        0.7,
+        0.05
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.8999999761581421,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.8999999761581421,
+      "tier": 2,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.05,
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.2,
+        0.05,
+        0.7,
+        0.05
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.8999999761581421,
+      "needs_check": true,
+      "needs_detector": true,
+      "score": 0.8999999761581421,
+      "tier": 2,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.0,
+        0.01,
+        0.99,
+        0.0
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.9900000095367432,
+      "needs_check": true,
+      "needs_detector": false,
+      "score": 0.9900000095367432,
+      "tier": 0,
+      "verdict": "positive"
+    }
+  },
+  {
+    "req": {
+      "det": [
+        0.9,
+        0.6,
+        0.3
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.0,
+        0.01,
+        0.99,
+        0.0
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.9900000095367432,
+      "needs_check": true,
+      "needs_detector": false,
+      "score": 0.9900000095367432,
+      "tier": 0,
+      "verdict": "positive"
+    }
+  },
+  {
+    "req": {
+      "check": 0.2,
+      "det": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.0,
+        0.01,
+        0.99,
+        0.0
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.9900000095367432,
+      "needs_check": true,
+      "needs_detector": false,
+      "score": 0.9900000095367432,
+      "tier": 0,
+      "verdict": "positive"
+    }
+  },
+  {
+    "req": {
+      "check": 0.05,
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.0,
+        0.01,
+        0.99,
+        0.0
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.9900000095367432,
+      "needs_check": true,
+      "needs_detector": false,
+      "score": 0.9900000095367432,
+      "tier": 0,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.0,
+        0.01,
+        0.99,
+        0.0
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.9900000095367432,
+      "needs_check": true,
+      "needs_detector": false,
+      "score": 0.9900000095367432,
+      "tier": 1,
+      "verdict": "positive"
+    }
+  },
+  {
+    "req": {
+      "det": [
+        0.9,
+        0.6,
+        0.3
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.0,
+        0.01,
+        0.99,
+        0.0
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.9900000095367432,
+      "needs_check": true,
+      "needs_detector": false,
+      "score": 0.9900000095367432,
+      "tier": 1,
+      "verdict": "positive"
+    }
+  },
+  {
+    "req": {
+      "check": 0.2,
+      "det": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.0,
+        0.01,
+        0.99,
+        0.0
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.9900000095367432,
+      "needs_check": true,
+      "needs_detector": false,
+      "score": 0.9900000095367432,
+      "tier": 1,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.05,
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.0,
+        0.01,
+        0.99,
+        0.0
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.9900000095367432,
+      "needs_check": true,
+      "needs_detector": false,
+      "score": 0.9900000095367432,
+      "tier": 1,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.0,
+        0.01,
+        0.99,
+        0.0
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.9900000095367432,
+      "needs_check": true,
+      "needs_detector": false,
+      "score": 0.9900000095367432,
+      "tier": 2,
+      "verdict": "positive"
+    }
+  },
+  {
+    "req": {
+      "det": [
+        0.9,
+        0.6,
+        0.3
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.0,
+        0.01,
+        0.99,
+        0.0
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.9900000095367432,
+      "needs_check": true,
+      "needs_detector": false,
+      "score": 0.9900000095367432,
+      "tier": 2,
+      "verdict": "positive"
+    }
+  },
+  {
+    "req": {
+      "check": 0.2,
+      "det": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.0,
+        0.01,
+        0.99,
+        0.0
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.9900000095367432,
+      "needs_check": true,
+      "needs_detector": false,
+      "score": 0.9900000095367432,
+      "tier": 2,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.05,
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.0,
+        0.01,
+        0.99,
+        0.0
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": false,
+      "explicit": 0.9900000095367432,
+      "needs_check": true,
+      "needs_detector": false,
+      "score": 0.9900000095367432,
+      "tier": 2,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.05,
+        0.3,
+        0.05,
+        0.6
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.10000000149011612,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.10000000149011612,
+      "tier": 0,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "det": [
+        0.9,
+        0.6,
+        0.3
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.05,
+        0.3,
+        0.05,
+        0.6
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.10000000149011612,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.10000000149011612,
+      "tier": 0,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.2,
+      "det": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.05,
+        0.3,
+        0.05,
+        0.6
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.10000000149011612,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.10000000149011612,
+      "tier": 0,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.05,
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.05,
+        0.3,
+        0.05,
+        0.6
+      ],
+      "strictness": "relaxed"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.10000000149011612,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.10000000149011612,
+      "tier": 0,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.05,
+        0.3,
+        0.05,
+        0.6
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.10000000149011612,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.10000000149011612,
+      "tier": 1,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "det": [
+        0.9,
+        0.6,
+        0.3
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.05,
+        0.3,
+        0.05,
+        0.6
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.10000000149011612,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.10000000149011612,
+      "tier": 1,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.2,
+      "det": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.05,
+        0.3,
+        0.05,
+        0.6
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.10000000149011612,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.10000000149011612,
+      "tier": 1,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.05,
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.05,
+        0.3,
+        0.05,
+        0.6
+      ],
+      "strictness": "standard"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.10000000149011612,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.10000000149011612,
+      "tier": 1,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.05,
+        0.3,
+        0.05,
+        0.6
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.10000000149011612,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.10000000149011612,
+      "tier": 2,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "det": [
+        0.9,
+        0.6,
+        0.3
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.05,
+        0.3,
+        0.05,
+        0.6
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.10000000149011612,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.10000000149011612,
+      "tier": 2,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.2,
+      "det": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.05,
+        0.3,
+        0.05,
+        0.6
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.10000000149011612,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.10000000149011612,
+      "tier": 2,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "check": 0.05,
+      "op": "judge",
+      "probs": [
+        0.0,
+        0.05,
+        0.3,
+        0.05,
+        0.6
+      ],
+      "strictness": "strict"
+    },
+    "res": {
+      "cacheable": true,
+      "explicit": 0.10000000149011612,
+      "needs_check": false,
+      "needs_detector": false,
+      "score": 0.10000000149011612,
+      "tier": 2,
+      "verdict": "clean"
+    }
+  },
+  {
+    "req": {
+      "key": "tab1",
+      "op": "vote",
+      "verdict": "weak"
+    },
+    "res": {
+      "block": false
+    }
+  },
+  {
+    "req": {
+      "key": "tab1",
+      "op": "vote",
+      "verdict": "clean"
+    },
+    "res": {
+      "block": false
+    }
+  },
+  {
+    "req": {
+      "key": "tab1",
+      "op": "vote",
+      "verdict": "weak"
+    },
+    "res": {
+      "block": true
+    }
+  },
+  {
+    "req": {
+      "key": "tab1",
+      "op": "vote",
+      "verdict": "positive"
+    },
+    "res": {
+      "block": true
+    }
+  },
+  {
+    "req": {
+      "key": "tab1",
+      "op": "vote",
+      "reset": true
+    },
+    "res": {
+      "block": false
+    }
+  },
+  {
+    "req": {
+      "cmd": {
+        "expires_at_ms": 1800000060000,
+        "id": "00000000-0000-0000-0000-000000000000",
+        "issued_by": "00000000-0000-0000-0000-000000000009",
+        "kind": "resume",
+        "nonce": "00000000-0000-0000-0000-0000000003ee",
+        "payload": {},
+        "seq": 6,
+        "signature": "p5RzjqOglQUTPcafk8K2ruVJLEmeS2nAZqP+PgUAZ0HZzBD1NuQ5k0uAWUKP+PiwiHQlzHw87GpNZjG6t0qCBw=="
+      },
+      "device_id": "00000000-0000-0000-0000-000000000001",
+      "keys": {
+        "00000000-0000-0000-0000-000000000009": [
+          "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E="
+        ]
+      },
+      "last_seq": 5,
+      "now_ms": 1800000000000,
+      "op": "command",
+      "used": []
+    },
+    "res": {
+      "action": {
+        "kind": "resume"
+      },
+      "decision": "apply"
+    }
+  },
+  {
+    "req": {
+      "cmd": {
+        "expires_at_ms": 1800000060000,
+        "id": "00000000-0000-0000-0000-000000000000",
+        "issued_by": "00000000-0000-0000-0000-000000000009",
+        "kind": "pause",
+        "nonce": "00000000-0000-0000-0000-0000000003ef",
+        "payload": {
+          "minutes": 30
+        },
+        "seq": 7,
+        "signature": "8LDUW5RjnLtgPymnU61yPesA5exu8NpyFdDV0zy+NBr6sFugSA+UGj5URd8gBRtQn/dmEeFVNjdCbN4/ZloHCw=="
+      },
+      "device_id": "00000000-0000-0000-0000-000000000001",
+      "keys": {
+        "00000000-0000-0000-0000-000000000009": [
+          "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E="
+        ]
+      },
+      "last_seq": 5,
+      "now_ms": 1800000000000,
+      "op": "command",
+      "used": []
+    },
+    "res": {
+      "action": {
+        "kind": "pause",
+        "minutes": 30
+      },
+      "decision": "apply"
+    }
+  },
+  {
+    "req": {
+      "cmd": {
+        "expires_at_ms": 1800000060000,
+        "id": "00000000-0000-0000-0000-000000000000",
+        "issued_by": "00000000-0000-0000-0000-000000000009",
+        "kind": "set_strictness",
+        "nonce": "00000000-0000-0000-0000-0000000003f0",
+        "payload": {
+          "strictness": "strict"
+        },
+        "seq": 8,
+        "signature": "wD5OsuhuzectI1l+JECppmQgzqXGDT4U6pI6Tp0ZhGUhWSR1tbmaPCiTp2UGS1gcNEev6BsAX+OI4P4SABh9BA=="
+      },
+      "device_id": "00000000-0000-0000-0000-000000000001",
+      "keys": {
+        "00000000-0000-0000-0000-000000000009": [
+          "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E="
+        ]
+      },
+      "last_seq": 5,
+      "now_ms": 1800000000000,
+      "op": "command",
+      "used": []
+    },
+    "res": {
+      "action": {
+        "kind": "set_strictness",
+        "strictness": "strict"
+      },
+      "decision": "apply"
+    }
+  },
+  {
+    "req": {
+      "cmd": {
+        "expires_at_ms": 1800000060000,
+        "id": "00000000-0000-0000-0000-000000000000",
+        "issued_by": "00000000-0000-0000-0000-000000000009",
+        "kind": "add_allow",
+        "nonce": "00000000-0000-0000-0000-0000000003f1",
+        "payload": {
+          "domain": "example.com"
+        },
+        "seq": 9,
+        "signature": "G8gPTvsF8mM1fFDAF6OYIovJVoh+Z+L8BQwWX3yD3txyJ3XilJg4xcVVHTRNWRLfF7qvS68M9aLS0t8/5N0zCQ=="
+      },
+      "device_id": "00000000-0000-0000-0000-000000000001",
+      "keys": {
+        "00000000-0000-0000-0000-000000000009": [
+          "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E="
+        ]
+      },
+      "last_seq": 5,
+      "now_ms": 1800000000000,
+      "op": "command",
+      "used": []
+    },
+    "res": {
+      "action": {
+        "app": null,
+        "domain": "example.com",
+        "kind": "add_allow"
+      },
+      "decision": "apply"
+    }
+  },
+  {
+    "req": {
+      "cmd": {
+        "expires_at_ms": 1800000060000,
+        "id": "00000000-0000-0000-0000-000000000000",
+        "issued_by": "00000000-0000-0000-0000-000000000009",
+        "kind": "resume",
+        "nonce": "00000000-0000-0000-0000-0000000003ed",
+        "payload": {},
+        "seq": 5,
+        "signature": "UgPR6dZ5DmphRxDVuk9YCy2V82d2OYCr53h9keFZDipUb00oY0LP3SJXOiZDIpq+ZQPxkL96A/ITfjLmNSlCBg=="
+      },
+      "device_id": "00000000-0000-0000-0000-000000000001",
+      "keys": {
+        "00000000-0000-0000-0000-000000000009": [
+          "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E="
+        ]
+      },
+      "last_seq": 5,
+      "now_ms": 1800000000000,
+      "op": "command",
+      "used": []
+    },
+    "res": {
+      "decision": "ack_again"
+    }
+  },
+  {
+    "req": {
+      "cmd": {
+        "expires_at_ms": 1800000060000,
+        "id": "00000000-0000-0000-0000-000000000000",
+        "issued_by": "00000000-0000-0000-0000-000000000009",
+        "kind": "pause",
+        "nonce": "00000000-0000-0000-0000-0000000003f2",
+        "payload": {
+          "minutes": 9999
+        },
+        "seq": 10,
+        "signature": "IO2HBMkGKvFGOMt9NPeJkpGVjAcPn6EbWO99nx1e6HwHT7lOJ8A0TMkZcN3eT3rjZieLS6K1HzPznnFYQX63BA=="
+      },
+      "device_id": "00000000-0000-0000-0000-000000000001",
+      "keys": {
+        "00000000-0000-0000-0000-000000000009": [
+          "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E="
+        ]
+      },
+      "last_seq": 5,
+      "now_ms": 1800000000000,
+      "op": "command",
+      "used": []
+    },
+    "res": {
+      "decision": "reject",
+      "reason": "minutes must be 1..240"
+    }
+  },
+  {
+    "req": {
+      "cmd": {
+        "expires_at_ms": 1800000060000,
+        "id": "00000000-0000-0000-0000-000000000000",
+        "issued_by": "00000000-0000-0000-0000-000000000009",
+        "kind": "pause",
+        "nonce": "00000000-0000-0000-0000-0000000003f3",
+        "payload": {
+          "minutes": 60
+        },
+        "seq": 11,
+        "signature": "9UOQIaXDUGKCi0gy0uhhR0RMCyrSceniQpqRp4dJDdXRT1jXo/j6AmuMXPecWVPT80QJ9dsws25F+sB4Eh9/Ag=="
+      },
+      "device_id": "00000000-0000-0000-0000-000000000001",
+      "keys": {
+        "00000000-0000-0000-0000-000000000009": [
+          "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E="
+        ]
+      },
+      "last_seq": 5,
+      "now_ms": 1800000000000,
+      "op": "command",
+      "used": []
+    },
+    "res": {
+      "decision": "reject",
+      "reason": "bad signature"
+    }
+  },
+  {
+    "req": {
+      "op": "device_key",
+      "seed": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
+    },
+    "res": {
+      "key_id": "6kpsY+KcUgq+",
+      "public": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+    }
+  },
+  {
+    "req": {
+      "hash": "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$abc",
+      "op": "verify_password",
+      "password": "wrong"
+    },
+    "res": {
+      "ok": false
+    }
+  },
+  {
+    "req": {
+      "hash": "$argon2id$v=19$m=19456,t=2,p=1$oO8i+JtmWBG+jlyEoWOYew$SKnmn9nO3qNV3Ed/8Ad1Ubzw60Yho9rFA+l5RkiHxnE",
+      "op": "verify_password",
+      "password": "correct horse"
+    },
+    "res": {
+      "ok": true
+    }
+  }
+]

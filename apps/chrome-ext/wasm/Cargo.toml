@@ -1,0 +1,41 @@
+# block it. for Chromebook (S20): the same Rust detector code as the PC,
+# compiled to WebAssembly for the Chrome extension. It is not a workspace
+# member (its own `[workspace]`): the shared crates are used as they are and
+# blockit-detect's pure files are included by path (`src/lib.rs`), so
+# nothing in `crates/` changes for this build.
+#
+# Build: `node apps/chrome-ext/build.mjs` (runs cargo for
+# wasm32-unknown-unknown). Native `cargo test` here runs the included files'
+# own tests plus the golden checks.
+[package]
+name = "blockit-ext-wasm"
+version = "0.1.8"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+license = "AGPL-3.0-only"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+blockit-core = { path = "../../../crates/blockit-core" }
+blockit-cloud = { path = "../../../crates/blockit-cloud" }
+serde_json = "=1.0.154"
+uuid = { version = "=1.29.3", features = ["serde"] }
+thiserror = "=2.0.21"
+zeroize = "=1.9.2"
+
+# getrandom on wasm32-unknown-unknown: the "custom" backend (.cargo/config.toml),
+# fed by crypto.getRandomValues through an import (src/lib.rs, `rand`).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = "=0.4.3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]

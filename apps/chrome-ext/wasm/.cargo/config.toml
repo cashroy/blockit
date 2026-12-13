@@ -1,0 +1,4 @@
+# getrandom has no built-in source on wasm32-unknown-unknown; use ours
+# (src/lib.rs `rand`: crypto.getRandomValues through an import).
+[target.wasm32-unknown-unknown]
+rustflags = ['--cfg', 'getrandom_backend="custom"']
