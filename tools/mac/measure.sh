@@ -44,4 +44,4 @@ echo "block it. mac budget check, $secs s per mode (ps %cpu is per core)"
 "$bin" --capture-check || echo "capture-check did not pass (see above)"
 sample capture-bench "$bin" --capture-bench "$secs"
 sample ocr-bench "$bin" --ocr-bench "$secs"
-sample ocr-bench-fast "$bin" --ocr-bench "$secs" --fast
+sample ocr-bench-accurate "$bin" --ocr-bench "$secs" --accurate

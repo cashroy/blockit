@@ -14,7 +14,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Other sessions push to main often: only cancel superseded PR runs.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -65,5 +66,5 @@ jobs:
           cargo build --release --locked -p blockit-agent
           swift tools/mac/text-image.swift "$RUNNER_TEMP/page.png"
           ./target/release/blockit-agent --ocr-file "$RUNNER_TEMP/page.png"
-          ./target/release/blockit-agent --ocr-file "$RUNNER_TEMP/page.png" --fast
+          ./target/release/blockit-agent --ocr-file "$RUNNER_TEMP/page.png" --accurate
           ./target/release/blockit-agent --ocr-file "$RUNNER_TEMP/page.png" --scale 0.5

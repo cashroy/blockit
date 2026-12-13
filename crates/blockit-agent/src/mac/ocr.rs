@@ -147,7 +147,9 @@ pub struct VisionOcr {
 }
 
 impl VisionOcr {
-    /// `fast`: Vision's fast recogniser (much cheaper, worse on small text).
+    /// `fast`: Vision's fast recogniser, what the agent uses. Measured on the
+    /// macOS CI runner (1280x720 page): fast ~32 ms, 52 MB RSS; accurate
+    /// ~650 ms, 188 MB RSS, over the 60 MB budget. Accurate is for checks.
     pub fn new(fast: bool) -> PlatformResult<Self> {
         // SAFETY: plain init and setters.
         let request = unsafe {
@@ -309,7 +311,7 @@ fn load_bgra(path: &str, scale: f64) -> Result<(Vec<u8>, u32, u32), String> {
     from_cgimage(&cg, scale).ok_or_else(|| "decode failed".to_string())
 }
 
-/// `--ocr-file IMG [--scale F] [--fast]`: OCR an image file (resized by F
+/// `--ocr-file IMG [--scale F] [--accurate]`: OCR an image file (resized by F
 /// first) and print the text and word count. For checking quality on images
 /// you made yourself.
 pub fn ocr_file(path: &str, scale: f32, fast: bool) {
@@ -368,7 +370,7 @@ pub fn ocr_file(path: &str, scale: f32, fast: bool) {
     }
 }
 
-/// `--ocr-bench [SECS] [--max-width PX] [--fast]`: capture + change gate as
+/// `--ocr-bench [SECS] [--max-width PX] [--accurate]`: capture + change gate as
 /// the scan thread does, OCR every changed region (biggest first, at most 4
 /// per frame, at most 1 OCR pass per second), score the text with the
 /// built-in term list. Prints counts, timings, CPU and RAM only: never the

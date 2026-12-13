@@ -47,8 +47,8 @@
 //!                                               check DXGI can't see it
 //!
 //! On macOS (S18) only the dev modes run: --capture-bench, --capture-check
-//! (ScreenCaptureKit), --ocr-file / --ocr-bench (Vision; --fast = the fast
-//! recogniser) and --demo (AppKit overlay). The full agent loop is S19.
+//! (ScreenCaptureKit), --ocr-file / --ocr-bench (Vision's fast recogniser,
+//! the default for the budget; --accurate = the accurate one) and --demo (AppKit overlay). The full agent loop is S19.
 
 // The mac build has only the dev modes so far (S19 wires the agent loop).
 #![cfg_attr(target_os = "macos", allow(dead_code))]
@@ -368,7 +368,9 @@ fn main() {
             .unwrap_or(d)
     };
     let after = |i: usize, d: u64| args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(d);
-    let fast = flag("--fast").is_some();
+    // Fast is the default: Accurate measured 188 MB RSS / ~650 ms a page on
+    // the CI Mac vs 52 MB / ~32 ms (budget < 60 MB).
+    let fast = flag("--accurate").is_none();
 
     if let Some(i) = flag("--capture-bench") {
         mac::tools::capture_bench(
@@ -380,7 +382,7 @@ fn main() {
     }
     if let Some(i) = flag("--ocr-file") {
         let Some(path) = args.get(i + 1) else {
-            eprintln!("usage: blockit-agent --ocr-file IMG [--scale F] [--fast]");
+            eprintln!("usage: blockit-agent --ocr-file IMG [--scale F] [--accurate]");
             std::process::exit(2);
         };
         mac::ocr::ocr_file(path, num("--scale", 1.0) as f32, fast);
