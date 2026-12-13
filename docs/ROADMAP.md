@@ -32,6 +32,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S17b Web app feels native** (2026-12-13): bottom tab bar, slide transitions without reloads, pull-to-refresh, edge-swipe back, no zoom/selection glitches, bottom sheets, richer manifest; lock and push unchanged.
 - ☑ **S18 macOS capture + OCR** (2026-12-13): ScreenCaptureKit capture + change gate, Vision OCR, AppKit overlay (blur + card), mac dev modes; CI on Windows + macOS runners. Not yet run on a real Mac.
 - ☑ **S16d Dev mode + accuracy loop** (2026-12-13): dev-mode frames of wrong blocks (sealed on this PC), eval dev set + gate, opt-in numbers-only "Help improve". Notes: HISTORY.
+- ☑ **S19 macOS daemon + install** (2026-12-13): mac agent loop (title/URL/AX text, card, service link), root launch daemon + per-user launch agent with the same IPC and password gate, unsigned .pkg + gated uninstall, Mac test pack (pre-release v0.2.0-mac-test). Not yet run on a real Mac.
 - ☐ **S16e Image blur** (owner 2026-12-13, after S16d: same pixel code): blur only a flagged image (thumbnail, album art, post) instead of blocking the whole window, following scrolling like word blur; still block the window for a big or playing video, several flagged images or a very strong score. Must pass the FPR gate + the S16d dev set. Also fixes the word-box colour (nearly invisible on white pages).
 - ☐ **S17c Pre-release polish** (owner 2026-12-13, after S16d; can run beside S16e if it stays out of the pixel/blur code):
   - **"This is wrong" can't be an escape hatch** (owner: it "should potentially somehow be restricted or monitored in partner mode too"). Replaces the S16b self-mode rule (card goes at once). Defaults, owner can change:
@@ -44,7 +45,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
   - UIA text stage from the hit-test viewport range (~0.5 s → ~50 ms on long pages); find why the agent uses 0.33% CPU with a long chat in front.
   - Test Chrome, Firefox and Brave (address bars, word blur); word-blur on/off switch.
 
-## Still open from S0–S18 (read this; details in HISTORY)
+## Still open from S0–S19 (read this; details in HISTORY)
 **Rules + conventions**
 - Deps are pinned exactly in root `[workspace.dependencies]` (add there first); cargo warns on unused deps, so add a dep only in the session that uses it. `windows` crate `=0.62.2` features live there too.
 - Logs never contain titles, URLs or screen text. Budget counts **working set**.
@@ -64,10 +65,18 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 **After S18 (macOS)**
 - **Budgets are the same on the Mac** (owner 2026-12-13: "Same goals of not effecting system performance with the Mac app"): < 1% avg CPU, < 60 MB RAM, fine while gaming and streaming. **Real-Mac numbers are still owed**: run `tools/mac/measure.sh` (idle, then with a game + OBS). CI only measures per-frame/per-call cost (`gate_bench`, Vision `--ocr-file` timings in the macOS job log); gate on the CI Mac: 0.002 ms static, 0.68 ms full-frame scroll at 960x540 (≈0.14% of a core at 2 fps, worst case). Vision on the CI Mac (1280x720 page, VM, likely no Neural Engine): Fast 32 ms / 52 MB RSS (default), Accurate 650 ms / 188 MB (over budget, so not used in the background). Check Fast's recall on real pages (small text) on a real Mac.
 - Nothing has run on a real Mac yet: CI only builds, lints and runs the screen-free tests. First real-Mac check: `blockit-agent --capture-check` (PASS = our windows invisible to capture), `--capture-bench`, `--ocr-bench`, `--demo` (card buttons, blur, close/hide); measure CPU/RAM against the budgets. Needs the owner to find a Mac or a trusted tester.
-- Permissions: Screen Recording (ScreenCaptureKit) and Accessibility (Cmd+W to close a tab, S19 browser URL) must be granted by hand; S19 needs the prompts and a "how to allow" screen.
+- Permissions: Screen Recording (ScreenCaptureKit) and Accessibility (Cmd+W, browser URL, window text) must be granted by hand. The installed agent (`/Library/Application Support/blockit/bin/blockit-agent`, run by launchd) needs its own grants, and macOS ties them to the code signature (ad-hoc now, so they may reset per build). Still needs the prompts and a "how to allow" screen.
 - macOS 15+ can still capture `sharingType = None` windows; the SCK content filter also excludes our own app. Other apps' recorders (OBS etc.) may still see the overlay: check on a real Mac.
 - Minimum macOS 14 (SCScreenshotManager / SCK filter APIs used). Change gate runs on every frame; SCK dirty rects (frame info) could skip unchanged frames like DXGI does.
 - Card uses system fonts (no LT Superior yet); first click on a non-activating panel button may only focus it: check.
+
+**After S19 (macOS daemon + install)**
+- **Owner testing:** the test pack is the pre-release https://github.com/cashroy/blockit/releases/tag/v0.2.0-mac-test (zip from CI artifact `blockit-mac-test`; steps in `tools/mac/MAC-TEST.md`). Wait for the owner's results (text only) before building on Mac assumptions. Delete the pre-release once a real Mac release exists.
+- **Pixel scanning on the Mac is not wired**: the agent loop protects by title, URL and the window's accessibility text only. Next: a scan thread (SckCapture → change gate → ORT classifier + Vision OCR on changed regions → `Agent`), like `win/pixels.rs`. Needs ORT for macOS (CoreML EP or CPU) in the release build, the models in the .pkg, and real-Mac budgets.
+- **The .pkg has never been installed**: CI builds it (`installer/mac/build-pkg.sh`, artifact `blockit-mac-pkg`) and the service's socket + Ctrl+C + first-install gate run on the CI Mac, but preinstall/postinstall, launchctl bootstrap, the agent watch (re-bootstrap of an unloaded agent after 30 s) and `uninstall.sh` need a real Mac.
+- **No Mac app yet**: no settings UI (the Tauri app isn't built for macOS), so the password, uninstall approval and stats are reachable only over the socket (`/var/run/blockit.sock`). Remote/partner features (`out.remote`), Storage page requests and dev frames answer "This isn't on Mac yet."
+- Uninstall on the Mac: `sudo "/Library/Application Support/blockit/uninstall.sh"` runs `blockit-service pkg-gate` (approval ticket or no password), then boots out and removes everything. A user with sudo can still delete the files by hand (as an admin can on Windows); hosts/DNS protection is not on the Mac.
+- **Signing + notarisation**: needs the paid Apple Developer account (≈$99 USD/yr): flag before buying. Until then: ad-hoc signed binaries, unsigned .pkg, right-click → Open.
 - `cargo fmt --all` reformats ~20 files that were never fmt-clean; CI has no fmt check. A one-off fmt commit (when no other session is editing) would let CI add `cargo fmt --check`.
 - Signing/notarisation needs the paid Apple Developer account (≈$99 USD/yr): **flagged, not bought**.
 
@@ -167,8 +176,7 @@ All done (S16–S17b, see Done above).
 - A real Mac is needed to test capture, overlay and permissions: ask the owner to find one or a trusted tester.
 - Signing + notarisation need the paid Apple Developer account (≈$99 USD/yr), so **flag it before buying**. Until then ship unsigned with right-click → Open instructions.
 - S18 done (see Done above).
-- ☐ **S19 macOS daemon + install**: launch daemon/agent, uninstall gate, notarisation.
-  > _Prompt:_ "block it S19: read CLAUDE.md, docs/ROADMAP.md (Phase 5, Still open incl. After S18) and docs/ARCHITECTURE.md (macOS, Processes, Service ↔ agent, Installer + uninstall gate). git pull first. Wire the S18 mac backends into the real agent loop (a macOS ContextSource: front app, window, browser URL via Accessibility; the watcher loop calling SckCapture, VisionOcr and MacOverlay), then the service side: a launch daemon (root) + per-user launch agent, the same pipe/IPC and password gate as Windows, a .pkg or .app installer and the uninstall gate. Keep it building and testing on the GitHub Actions macOS runner (gh at %LOCALAPPDATA%\Programs\gh\bin\gh.exe). Ask me before anything needs a real Mac, and flag the paid Apple Developer account (notarisation) before buying. Budgets and privacy rule as always."
+- S19 done (see Done above).
 
 ## Phase 6 — Chromebook
 **Owner goal (2026-12-13):** "Can we also pencil in for chromebooks too?"
