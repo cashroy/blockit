@@ -32,7 +32,17 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S17b Web app feels native** (2026-12-13): bottom tab bar, slide transitions without reloads, pull-to-refresh, edge-swipe back, no zoom/selection glitches, bottom sheets, richer manifest; lock and push unchanged.
 - ☑ **S18 macOS capture + OCR** (2026-12-13): ScreenCaptureKit capture + change gate, Vision OCR, AppKit overlay (blur + card), mac dev modes; CI on Windows + macOS runners. Not yet run on a real Mac.
 - ◐ **S16d Dev mode + accuracy loop** (2026-12-13): owner's PC keeps the frames they mark "This is wrong" (local, DPAPI, admin-only, capped), `tools/eval` uses them as an FPR set, opt-in "Help improve block it." (numbers only).
-- ☐ **S16e Image blur** (owner 2026-12-13, after S16d: same pixel code): blur only a flagged image (thumbnail, album art, post) instead of blocking the whole window, following scrolling like word blur; still block the window for a big or playing video, several flagged images or a very strong score. Must pass the FPR gate + the S16d dev set.
+- ☐ **S16e Image blur** (owner 2026-12-13, after S16d: same pixel code): blur only a flagged image (thumbnail, album art, post) instead of blocking the whole window, following scrolling like word blur; still block the window for a big or playing video, several flagged images or a very strong score. Must pass the FPR gate + the S16d dev set. Also fixes the word-box colour (nearly invisible on white pages).
+- ☐ **S17c Pre-release polish** (owner 2026-12-13, after S16d; can run beside S16e if it stays out of the pixel/blur code):
+  - **"This is wrong" can't be an escape hatch** (owner: it "should potentially somehow be restricted or monitored in partner mode too"). Replaces the S16b self-mode rule (card goes at once). Defaults, owner can change:
+    - Every mode: a **20 s wait** on the card before the window opens ("Take a breath"), and it lets off **only that image/page**, never the app or site. Hidden on blocklisted sites (as now).
+    - **Daily limit: 3** a day. After that the button says "Used up for today" and only "Get me out" / "I'm struggling" remain.
+    - **Self mode with a partner:** the partner picks **Tell me** (default: push "marked a block wrong in <app>, 2nd today", counts only, never images) or **Ask me** (like Parent mode: an unblock request they approve on the phone). 2+ in 10 min → a stronger push. Counts go in the weekly summary.
+    - **Self mode alone:** wait + limit + a local "marked wrong" count on Home.
+    - **Parent mode:** the `UnblockRequest` actually reaches the phone (`unblock_requests` row + push; still open since S14b) and the parent approves it.
+  - Parent mode: a way to hide **Pause** from the child (Pause needs the parent's phone or a separate parent password).
+  - UIA text stage from the hit-test viewport range (~0.5 s → ~50 ms on long pages); find why the agent uses 0.33% CPU with a long chat in front.
+  - Test Chrome, Firefox and Brave (address bars, word blur); word-blur on/off switch.
 
 ## Still open from S0–S18 (read this; details in HISTORY)
 **Rules + conventions**
