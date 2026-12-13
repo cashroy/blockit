@@ -8,6 +8,7 @@
 //! - [`event`]: detection categories and block events (what may leave the device).
 //! - `pipe` (Windows): the named-pipe transport for [`ipc`] (overlapped I/O,
 //!   ACL, peer process checks).
+//! - `tray` (Windows): starting/closing the tray process (S17).
 //! - [`platform`]: OS-specific traits (capture, overlay, OCR, secret storage).
 //!   Windows implements them first; macOS plugs in a second backend later.
 
@@ -23,6 +24,8 @@ pub mod pipe;
 pub mod platform;
 pub mod quotes;
 pub mod stats;
+#[cfg(windows)]
+pub mod tray;
 
 /// Version of this build, shared by all crates in the workspace.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

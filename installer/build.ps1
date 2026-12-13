@@ -14,7 +14,7 @@ $version = (Select-String -Path Cargo.toml -Pattern '^version = "([0-9.]+)"' |
     Select-Object -First 1).Matches[0].Groups[1].Value
 
 if (-not $SkipCargo) {
-    cargo build --release -p blockit-service -p blockit-agent -p blockit-app
+    cargo build --release -p blockit-service -p blockit-agent -p blockit-tray -p blockit-app
     if ($LASTEXITCODE) { throw "cargo build failed" }
     # msiexec loads the custom-action DLL from a temp folder: no VC++
     # runtime there, so link it statically (own target dir: other flags).

@@ -285,6 +285,9 @@ fn service_msgs<C: ContextSource>(
             }
             ServiceToAgent::Shutdown => {
                 eprintln!("[{}] service asked us to exit", crate::now_ms());
+                // Uninstall or update: the installer must find the tray's
+                // exe free too.
+                blockit_core::tray::close();
                 std::process::exit(AGENT_EXIT_SHUTDOWN as i32);
             }
             ServiceToAgent::Pause { until_ms } => {
@@ -576,6 +579,14 @@ pub fn run<C: ContextSource>(
         });
         rehook_names(GetForegroundWindow());
         register_get_out();
+        // S17: the tray icon lives in the user's session too; the agent is
+        // what the service starts at sign-in, so it starts the tray.
+        if svc.managed
+            && let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
+            blockit_core::tray::ensure(dir, true);
+        }
         let poll = SetTimer(None, 0, POLL.as_millis() as u32, None);
         let mut facts = Facts::new();
         let t = agent.on_change();

@@ -3,7 +3,7 @@
   block it. installer (S11), WiX 5. Build with installer\build.ps1.
 
   Per-machine MSI:
-  - Program Files\block it\  service, agent, app (blockit.exe), the Bible
+  - Program Files\block it\  service, agent, tray, app (blockit.exe), the Bible
     pack (bible-web.pack, S15), the VC++
     runtime (onnxruntime.dll needs it), models\ (ONNX Runtime + int8 models).
     Protected ACL: SYSTEM + Administrators full, Users read/execute only.
@@ -115,6 +115,11 @@
 
     <Component Id="Agent" Directory="INSTALLFOLDER">
       <File Id="AgentExe" Source="$(var.Bin)\blockit-agent.exe" KeyPath="yes" />
+    </Component>
+
+    <!-- S17: the tray icon, started by the agent in each session. -->
+    <Component Id="Tray" Directory="INSTALLFOLDER">
+      <File Id="TrayExe" Source="$(var.Bin)\blockit-tray.exe" KeyPath="yes" />
     </Component>
 
     <!-- S15: the World English Bible (public domain), compressed per chapter;

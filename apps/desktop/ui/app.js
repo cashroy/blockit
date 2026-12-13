@@ -123,7 +123,12 @@ async function start() {
   }
   if (await forStruggling()) return openSupport({ fromCard: true });
   if (!status.password_set) return showSetup();
-  if (!status.unlocked) return showGate("unlock");
+  if (!status.unlocked) {
+    if (await forPause()) $("unlock-why").textContent = status.paused_until_ms > Date.now()
+      ? "Enter your block it. password to resume now. It's the one you set on this PC."
+      : "Enter your block it. password to pause (at most an hour). It's the one you set on this PC.";
+    return showGate("unlock");
+  }
   await openApp();
 }
 
@@ -133,6 +138,16 @@ async function forStruggling() {
   forStruggling.asked = true;
   try {
     return !!(window.__TAURI__ && await window.__TAURI__.core.invoke("launched_for_struggling"));
+  } catch {
+    return false;
+  }
+}
+
+// Opened by the tray's "Pause…" (blockit.exe --pause): say why on the
+// unlock screen; Home (after the password) has the pause buttons.
+async function forPause() {
+  try {
+    return !!(window.__TAURI__ && await window.__TAURI__.core.invoke("launched_for_pause"));
   } catch {
     return false;
   }

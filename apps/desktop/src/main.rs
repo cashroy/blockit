@@ -3,8 +3,10 @@
 //! verses, and the "I'm struggling" support screen (S15).
 //!
 //! It's a plain window over `ui/` (HTML/CSS/JS in the house style). It has
-//! no tray icon, no autostart and no background work: closing the window
-//! ends the process. Everything it shows or changes goes through the
+//! no autostart and no background work: closing the window ends the
+//! process (so no WebView stays in memory). The tray icon is its own small
+//! process (`blockit-tray.exe`, S17), which opening the app starts if it
+//! isn't running. Everything it shows or changes goes through the
 //! service ([`link`]); the app itself stores nothing.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -94,6 +96,13 @@ fn launched_for_struggling() -> bool {
     std::env::args().skip(1).any(|a| a == "--struggling")
 }
 
+/// S17: started by the tray's "Pause…": the unlock screen says why.
+#[cfg(windows)]
+#[tauri::command]
+fn launched_for_pause() -> bool {
+    std::env::args().skip(1).any(|a| a == "--pause")
+}
+
 /// Start the installer's uninstall (the service approved it a moment ago)
 /// and close, so the app's own files aren't in use.
 ///
@@ -154,6 +163,15 @@ fn run_uninstaller(app: tauri::AppHandle) -> Result<(), String> {
 
 #[cfg(windows)]
 fn main() {
+    // S17: opening the app undoes the tray's "Quit" and brings it back.
+    if !launched_for_uninstall()
+        && let Some(dir) = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(std::path::PathBuf::from))
+    {
+        blockit_core::tray::set_quit(false);
+        blockit_core::tray::ensure(&dir, false);
+    }
     let r = tauri::Builder::default()
         .manage(link::Link::default())
         .invoke_handler(tauri::generate_handler![
@@ -161,6 +179,7 @@ fn main() {
             run_uninstaller,
             launched_for_uninstall,
             launched_for_struggling,
+            launched_for_pause,
             account::account_pair,
             account::account_pair_finish,
             account::account_pair_cancel,
