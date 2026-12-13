@@ -77,6 +77,7 @@
     <Feature Id="Main" Title="block it." AllowAbsent="no">
       <ComponentRef Id="Service" />
       <ComponentRef Id="Agent" />
+      <ComponentRef Id="Tray" />
       <ComponentRef Id="BiblePack" />
       <ComponentRef Id="App" />
       <ComponentRef Id="DataFolder" />
