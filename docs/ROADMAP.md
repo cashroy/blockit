@@ -32,6 +32,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S17b Web app feels native** (2026-12-13): bottom tab bar, slide transitions without reloads, pull-to-refresh, edge-swipe back, no zoom/selection glitches, bottom sheets, richer manifest; lock and push unchanged.
 - ☑ **S18 macOS capture + OCR** (2026-12-13): ScreenCaptureKit capture + change gate, Vision OCR, AppKit overlay (blur + card), mac dev modes; CI on Windows + macOS runners. Not yet run on a real Mac.
 - ◐ **S16d Dev mode + accuracy loop** (2026-12-13): owner's PC keeps the frames they mark "This is wrong" (local, DPAPI, admin-only, capped), `tools/eval` uses them as an FPR set, opt-in "Help improve block it." (numbers only).
+- ☐ **S16e Image blur** (owner 2026-12-13, after S16d: same pixel code): blur only a flagged image (thumbnail, album art, post) instead of blocking the whole window, following scrolling like word blur; still block the window for a big or playing video, several flagged images or a very strong score. Must pass the FPR gate + the S16d dev set.
 
 ## Still open from S0–S18 (read this; details in HISTORY)
 **Rules + conventions**
