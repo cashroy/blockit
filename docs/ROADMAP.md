@@ -127,6 +127,10 @@ All done (S12–S14b, see Done above).
   > **Owner request (2026-12-04): a tray icon, especially when the window is closed.** Today the app has no tray and closing the window ends it (ARCHITECTURE "App"). Build: a small tray process in the user session, started at sign-in (the service runs in session 0 and can't own a tray); the red-dot placeholder icon showing the state (protected / paused / offline); menu: Open block it., Pause (asks for the password), I'm struggling, Quit tray (protection keeps running); closing the window hides it to the tray and destroys the WebView so RAM stays low. Budgets: measure the tray's idle CPU and RAM (target a few MB, no WebView), fine while gaming and streaming. Update ARCHITECTURE when built.
 
 ## Phase 5 — macOS
+**Owner goal (2026-12-13): a Mac version of block it.** with the same features and budgets as Windows. Constraints:
+- The owner has no Mac (home PC + Surface). Builds run on GitHub Actions macOS runners, which are free once the repo is public and limited minutes while it is private.
+- A real Mac is needed to test capture, overlay and permissions: ask the owner to find one or a trusted tester.
+- Signing + notarisation need the paid Apple Developer account (≈$99 USD/yr), so **flag it before buying**. Until then ship unsigned with right-click → Open instructions.
 - ☐ **S18 macOS capture + OCR**: ScreenCaptureKit backend, Vision OCR, overlay window.
 - ☐ **S19 macOS daemon + install**: launch daemon/agent, uninstall gate, notarisation.
 
