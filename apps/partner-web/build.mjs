@@ -30,7 +30,7 @@ if (existsSync(fonts) && readdirSync(fonts).some((f) => /\.(ttf|woff2)$/.test(f)
 }
 
 await build({
-  entryPoints: { app: path.join(here, 'src', 'app.js'), landing: path.join(here, 'src', 'landing.js') },
+  entryPoints: { app: path.join(here, 'src', 'app.js'), landing: path.join(here, 'src', 'landing.js'), download: path.join(here, 'src', 'download.js') },
   outdir: dist,
   bundle: true,
   format: 'esm',
@@ -198,7 +198,7 @@ writeFileSync(path.join(dist, '_headers'), `/*
   Cache-Control: public, max-age=604800
 `);
 
-const shell = ['/', '/app/', '/privacy.html', '/app.js', '/landing.js', '/app.css', '/theme.css', '/manifest.webmanifest',
+const shell = ['/', '/app/', '/privacy.html', '/download.html', '/app.js', '/landing.js', '/download.js', '/app.css', '/theme.css', '/manifest.webmanifest',
   '/icons/icon.svg', '/icons/icon-180.png', '/icons/icon-192.png', '/icons/icon-512.png',
   // Shared chunks the pages import (and jsQR, so scanning works offline too).
   ...readdirSync(path.join(dist, 'chunks')).map((f) => `/chunks/${f}`)];

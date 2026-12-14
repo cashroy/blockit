@@ -279,3 +279,13 @@ button.link:active, .device-link:active, .person-head:active, a.panel:active { o
   .dialog .row { flex-wrap: nowrap; }
   .dialog .row .btn { flex: 1; }
 }
+
+/* /download page */
+.dl-picker { margin: 20px 0 8px; }
+.dl { margin: 16px 0 28px; }
+.dl h2 { margin: 0; }
+.dl p { margin: 0; }
+.dl .tag { align-self: flex-start; }
+.dl > .btn { align-self: flex-start; }
+.dl-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
+.dl[hidden], .dl-picker[hidden] { display: none; }

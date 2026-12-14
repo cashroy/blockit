@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Download · block it.</title>
+  <meta name="description" content="Download block it. for Windows and Chromebook, and set up protection on Mac, iPhone and Android.">
+  <meta name="theme-color" content="#e10600">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/icon-180.png">
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/download.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a href="/" class="wordmark" aria-label="block it. home"><span class="brand">block it<span class="dot">.</span></span></a>
+    <nav><a href="/download">Download</a><a href="/app/">Sign in</a></nav>
+  </header>
+  <main class="wrap">
+    <section class="hero small">
+      <p class="eyebrow">Download</p>
+      <h1>Get block it<span class="red">.</span></h1>
+      <p class="lead">Free, with no ads and no tracking. It checks your screen on the device itself, and what it sees stays there.</p>
+    </section>
+
+    <nav id="picker" class="pills dl-picker" aria-label="Choose your device" hidden>
+      <button class="pill" type="button" data-for="windows" aria-pressed="false">Windows</button>
+      <button class="pill" type="button" data-for="mac" aria-pressed="false">Mac</button>
+      <button class="pill" type="button" data-for="chromebook" aria-pressed="false">Chromebook</button>
+      <button class="pill" type="button" data-for="iphone" aria-pressed="false">iPhone and iPad</button>
+      <button class="pill" type="button" data-for="android" aria-pressed="false">Android</button>
+    </nav>
+
+    <section id="dl-windows" class="panel dl">
+      <span class="tag ok">Ready</span>
+      <h2>Windows 10 and 11</h2>
+      <p>Blocks explicit pictures and text in any app, browser or game. Under 1% CPU and about 40 MB of memory.</p>
+      <a class="btn primary" href="https://github.com/cashroy/blockit/releases/latest" rel="noopener">Download for Windows</a>
+      <ol class="dl-steps">
+        <li>On the release page, under <b>Assets</b>, click the file ending in <b>x64.msi</b>.</li>
+        <li>Open it. The installer isn't signed yet, so Windows may say “Windows protected your PC”: click <b>More info</b>, then <b>Run anyway</b>, and allow the administrator prompt.</li>
+        <li>block it. opens. Choose <b>Self mode</b> (for you, with a friend) or <b>Parent mode</b> (a child's PC), and set a password.</li>
+        <li>Optional: pair a parent or partner. The PC shows a code and a QR code to scan with their phone.</li>
+      </ol>
+      <p class="muted small">Updating: in block it., go to Settings → Uninstall or update, press <b>Allow an update</b>, then run the new installer. Your settings are kept.</p>
+    </section>
+
+    <section id="dl-mac" class="panel dl">
+      <span class="tag warn">Coming soon</span>
+      <h2>Mac</h2>
+      <p>The Mac app is being built and isn't ready to install yet. It will work like the Windows one: any app, on the Mac itself, very light.</p>
+      <p><b>Today, in Google Chrome on a Mac:</b> the block it. Chrome extension covers pictures and text in Chrome only. It uses the Chromebook download below; follow the Chromebook steps.</p>
+      <p><b>Built in to your Mac:</b> System Settings → Screen Time → Content &amp; Privacy → turn it on → Store Restrictions and Content → Access to Web Content → <b>Limit Adult Websites</b>. Then set a Screen Time passcode that someone else keeps.</p>
+      <p class="muted small">Helping test the Mac app? The test pack and its steps are on the <a href="https://github.com/cashroy/blockit/releases/tag/v0.2.0-mac-test" rel="noopener">Mac test release</a>. It checks the Mac can run block it.; it doesn't block anything yet.</p>
+    </section>
+
+    <section id="dl-chromebook" class="panel dl">
+      <span class="tag warn">Test build</span>
+      <h2>Chromebook (Chrome extension)</h2>
+      <p>Blocks explicit pictures, text and adult sites in Chrome, on the Chromebook itself. It covers the Chrome browser only, not Android apps.</p>
+      <a class="btn primary" href="https://github.com/cashroy/blockit/releases/download/v0.1.8-chromebook/blockit-chromebook-0.1.8.zip" rel="noopener">Download for Chromebook (zip, 16 MB)</a>
+      <ol class="dl-steps">
+        <li>Unzip it into a folder that will stay put, for example <b>My files › blockit</b>.</li>
+        <li>Open <b>chrome://extensions</b>, turn on <b>Developer mode</b> (top right), click <b>Load unpacked</b> and choose that folder.</li>
+        <li>Under <b>Details</b>, turn on <b>Allow in Incognito</b>.</li>
+        <li>Click the block it. icon in the toolbar, set a password and, if you want, pair a parent or partner.</li>
+      </ol>
+      <p class="muted small">It isn't in the Chrome Web Store yet, so updates are by hand: unzip the new version over the same folder and press the reload arrow on chrome://extensions. Parents: to stop a child removing it, see <a href="https://github.com/cashroy/blockit/blob/main/docs/CHROMEBOOK.md" rel="noopener">locking it on a Chromebook</a>.</p>
+    </section>
+
+    <section id="dl-iphone" class="panel dl">
+      <span class="tag">Not possible on iPhone</span>
+      <h2>iPhone and iPad</h2>
+      <p>Apple doesn't let any app look at what other apps show, so block it. can't run on an iPhone or iPad. Apple's own filter does a good part of the job:</p>
+      <ol class="dl-steps">
+        <li>Settings → <b>Screen Time</b> → turn it on.</li>
+        <li><b>Content &amp; Privacy Restrictions</b> → turn it on → <b>App Store, Media, Web &amp; Games</b> → <b>Web Content</b> → <b>Limit Adult Websites</b>.</li>
+        <li>Back in Screen Time, choose <b>Lock Screen Time Settings</b> and let a parent or partner type the passcode, so it can't be turned off alone.</li>
+      </ol>
+      <p><b>Parents and partners:</b> the block it. dashboard runs on iPhone. Open it in Safari, tap Share → <b>Add to Home Screen</b>, sign in, and pair with the code from the PC.</p>
+      <a class="btn" href="/app/">Open the dashboard</a>
+    </section>
+
+    <section id="dl-android" class="panel dl">
+      <span class="tag">Not yet</span>
+      <h2>Android</h2>
+      <p>There's no block it. app for Android yet. Until there is, two settings help:</p>
+      <ol class="dl-steps">
+        <li>Settings → Network &amp; internet → <b>Private DNS</b> → Private DNS provider hostname → <b>family.cloudflare-dns.com</b>. This is the same family filter block it. uses on Windows, and it blocks adult sites in every app.</li>
+        <li>For a child, Google <b>Family Link</b> can stop that setting being changed and filters Chrome and Google Search.</li>
+      </ol>
+      <p><b>Parents and partners:</b> the block it. dashboard runs on Android. Open it in Chrome, tap ⋮ → <b>Add to Home screen</b> (or Install app), sign in, and pair with the code from the PC.</p>
+      <a class="btn" href="/app/">Open the dashboard</a>
+    </section>
+  </main>
+  <footer class="wrap muted small">
+    <p><span class="brand">block it<span class="dot">.</span></span> is free and open source (<a href="https://github.com/cashroy/blockit" rel="noopener">GitHub</a>). No ads, no tracking. <a href="/privacy">Privacy</a></p>
+  </footer>
+</body>
+</html>
