@@ -7,7 +7,7 @@
 //! runtime, `DirectML.dll` and the models live in one folder ([`ModelPaths`]).
 
 use super::blocks::{BlockConfig, find as find_blocks};
-use super::plan::{PlanConfig, plan_all};
+use super::plan::{PlanConfig, plan_all, source_in};
 use super::prep::{Fit, Layout, Placement, sample};
 use super::score::{
     ClassScores, CropVerdict, DETECTOR_LABELS, Detection, Thresholds, apply_check,
@@ -330,6 +330,9 @@ pub struct CropResult {
     pub det: Option<[f32; 3]>,
     /// Explicit detector boxes (frame px).
     pub boxes: Vec<Rect>,
+    /// S16e: the image block, changed region or whole-frame tile this crop
+    /// was cut from (frame px); the crop itself when unknown.
+    pub source: Rect,
     /// Checker's explicit score, if it ran (only on crops the cascade flags).
     pub check: Option<f32>,
     pub verdict: CropVerdict,
@@ -470,6 +473,8 @@ struct Pending {
 #[derive(Debug)]
 pub struct Pipeline {
     pending: Option<Pending>,
+    /// S16e: crop → source of the last plan (now + later crops).
+    sources: Vec<(Rect, Rect)>,
     cache: CleanCache,
     pub classifier: Classifier,
     detector: Option<DetectorSlot>,
@@ -517,6 +522,7 @@ impl Pipeline {
         }
         Ok(Self {
             pending: None,
+            sources: Vec::new(),
             cache: CleanCache::default(),
             classifier,
             detector,
@@ -596,7 +602,8 @@ impl Pipeline {
         t: &Thresholds,
     ) -> ModelResult<ScanResult> {
         let blocks = self.blocks_in(img, regions);
-        let p = plan_all(img.width, img.height, regions, &blocks, &self.plan);
+        let mut p = plan_all(img.width, img.height, regions, &blocks, &self.plan);
+        self.sources = std::mem::take(&mut p.sources);
         // A new frame replaces whatever was left of the last one.
         self.pending = if p.later.is_empty() {
             None
@@ -676,6 +683,7 @@ impl Pipeline {
                     scores,
                     det: None,
                     boxes: Vec::new(),
+                    source: source_in(&self.sources, crop),
                     check: None,
                     verdict: judge(&scores, None, t),
                 });
@@ -733,6 +741,7 @@ impl Pipeline {
                 scores,
                 det,
                 boxes,
+                source: source_in(&self.sources, crop),
                 check,
                 verdict,
             });

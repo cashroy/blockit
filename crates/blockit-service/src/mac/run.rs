@@ -453,10 +453,10 @@ fn serve_agent(
                     usage_logged: None,
                 },
             );
-            Ok((id, st.config.without_secrets(), st.paused()))
+            Ok((id, st.config.without_secrets(), st.paused(), wrong_used(&st)))
         }
     };
-    let (id, config, paused) = match accepted {
+    let (id, config, paused, wrong) = match accepted {
         Ok(a) => a,
         Err(why) => {
             slog!("agent pid {} (user {uid}) refused: {why}", who.pid);
@@ -466,7 +466,8 @@ fn serve_agent(
     slog!("agent connected: user {uid}, pid {}, version {version}", who.pid);
     let ok = conn.send(&welcome)
         && conn.send(&ServiceToAgent::Config(Box::new(config)))
-        && paused.is_none_or(|until_ms| conn.send(&ServiceToAgent::Pause { until_ms }));
+        && paused.is_none_or(|until_ms| conn.send(&ServiceToAgent::Pause { until_ms }))
+        && conn.send(&wrong);
     if ok {
         loop {
             match read_frame::<_, AgentToService>(reader) {
@@ -482,6 +483,13 @@ fn serve_agent(
     if st.agents.get(&uid).is_some_and(|a| a.id == id) {
         st.agents.remove(&uid);
     }
+}
+
+/// S17c: today's "This is wrong" uses, for the agents' cards.
+fn wrong_used(st: &State) -> ServiceToAgent {
+    let day = local_day();
+    let used = st.stats.streaks.days.get(&day).map_or(0, |d| d.wrong);
+    ServiceToAgent::WrongUsed { day, used }
 }
 
 fn handle(ctx: &Ctx, uid: u32, conn: &Conn, m: AgentToService) {
@@ -549,19 +557,32 @@ fn handle(ctx: &Ctx, uid: u32, conn: &Conn, m: AgentToService) {
                 );
             }
         }
-        AgentToService::UnblockRequest { app, .. } => {
+        AgentToService::UnblockRequest { id, app, .. } => {
             st.record(&Record::UnblockRequest {
                 at_ms: unix_ms(),
                 session: uid,
                 app,
             });
+            drop(st);
+            // Online features aren't on macOS yet: nobody to ask.
+            let _ = conn.send(&ServiceToAgent::AskState {
+                id,
+                state: blockit_core::ipc::AskState::Failed,
+            });
         }
         AgentToService::FalseBlockReport { app, .. } => {
+            let ask = st.config.wrong_asks_partner();
+            let nth = st.stats.streaks.days.get(&local_day()).map_or(0, |d| d.wrong) + 1;
             st.record(&Record::FalseBlockReport {
                 at_ms: unix_ms(),
                 session: uid,
                 app,
+                ask,
+                nth,
             });
+            let used = wrong_used(&st);
+            drop(st);
+            let _ = conn.send(&used);
         }
         // Not on macOS yet: sharing samples (cloud) and dev frames.
         AgentToService::Improve(_)

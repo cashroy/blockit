@@ -15,7 +15,7 @@ use crate::agent::{self, Agent, POLL, Transition};
 use crate::mac::link::Link;
 use crate::mac::overlay::{MacOverlay, front_pid};
 use crate::mac::usage::Usage;
-use blockit_core::event::{Action, BlockEvent};
+use blockit_core::event::{Action, BlockEvent, Category};
 use blockit_core::ipc::{AGENT_EXIT_RESTART, AGENT_EXIT_SHUTDOWN, AgentToService, ServiceToAgent};
 use blockit_core::platform::{ContextSource, Overlay, OverlayEvent, WindowId};
 use std::time::{Duration, Instant};
@@ -67,6 +67,7 @@ pub fn run<C: ContextSource>(
             if let Err(e) = overlay.refresh() {
                 eprintln!("blockit-agent: overlay: {e}");
             }
+            wrong_tick(agent, overlay, svc);
         }
         drain(agent, overlay, svc);
         service_msgs(agent, overlay, svc);
@@ -168,9 +169,24 @@ fn service_msgs<C: ContextSource>(
                 let t = agent.on_change();
                 handle(agent, overlay, t, svc);
             }
-            ServiceToAgent::TemporaryAllow { .. }
-            | ServiceToAgent::Welcome { .. }
-            | ServiceToAgent::Ping => {}
+            ServiceToAgent::TemporaryAllow { id, until_ms, .. } => {
+                // S17c: the partner approved an unblock request.
+                if let Some(t) = agent.allow(id, until_ms) {
+                    crate::log_transition(&t);
+                    agent::apply(agent, overlay, &t);
+                }
+            }
+            ServiceToAgent::AskState { id, state } => {
+                eprintln!("[{}] unblock request {id}: {state:?}", crate::now_ms());
+                if agent.ask_state(id, state) {
+                    redraw(agent, overlay);
+                }
+            }
+            ServiceToAgent::WrongUsed { day, used } => {
+                agent.set_wrong_used(day, used);
+                redraw(agent, overlay);
+            }
+            ServiceToAgent::Welcome { .. } | ServiceToAgent::Ping => {}
         }
     }
 }
@@ -181,26 +197,43 @@ fn drain<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut MacOverlay, svc: 
         match ev {
             OverlayEvent::WindowGone(w) => agent.forget(w),
             OverlayEvent::Struggling(_) => open_support_screen(),
-            OverlayEvent::Wrong(w) => this_is_wrong(agent, overlay, w, svc),
+            OverlayEvent::Wrong(w) => {
+                // S17c: "Take a breath" first; `wrong_tick` acts after it.
+                if agent.press_wrong(w, Instant::now()) {
+                    redraw(agent, overlay);
+                }
+            }
             OverlayEvent::Closed(_) => {}
         }
     }
 }
 
-/// "This is wrong": counts and the app name go to the service. Self mode
-/// lets the card go; parent mode keeps it and asks the parent.
-fn this_is_wrong<C: ContextSource>(
-    agent: &mut Agent<C>,
-    overlay: &mut MacOverlay,
-    w: WindowId,
-    svc: Service<'_>,
-) {
-    let parent = agent.config().mode == blockit_core::config::Mode::Parent;
-    if parent && agent.was_asked(w) {
-        return;
+fn redraw<C: ContextSource>(agent: &Agent<C>, overlay: &mut MacOverlay) {
+    if let Err(e) = overlay.show(&agent.covers()) {
+        eprintln!("blockit-agent: overlay: {e}");
     }
+}
+
+/// S17c: once a poll. Counts the "Take a breath" waits down and acts on the
+/// finished ones; a new local day resets the daily uses.
+fn wrong_tick<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut MacOverlay, svc: Service<'_>) {
+    let new_day = agent.roll_day(blockit_core::clock::local_day());
+    let waiting = agent.has_waits();
+    for w in agent.due_wrong(Instant::now()) {
+        this_is_wrong(agent, w, svc);
+    }
+    if new_day || waiting {
+        redraw(agent, overlay);
+    }
+}
+
+/// "This is wrong" after its wait: counts and the app name go to the
+/// service. The card is let off (that page or image only), or the partner
+/// is asked and the card stays.
+fn this_is_wrong<C: ContextSource>(agent: &mut Agent<C>, w: WindowId, svc: Service<'_>) {
     let app = agent.app_of(w).unwrap_or_default();
-    if let Some(hit) = agent.reason_of(w)
+    let reason = agent.reason_of(w);
+    if let Some(hit) = reason
         && agent.config().improve.share
     {
         svc.send(AgentToService::Improve(improve_sample(agent, &app, hit, true)));
@@ -209,18 +242,15 @@ fn this_is_wrong<C: ContextSource>(
         app: app.clone(),
         domain: None,
     });
-    if parent {
-        svc.send(AgentToService::UnblockRequest {
+    match agent.finish_wrong(w) {
+        agent::WrongDone::Ask(id) => svc.send(AgentToService::UnblockRequest {
+            id,
             app,
             domain: None,
-            reason: "false block".into(),
-        });
-    }
-    if let Some(t) = agent.this_is_wrong(w) {
-        crate::log_transition(&t);
-    }
-    if let Err(e) = overlay.show(&agent.covers()) {
-        eprintln!("blockit-agent: overlay: {e}");
+            category: reason.map_or(Category::ExplicitImage, |h| h.category),
+        }),
+        agent::WrongDone::LetOff(Some(t)) => crate::log_transition(&t),
+        agent::WrongDone::LetOff(None) => {}
     }
 }
 

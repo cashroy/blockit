@@ -126,7 +126,9 @@ async function start() {
   if (!status.unlocked) {
     if (await forPause()) $("unlock-why").textContent = status.paused_until_ms > Date.now()
       ? "Enter your block it. password to resume now. It's the one you set on this PC."
-      : "Enter your block it. password to pause (at most an hour). It's the one you set on this PC.";
+      : status.pause_phone_only
+        ? "Pause is only on the parent's phone. Enter the block it. password to open settings."
+        : "Enter your block it. password to pause (at most an hour). It's the one you set on this PC.";
     return showGate("unlock");
   }
   await openApp();
@@ -487,6 +489,8 @@ function home() {
   const actions = h("div", { class: "actions" });
   if (paused) {
     actions.append(h("button", { class: "btn small", type: "button", onclick: () => pause(0) }, "Resume now"));
+  } else if (s.pause_phone_only) {
+    actions.append(h("span", { class: "tag" }, "Pause from the parent's phone"));
   } else {
     for (const m of [15, 30, 60]) actions.append(h("button", { class: "btn small ghost", type: "button", onclick: () => pause(m) }, `Pause ${m} min`));
   }
@@ -529,7 +533,8 @@ function streakPanel() {
           h("span", { class: "eyebrow" }, "Streak"),
           h("p", { class: "streak-num" }, String(s.streak_days), h("span", {}, s.streak_days === 1 ? " day" : " days"))),
         h("button", { class: "btn ghost", type: "button", onclick: () => openSupport() }, "I'm struggling")),
-      h("p", { class: "hint" }, `Best: ${plural(s.best_days, "day", "days")}. This week: ${plural(s.week.blocks, "block", "blocks")}.`),
+      h("p", { class: "hint" }, `Best: ${plural(s.best_days, "day", "days")}. This week: ${plural(s.week.blocks, "block", "blocks")}` +
+        (s.week.wrong ? `, ${s.week.wrong} marked wrong.` : ".")),
       dayBars(s, true),
       linkRow("numbers", "All your numbers", null, null));
   };
@@ -555,7 +560,8 @@ function numbers() {
     const count = (label, n) => h("div", { class: "count" }, h("strong", {}, String(n)), h("span", {}, label));
     const counts = (c) => h("div", { class: "counts" },
       count("blocks", c.blocks), count("adult sites", c.sites), count("images", c.images),
-      count("text", c.text), count("pauses", c.pauses), count("“I'm struggling”", c.struggling));
+      count("text", c.text), count("pauses", c.pauses), count("“I'm struggling”", c.struggling),
+      count("marked wrong", c.wrong || 0));
     const bars = dayBars(s);
     const rec = ["relaxed", "standard", "strict"].map((k) => [k, s.recall[k]]).filter(([, t]) => t && t.domain_blocks > 0);
     body.replaceChildren(
@@ -603,7 +609,29 @@ function blocking() {
     panel(null,
       linkRow("schedules", "Stricter at set times", "For example at night.", draft.schedules.length ? String(draft.schedules.length) : "None"),
       linkRow("allowed", "Apps and sites never scanned", "For art, anatomy or medicine.", allowedN ? String(allowedN) : "None"),
-      linkRow("locks", "Browser and DNS locks", "SafeSearch, family DNS, private windows.", `${locks} of 4 on`)));
+      linkRow("locks", "Browser and DNS locks", "SafeSearch, family DNS, private windows.", `${locks} of 4 on`)),
+    wrongPanel());
+}
+
+// S17c: how "This is wrong" on a block card works.
+function wrongPanel() {
+  const w = draft.wrong;
+  const parent = draft.mode === "parent";
+  const paired = status && status.paired;
+  const how = parent
+    ? "After the wait, it asks you: the request goes to your phone, and you choose how long to let that page through."
+    : paired
+      ? (w.ask
+        ? "After the wait, it asks your partner, who chooses on their phone. They set this."
+        : "After the wait, it lets that one image or page through and tells your partner. They can switch this to asking first.")
+      : "After the wait, it lets that one image or page through. Never the whole app or site.";
+  return panel("“This is wrong”",
+    h("p", { class: "hint" }, "The button on a block card, for when something harmless was blocked. Known adult sites never have it."),
+    row("Wait first", "“Take a breath” before it does anything.",
+      seg([["10", "10 s"], ["20", "20 s"], ["30", "30 s"], ["60", "1 min"]], () => String(w.wait_secs), (v) => (w.wait_secs = Number(v)))),
+    row("Uses a day", "After that the button says “Used up for today”.",
+      seg([["1", "1"], ["3", "3"], ["5", "5"], ["10", "10"]], () => String(w.daily_limit), (v) => (w.daily_limit = Number(v)))),
+    h("p", { class: "hint" }, how));
 }
 
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -666,6 +694,7 @@ function speed() {
       row("Scan the screen", "Look at images and video in every app. Turning this off leaves only site, title and text checks.", toggle(() => p.pixel_scan, (v) => (p.pixel_scan = v))),
       row("Read text in images", "Read words on screen outside browsers (Windows' own text recognition, on this device).", toggle(() => p.ocr, (v) => (p.ocr = v))),
       row("Use the graphics card", "Usually slower on small models. Leave off unless it helps on your PC.", toggle(() => p.use_gpu, (v) => (p.use_gpu = v))),
+      row("Blur explicit words", "Blur single words on screen instead of covering the whole window when only a word or two is explicit.", toggle(() => p.word_blur, (v) => (p.word_blur = v))),
       h("p", { class: "hint" }, "Changing these restarts the screen watcher for a moment.")),
     panel("Modes",
       row("Game mode", "Auto: lighter checks while a known game is full screen. On: any full-screen app that isn't a browser or video app.", seg(TOGGLE3, () => p.game_mode, (v) => (p.game_mode = v))),
@@ -687,7 +716,10 @@ function locks() {
       row("Turn off secure DNS in browsers", "Browsers' own DNS would skip the checks above.", toggle(() => pr.disable_browser_doh, (v) => (pr.disable_browser_doh = v))),
       row("Block private windows", "No incognito, InPrivate or private windows.", toggle(() => pr.block_incognito, (v) => (pr.block_incognito = v))),
       h("p", { class: "hint" }, "Works in Chrome, Edge, Brave and Firefox. They'll say they're \"managed by your organization\": that's block it. A browser that was already open may need a restart."),
-      h("p", { class: "hint" }, "If any of these are changed outside block it., they're put back within seconds.")));
+      h("p", { class: "hint" }, "If any of these are changed outside block it., they're put back within seconds.")),
+    draft.mode === "parent" && panel("Pause",
+      row("Pause only from my phone", "Hide Pause on this PC (the app and the tray). You can still pause from your phone.",
+        toggle(() => pr.phone_pause_only, (v) => (pr.phone_pause_only = v)))));
 }
 
 function whatTheySee() {

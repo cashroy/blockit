@@ -33,17 +33,8 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S18 macOS capture + OCR** (2026-12-13): ScreenCaptureKit capture + change gate, Vision OCR, AppKit overlay (blur + card), mac dev modes; CI on Windows + macOS runners. Not yet run on a real Mac.
 - ☑ **S16d Dev mode + accuracy loop** (2026-12-13): dev-mode frames of wrong blocks (sealed, numbers only for strong blocks), eval dev set + gate, Storage page, opt-in numbers-only "Help improve". Notes: HISTORY.
 - ☑ **S19 macOS daemon + install** (2026-12-13): mac agent loop (title/URL/AX text, card, service link), root launch daemon + per-user launch agent with the same IPC and password gate, unsigned .pkg + gated uninstall, Mac test pack (pre-release v0.2.0-mac-test). Not yet run on a real Mac.
-- ☐ **S16e Image blur** (owner 2026-12-13, after S16d: same pixel code): blur only a flagged image (thumbnail, album art, post) instead of blocking the whole window, following scrolling like word blur; still block the window for a big or playing video, several flagged images or a very strong score. Must pass the FPR gate + the S16d dev set. Also fixes the word-box colour (nearly invisible on white pages).
-- ☐ **S17c Pre-release polish** (owner 2026-12-13, after S16d; can run beside S16e if it stays out of the pixel/blur code):
-  - **"This is wrong" can't be an escape hatch** (owner: it "should potentially somehow be restricted or monitored in partner mode too"). Replaces the S16b self-mode rule (card goes at once). Defaults, owner can change:
-    - Every mode: a **20 s wait** on the card before the window opens ("Take a breath"), and it lets off **only that image/page**, never the app or site. Hidden on blocklisted sites (as now).
-    - **Daily limit: 3** a day. After that the button says "Used up for today" and only "Get me out" / "I'm struggling" remain.
-    - **Self mode with a partner:** the partner picks **Tell me** (default: push "marked a block wrong in <app>, 2nd today", counts only, never images) or **Ask me** (like Parent mode: an unblock request they approve on the phone). 2+ in 10 min → a stronger push. Counts go in the weekly summary.
-    - **Self mode alone:** wait + limit + a local "marked wrong" count on Home.
-    - **Parent mode:** the `UnblockRequest` actually reaches the phone (`unblock_requests` row + push; still open since S14b) and the parent approves it.
-  - Parent mode: a way to hide **Pause** from the child (Pause needs the parent's phone or a separate parent password).
-  - UIA text stage from the hit-test viewport range (~0.5 s → ~50 ms on long pages); find why the agent uses 0.33% CPU with a long chat in front.
-  - Test Chrome, Firefox and Brave (address bars, word blur); word-blur on/off switch.
+- ☑ **S16e Image blur** (2026-12-14): one flagged picture gets a box (ink, red rim) that follows scrolling; big, playing, very strong or several still block the window; word boxes no longer invisible on white. Notes: HISTORY.
+- ☑ **S17c Pre-release polish** (2026-12-14): "This is wrong" with a wait, a daily limit and Tell me / Ask me for partners, parent requests reach the phone, Pause from the phone only, faster UIA text, word-blur switch. Notes: HISTORY.
 
 ## Still open from S0–S19 (read this; details in HISTORY)
 **Rules + conventions**
@@ -151,18 +142,30 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - Installed: **0.1.6** (`target\s16btest\upgrade016.ps1`, git-ignored; each upgrade needs "Allow an update" on the app's Settings → Uninstall or update first, else msiexec exits 1602). 0.1.6 cut false image blocks (unconfirmed flags need checker ≥ 0.3, OBS-type apps never pixel-blocked; apps FPR 0.10% → 0.04%) and fixed the shortcut (waits for the keys to be let go). Owner confirmed on 0.1.5: box on the word, no flashing, "Get me out", "This is wrong". **Not yet confirmed by the owner on 0.1.6:** fewer false blocks in games/Claude/OBS/YouTube, Ctrl+Alt+Backspace every time, the shortcut over a full-screen game, Parent mode.
 - Parent mode "This is wrong" only reaches the local service log (see "Unblock requests" under After S14b).
 - The service log is admin-only (`C:\ProgramData\blockit`), so which signal blocked something can't be checked without UAC: consider a counts-only "last blocks" view (app, source, time) in the settings app.
-- Agent with the Claude app in front (busy, OBS on), 0.1.5: 0.33% CPU, 38 MB avg / 44 MB max: inside the budget but well above idle (0.01%, 10 MB); check what runs (UIA text of a long chat every 10 s? OCR?).
+- Agent with the Claude app in front (busy, OBS on), 0.1.5: 0.33% CPU. S17c: idle with the Claude app in front it is 0.04%; UIA text costs ~0.09% (the Claude app has no document TextPattern, so the element walk stays, ~73 ms per 10 s). The rest comes from on-screen change driving the pixel/OCR pipeline while a chat streams: look there next.
 - Word blur has **no settings switch** (always on, all levels) and needs pixel scanning on (the scan thread is what notices motion). Ask the owner if they want a toggle.
 - While a page moves the word shows (owner's choice: hide rather than a stale box): hidden ~100 ms after the first wheel tick, back ~0.5 s after it stops (apps: OCR after 350 ms still, ~0.5–1 s).
 - Only Edge was tested for the browser path (Chrome/Firefox/Brave expose a Document + TextPattern too, untested); Electron apps go through OCR. Not tested: multi-monitor, rotated screens, OCR add-only in stream mode with a real app.
-- The **UIA text stage** (S2, not new) takes ~0.5 s per read on long Wikipedia pages (`visible_text` walks every Text element; every 10 s in front): build its text from the hit-test viewport range instead (as `visible_words` now does, 20–50 ms).
 - The managed agent's `%LOCALAPPDATA%lockitgent.log` held 10-day-old lines after the 0.1.3 restart (not written by the new agent?): check where a service-launched agent's stderr goes (environment block of `CreateProcessAsUser`).
-- Box colour is the veil tint (#fff4f3): nearly invisible on white pages (reads as a gap), a pale block on dark pages.
 
 **After S16d (dev mode, storage)**
 - **MSI 0.1.8 is built, not installed** (`target\installer\blockit-0.1.8-x64.msi`): the PC still runs 0.1.7. Installing needs the owner: Settings → Uninstall or update → "Allow an update", then the MSI with UAC.
 - Not visually checked: Developer mode, Storage, Help improve pages and the "Keep my stats" tick (no service-backed preview); check after installing 0.1.8. Not hit live: the improve 429 rate-limit path; uninstall with "Keep my stats".
 - No real dev frames yet: the eval dev gate ran on 5 fixture frames only. S17c will change the "This is wrong" flow; keep the strong-block rule (ARCHITECTURE).
+
+**After S16e (image blur)**
+- **MSI 0.1.9 built, not installed** (`target\installer\blockit-0.1.9-x64.msi`, rebuilt 2026-12-14 with S16e + S17c together): the lead installs it.
+- **Not seen live:** an image box over a real flagged picture (nobody views explicit content); the placement, scroll hide/return and "playing → block" are covered by unit tests only. Check on the owner's PC after install: YouTube/Spotify used to block whole (owner report), and false image blocks should now be a box on one picture.
+- Not measured: gaming with OBS on 0.1.9 (no game running this session; the game guard clears image boxes like word boxes). Idle and feed scroll were measured (HISTORY).
+- The "very strong" bar (detector ≥ 0.8, or classifier ≥ 0.99 with checker ≥ 0.9) and "big" (≥ 25% of the window) are guesses with no explicit set to tune them: revisit with real dev frames.
+- Stream mode: a clean re-read never removes an image box (the scan sees our box), so a box stays until the page moves or changes.
+
+**After S17c ("This is wrong", parent requests)**
+- Not seen live on the PC: the 20 s countdown, "Used up for today", a parent request arriving on a phone and its timed pass, the Tell me / burst pushes on a real phone, Pause hidden in Parent mode. Check after installing 0.1.9 (unit + PGlite tests only).
+- The partner panel was checked at 375 px with the site's CSS (static render), not signed in against a real paired device.
+- Hosted RLS run of the new S17c scenarios not done (PGlite 79/79; the migration is live and `push-send` answers).
+- **A separate parent password** for Pause is deferred (owner): today Parent mode can only hide Pause so it comes from the phone.
+- Chrome address bar and word blur not tested (Chrome wouldn't come to the front from a script); Firefox and Brave aren't installed on this PC. Needs the owner.
 
 **Not verified / not covered yet**
 - Chrome/Firefox/Brave address bars (only Edge tested); `chrome://policy` / `edge://policy`; exclusive-fullscreen games + the minimise path; battery mode on a laptop; Game Bar recording detection; multi-monitor game checks; rotated monitors.

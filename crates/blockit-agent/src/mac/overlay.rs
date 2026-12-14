@@ -440,6 +440,8 @@ impl Overlay for MacOverlay {
         // Reuse blur windows; extra ones are hidden.
         while self.blurs.len() < blurs.len() {
             let w = self.veil(blurs[self.blurs.len()]);
+            // S16e: blur boxes are ink (the tint vanished on white pages).
+            w.setBackgroundColor(Some(&rgb(INK)));
             self.blurs.push(w);
         }
         for (i, w) in self.blurs.iter().enumerate() {

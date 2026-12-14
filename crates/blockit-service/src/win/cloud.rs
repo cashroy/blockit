@@ -85,7 +85,24 @@ pub struct Shared {
     live: AtomicBool,
     /// S16d "Help improve block it." samples waiting to be sent.
     pub improve: Mutex<Vec<blockit_core::dev::ImproveSample>>,
+    /// S17c: unblock requests waiting to be sent.
+    pub asks: Mutex<Vec<Ask>>,
+    /// S17c: sent unblock requests (server id → agent session and the
+    /// agent's own id), so an approval reaches the right card.
+    pub asked: Mutex<HashMap<Uuid, (u32, u64)>>,
 }
+
+/// S17c: an unblock request from an agent ("This is wrong" after the wait).
+#[derive(Debug, Clone)]
+pub struct Ask {
+    pub session: u32,
+    pub id: u64,
+    pub app: String,
+    pub category: blockit_core::event::Category,
+}
+
+/// S17c: sent requests kept for approvals (the oldest go first).
+const ASKED_KEEP: usize = 100;
 
 /// S16d: samples per request (the server takes at most this many).
 pub const IMPROVE_BATCH: usize = 50;
@@ -110,6 +127,8 @@ impl Shared {
             flush_now: AtomicBool::new(false),
             live: AtomicBool::new(false),
             improve: Mutex::new(Vec::new()),
+            asks: Mutex::new(Vec::new()),
+            asked: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -284,6 +303,7 @@ pub fn run(ctx: Arc<Ctx>) {
             let _ = job.reply.send(r);
         }
         w.tick();
+        w.asks();
         w.improve(false);
         ctx.cloud.live.store(w.online() && w.rt.live(), Ordering::Relaxed);
     }
@@ -293,6 +313,53 @@ pub fn run(ctx: Arc<Ctx>) {
 }
 
 impl Worker {
+    /// S17c: send queued unblock requests (a row in `unblock_requests`; its
+    /// insert trigger pushes to the partners). Counts only: the app's name
+    /// and the category, never a title, URL or screen text.
+    fn asks(&mut self) {
+        use blockit_core::ipc::{AskState, ServiceToAgent};
+        let asks = std::mem::take(&mut *lock(&self.ctx.cloud.asks));
+        for a in asks {
+            let state = match (self.online(), self.creds.device_id) {
+                (true, Some(device)) => {
+                    let app: String = a
+                        .app
+                        .chars()
+                        .filter(|c| *c != '/' && *c != '\\')
+                        .take(128)
+                        .collect();
+                    let row = json!({
+                        "device_id": device,
+                        "app_name": if app.is_empty() { "unknown".to_string() } else { app },
+                        "category": a.category,
+                    });
+                    let r = self.token().and_then(|t| {
+                        self.client()
+                            .insert_returning_id(&t, "unblock_requests", &row)
+                    });
+                    match r {
+                        Ok(id) => {
+                            let mut m = lock(&self.ctx.cloud.asked);
+                            if m.len() >= ASKED_KEEP {
+                                m.clear();
+                            }
+                            m.insert(id, (a.session, a.id));
+                            slog!("unblock request sent ({})", a.app);
+                            AskState::Sent
+                        }
+                        Err(e) => {
+                            slog!("couldn't send an unblock request: {e}");
+                            AskState::Failed
+                        }
+                    }
+                }
+                _ => AskState::Failed,
+            };
+            self.ctx
+                .to_agent(a.session, &ServiceToAgent::AskState { id: a.id, state });
+        }
+    }
+
     /// S16d: send queued "Help improve" samples (anonymous RPC, any install,
     /// online features or not). Numbers only.
     fn improve(&mut self, stopping: bool) {

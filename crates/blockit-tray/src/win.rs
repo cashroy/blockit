@@ -5,7 +5,7 @@ use blockit_core::ipc::{PIPE_NAME, PROTOCOL_VERSION, ServiceToUi, Status, UiToSe
 use blockit_core::pipe::{Next, Pipe, Reader, process_image, same_path, wide};
 use blockit_core::tray;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -85,6 +85,8 @@ impl View {
 }
 
 static VIEW: Mutex<View> = Mutex::new(View::Unknown);
+/// S17c: Parent mode's "Pause only from the phone" (no Pause item).
+static PHONE_PAUSE: AtomicBool = AtomicBool::new(false);
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static WAKE: OnceLock<Mutex<Sender<()>>> = OnceLock::new();
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
@@ -384,11 +386,14 @@ fn show_menu(hwnd: HWND, x: i32, y: i32) {
         item(MF_STRING | MF_DISABLED | MF_GRAYED, 0, &v.line());
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         item(MF_STRING, ID_OPEN, "Open block it.");
-        item(
-            MF_STRING,
-            ID_PAUSE,
-            if paused { "Resume…" } else { "Pause…" },
-        );
+        // Resume stays (it protects); Pause can be phone-only (S17c).
+        if paused || !PHONE_PAUSE.load(Ordering::Relaxed) {
+            item(
+                MF_STRING,
+                ID_PAUSE,
+                if paused { "Resume…" } else { "Pause…" },
+            );
+        }
         item(MF_STRING, ID_STRUGGLING, "I'm struggling");
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         item(MF_STRING, ID_QUIT, "Quit");
@@ -546,6 +551,10 @@ fn worker(wake: Receiver<()>) {
             conn = None;
         }
         let v = s.as_ref().map_or(View::Off, View::from_status);
+        PHONE_PAUSE.store(
+            s.as_ref().is_some_and(|s| s.pause_phone_only),
+            Ordering::Relaxed,
+        );
         let changed = {
             let mut g = VIEW.lock().unwrap_or_else(|p| p.into_inner());
             let changed = *g != v || matches!(v, View::Paused { .. });

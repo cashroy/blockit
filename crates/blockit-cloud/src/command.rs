@@ -15,7 +15,7 @@
 //!   expire (`remote.used_nonces`).
 //! - Payloads are parsed strictly; anything odd is rejected, never guessed.
 
-use blockit_core::config::{Strictness, UninstallToken, UsedNonce};
+use blockit_core::config::{Strictness, UninstallToken, UsedNonce, WrongPolicy};
 use std::collections::HashMap;
 use serde::Deserialize;
 use serde_json::Value;
@@ -53,6 +53,8 @@ pub enum Action {
     ResetPassword(UninstallToken),
     ApproveUnblock { request_id: Uuid, minutes: u32 },
     DenyUnblock { request_id: Uuid },
+    /// S17c: how "This is wrong" works (wait, uses a day, tell or ask).
+    SetWrongPolicy(WrongPolicy),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -199,6 +201,23 @@ fn parse(kind: &str, p: &Value, now_ms: i64) -> Result<Action, String> {
                 }
             }
         }
+        "set_wrong_policy" => {
+            use blockit_core::config::{WRONG_LIMIT_MAX, WRONG_WAIT_MAX, WRONG_WAIT_MIN};
+            let n = |k: &str| field(p, k).and_then(Value::as_u64);
+            let wait = n("wait_secs").ok_or("wait_secs missing")?;
+            let limit = n("daily_limit").ok_or("daily_limit missing")?;
+            if !(WRONG_WAIT_MIN as u64..=WRONG_WAIT_MAX as u64).contains(&wait) {
+                return Err(format!("wait_secs must be {WRONG_WAIT_MIN}..{WRONG_WAIT_MAX}"));
+            }
+            if limit > WRONG_LIMIT_MAX as u64 {
+                return Err(format!("daily_limit must be 0..{WRONG_LIMIT_MAX}"));
+            }
+            Action::SetWrongPolicy(WrongPolicy {
+                wait_secs: wait as u32,
+                daily_limit: limit as u32,
+                ask: field(p, "ask").and_then(Value::as_bool).ok_or("ask missing")?,
+            })
+        }
         _ => return Err("unknown command".into()),
     })
 }
@@ -286,6 +305,17 @@ mod tests {
         );
         for bad in [json!({}), json!({"app": "C:\\x.exe"}), json!({"app": "x"}), json!({"domain": "a b"})] {
             assert!(matches!(d(&cmd(1, "add_allow", bad), 0), Decision::Reject(_)));
+        }
+        assert_eq!(
+            d(&cmd(1, "set_wrong_policy", json!({"wait_secs": 30, "daily_limit": 1, "ask": true})), 0),
+            Decision::Apply(Action::SetWrongPolicy(WrongPolicy { wait_secs: 30, daily_limit: 1, ask: true }))
+        );
+        for bad in [
+            json!({"wait_secs": 2, "daily_limit": 1, "ask": true}),
+            json!({"wait_secs": 30, "daily_limit": 11, "ask": true}),
+            json!({"wait_secs": 30, "daily_limit": 1}),
+        ] {
+            assert!(matches!(d(&cmd(1, "set_wrong_policy", bad), 0), Decision::Reject(_)));
         }
         assert!(matches!(d(&cmd(1, "explode", json!({})), 0), Decision::Reject(_)));
         assert!(matches!(d(&cmd(1, "resume", json!([1])), 0), Decision::Reject(_)));

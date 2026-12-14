@@ -266,11 +266,35 @@ impl Ctx {
         a: blockit_cloud::command::Action,
     ) -> Result<(), String> {
         use blockit_cloud::command::Action;
-        if matches!(a, Action::ApproveUnblock { .. }) {
-            // The device doesn't send unblock requests yet (the card's
-            // button is off), so there's nothing to approve.
-            self.remote_rejected(seq, kind, nonce);
-            return Err("unblock requests aren't on for this device yet".into());
+        // S17c: an answer to an unblock request goes to the agent that
+        // asked (its card waits for it).
+        let mut to_one: Option<(u32, ServiceToAgent)> = None;
+        if let Action::ApproveUnblock { request_id, .. } | Action::DenyUnblock { request_id } = &a {
+            let asked = self
+                .cloud
+                .asked
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(request_id);
+            let Some((session, id)) = asked else {
+                self.remote_rejected(seq, kind, nonce);
+                return Err("that request isn't waiting on this device any more".into());
+            };
+            to_one = Some((
+                session,
+                match &a {
+                    Action::ApproveUnblock { minutes, .. } => ServiceToAgent::TemporaryAllow {
+                        id,
+                        app: String::new(),
+                        domain: None,
+                        until_ms: unix_ms() + i64::from(*minutes) * 60_000,
+                    },
+                    _ => ServiceToAgent::AskState {
+                        id,
+                        state: blockit_core::ipc::AskState::Denied,
+                    },
+                },
+            ));
         }
         let now = unix_ms();
         let mut guard = self.lock();
@@ -324,7 +348,22 @@ impl Ctx {
         for m in &to_agents {
             broadcast(pipes.clone(), m);
         }
+        if let Some((session, m)) = to_one {
+            self.to_agent(session, &m);
+        }
         Ok(())
+    }
+
+    /// S17c: send to the agent of one session, if it's connected.
+    pub fn to_agent(&self, session: u32, msg: &ServiceToAgent) {
+        let pipe = self
+            .lock()
+            .slots
+            .get(&session)
+            .and_then(|s| s.conn.as_ref().map(|c| c.1.clone()));
+        if let Some(p) = pipe {
+            let _ = p.send(msg, SEND_TIMEOUT_MS);
+        }
     }
 
     /// Take the system protections away when stopping: on uninstall, and
@@ -409,6 +448,13 @@ impl State {
             .values()
             .filter_map(|s| s.conn.as_ref().map(|c| c.1.clone()))
             .collect()
+    }
+
+    /// S17c: today's "This is wrong" uses, for the agents' cards.
+    fn wrong_used(&self) -> ServiceToAgent {
+        let day = crate::win::svc::local_day();
+        let used = self.stats.streaks.days.get(&day).map_or(0, |d| d.wrong);
+        ServiceToAgent::WrongUsed { day, used }
     }
 
     fn agents_connected(&self) -> u32 {
@@ -868,12 +914,12 @@ fn serve_agent(
                     slot.conn = Some((id, pipe.clone()));
                     slot.watch.connected = true;
                     slot.watch.heard(Instant::now());
-                    Ok((id, s, st.config.without_secrets(), st.paused()))
+                    Ok((id, s, st.config.without_secrets(), st.paused(), st.wrong_used()))
                 }
             }
         }
     };
-    let (id, session, config, paused) = match accepted {
+    let (id, session, config, paused, wrong_used) = match accepted {
         Ok(a) => a,
         Err(why) => {
             slog!("agent pid {pid} (session {session}) refused: {why}");
@@ -888,7 +934,8 @@ fn serve_agent(
         && paused.is_none_or(|until_ms| {
             pipe.send(&ServiceToAgent::Pause { until_ms }, SEND_TIMEOUT_MS)
                 .is_ok()
-        });
+        })
+        && pipe.send(&wrong_used, SEND_TIMEOUT_MS).is_ok();
     if ok {
         let mut frames = blockit_core::dev::Assembler::default();
         loop {
@@ -1144,19 +1191,53 @@ fn handle(ctx: &Ctx, session: u32, pipe: &Pipe, m: AgentToService) {
                 );
             }
         }
-        AgentToService::UnblockRequest { app, .. } => {
+        AgentToService::UnblockRequest { id, app, category, .. } => {
             st.record(&Record::UnblockRequest {
                 at_ms: unix_ms(),
                 session,
-                app,
+                app: app.clone(),
             });
+            let remote = &st.config.remote;
+            let can = remote.enabled && !remote.partners.is_empty();
+            drop(st);
+            if can {
+                ctx.cloud
+                    .asks
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .push(crate::win::cloud::Ask {
+                        session,
+                        id,
+                        app,
+                        category,
+                    });
+                ctx.cloud_wake.set();
+            } else {
+                let _ = pipe.send(
+                    &ServiceToAgent::AskState {
+                        id,
+                        state: blockit_core::ipc::AskState::Failed,
+                    },
+                    SEND_TIMEOUT_MS,
+                );
+            }
         }
         AgentToService::FalseBlockReport { app, .. } => {
+            let ask = st.config.wrong_asks_partner();
+            let nth = match st.wrong_used() {
+                ServiceToAgent::WrongUsed { used, .. } => used + 1,
+                _ => 1,
+            };
             st.record(&Record::FalseBlockReport {
                 at_ms: unix_ms(),
                 session,
                 app,
+                ask,
+                nth,
             });
+            let used = st.wrong_used();
+            drop(st);
+            let _ = pipe.send(&used, SEND_TIMEOUT_MS);
         }
         AgentToService::Improve(s) => {
             let imp = st.config.improve;

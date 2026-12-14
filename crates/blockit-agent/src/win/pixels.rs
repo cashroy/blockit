@@ -1031,22 +1031,47 @@ impl<'a> Scan<'a> {
                 continue;
             };
             let id = WindowId(w.hwnd.0 as usize as u64);
-            let exe = self.exe(w.pid);
             let score = t.score(&c.scores);
             let confirmed = c.verdict == CropVerdict::Positive && c.det.is_some();
-            match obs.iter_mut().find(|o| o.window == id) {
-                Some(o) => {
-                    o.verdict = o.verdict.max(c.verdict);
-                    o.score = o.score.max(score);
-                    o.confirmed |= confirmed;
+            let i = match obs.iter().position(|o| o.window == id) {
+                Some(i) => i,
+                None => {
+                    obs.push(PixelObs {
+                        window: id,
+                        exe: self.exe(w.pid),
+                        verdict: CropVerdict::Clean,
+                        score: 0.0,
+                        confirmed: false,
+                        bounds: window_rect(w.hwnd).unwrap_or(Rect {
+                            x: 0,
+                            y: 0,
+                            w: 0,
+                            h: 0,
+                        }),
+                        flags: Vec::new(),
+                        clean: Vec::new(),
+                    });
+                    obs.len() - 1
                 }
-                None => obs.push(PixelObs {
-                    window: id,
-                    exe,
+            };
+            let o = &mut obs[i];
+            o.verdict = o.verdict.max(c.verdict);
+            o.score = o.score.max(score);
+            o.confirmed |= confirmed;
+            // S16e: the picture this crop came from, on screen, in its
+            // window (a zero-size window makes `decide` block whole).
+            let src = map.to_screen(c.source);
+            let pic = crate::images::clip(src, o.bounds).unwrap_or(src);
+            if c.verdict == CropVerdict::Clean {
+                o.clean.push(pic);
+            } else {
+                let det = c.det.map(|d| d[t.tier]);
+                o.flags.push(crate::images::Flag {
+                    rect: pic,
                     verdict: c.verdict,
-                    score,
-                    confirmed,
-                }),
+                    strong: crate::images::is_strong(score, det, c.check),
+                    boxes: c.boxes.iter().map(|b| map.to_screen(*b)).collect(),
+                });
             }
         }
     }

@@ -211,6 +211,7 @@ impl Enforcer {
             disable_browser_doh: false,
             block_incognito: false,
             close_tab: false,
+            phone_pause_only: false,
         };
         self.applied = [None; 3];
         self.check(off, Strictness::Standard);

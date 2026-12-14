@@ -17,7 +17,7 @@ use crate::win::ipc::{Link, WM_APP_IPC};
 use crate::win::overlay::{WM_APP_GEOMETRY, WM_APP_INPUT, WinOverlay, post_geometry};
 use crate::win::pixels::{PixelThread, ScanMsg, WM_APP_PIXELS};
 use crate::win::usage::Usage;
-use blockit_core::event::{Action, BlockEvent};
+use blockit_core::event::{Action, BlockEvent, Category};
 use blockit_core::ipc::{AGENT_EXIT_RESTART, AGENT_EXIT_SHUTDOWN, AgentToService, ServiceToAgent};
 use blockit_core::platform::{ContextSource, Overlay, OverlayEvent, Rect, WindowId};
 use std::cell::{Cell, RefCell};
@@ -312,9 +312,28 @@ fn service_msgs<C: ContextSource>(
                     agent::apply(agent, overlay, &t);
                 }
             }
-            ServiceToAgent::TemporaryAllow { .. } => {
-                // Partner approvals arrive with S13.
-                eprintln!("[{}] ignored a temporary allow (S13)", crate::now_ms());
+            ServiceToAgent::TemporaryAllow { id, until_ms, .. } => {
+                // S17c: the partner approved an unblock request.
+                match agent.allow(id, until_ms) {
+                    Some(t) => {
+                        crate::log_transition(&t);
+                        agent::apply(agent, overlay, &t);
+                    }
+                    None => eprintln!(
+                        "[{}] approval for request {id}: that card is gone",
+                        crate::now_ms()
+                    ),
+                }
+            }
+            ServiceToAgent::AskState { id, state } => {
+                eprintln!("[{}] unblock request {id}: {state:?}", crate::now_ms());
+                if agent.ask_state(id, state) {
+                    redraw(agent, overlay);
+                }
+            }
+            ServiceToAgent::WrongUsed { day, used } => {
+                agent.set_wrong_used(day, used);
+                redraw(agent, overlay);
             }
             ServiceToAgent::Welcome { .. } | ServiceToAgent::Ping => {}
         }
@@ -378,23 +397,51 @@ fn update_modes<C: ContextSource>(
 fn drain<C: ContextSource>(
     agent: &mut Agent<C>,
     overlay: &mut WinOverlay,
-    px: Option<&PixelThread>,
-    svc: Service<'_>,
 ) {
     for ev in overlay.take_events() {
         crate::log_event(&ev);
         match ev {
             OverlayEvent::WindowGone(w) => agent.forget(w),
             OverlayEvent::Struggling(_) => open_support_screen(),
-            OverlayEvent::Wrong(w) => this_is_wrong(agent, overlay, w, px, svc),
+            OverlayEvent::Wrong(w) => {
+                // S17c: "Take a breath" first; `wrong_tick` acts after it.
+                if agent.press_wrong(w, Instant::now()) {
+                    redraw(agent, overlay);
+                }
+            }
             OverlayEvent::Closed(_) => {}
         }
     }
 }
 
-/// S16b: "This is wrong" on a card. Counts only go to the service (the
-/// app's name, never a title, URL or text). Self mode lets the card go;
-/// parent mode keeps it and sends an unblock request.
+fn redraw<C: ContextSource>(agent: &Agent<C>, overlay: &mut WinOverlay) {
+    if let Err(e) = overlay.show(&agent.covers()) {
+        eprintln!("blockit-agent: overlay: {e}");
+    }
+}
+
+/// S17c: once a second. Counts the "Take a breath" waits down and acts on
+/// the finished ones; a new local day resets the daily uses.
+fn wrong_tick<C: ContextSource>(
+    agent: &mut Agent<C>,
+    overlay: &mut WinOverlay,
+    px: Option<&PixelThread>,
+    svc: Service<'_>,
+) {
+    let new_day = agent.roll_day(crate::win::usage::local_day());
+    let waiting = agent.has_waits();
+    for w in agent.due_wrong(Instant::now()) {
+        this_is_wrong(agent, overlay, w, px, svc);
+    }
+    if new_day || waiting {
+        redraw(agent, overlay);
+    }
+}
+
+/// S16b/S17c: "This is wrong" on a card, after the wait. Counts only go to
+/// the service (the app's name, never a title, URL or text). The card is
+/// let off (that page or image only), or the partner is asked and the card
+/// stays until they approve.
 fn this_is_wrong<C: ContextSource>(
     agent: &mut Agent<C>,
     overlay: &mut WinOverlay,
@@ -402,38 +449,33 @@ fn this_is_wrong<C: ContextSource>(
     px: Option<&PixelThread>,
     svc: Service<'_>,
 ) {
-    let parent = agent.config().mode == blockit_core::config::Mode::Parent;
-    if parent && agent.was_asked(w) {
-        return;
-    }
+    let ask = agent.asks_partner();
     let app = agent.app_of(w).unwrap_or_default();
-    // S16d: read what blocked before the reset below.
+    // S16d: read what blocked before the let-off below.
     let reason = agent.reason_of(w);
     if let Some(hit) = reason {
         if agent.config().improve.share {
             svc.send(AgentToService::Improve(improve_sample(agent, &app, hit, true)));
         }
         if agent.config().dev.enabled {
-            dev_grab(agent, px, w, &app, hit, parent);
+            dev_grab(agent, px, w, &app, hit, ask);
         }
     }
     svc.send(AgentToService::FalseBlockReport {
         app: app.clone(),
         domain: None,
     });
-    if parent {
-        svc.send(AgentToService::UnblockRequest {
+    match agent.finish_wrong(w) {
+        agent::WrongDone::Ask(id) => svc.send(AgentToService::UnblockRequest {
+            id,
             app,
             domain: None,
-            reason: "false block".into(),
-        });
+            category: reason.map_or(Category::ExplicitImage, |h| h.category),
+        }),
+        agent::WrongDone::LetOff(Some(t)) => crate::log_transition(&t),
+        agent::WrongDone::LetOff(None) => {}
     }
-    if let Some(t) = agent.this_is_wrong(w) {
-        crate::log_transition(&t);
-    }
-    if let Err(e) = overlay.show(&agent.covers()) {
-        eprintln!("blockit-agent: overlay: {e}");
-    }
+    redraw(agent, overlay);
 }
 
 /// S16d "Help improve block it.": numbers and the app name only.
@@ -619,13 +661,15 @@ fn pixels<C: ContextSource>(
                 Vec::new()
             }
             ScanMsg::Moved(regions) => {
-                agent.on_moved(&regions);
+                // S16e: a blurred picture that keeps changing (a video)
+                // blocks its window.
+                let (_, blocks) = agent.on_moved(&regions, Instant::now());
                 if let Some(w) = agent.browser_watch()
                     && regions.iter().any(|r| crate::words::intersects(*r, w))
                 {
                     schedule_relocate();
                 }
-                Vec::new()
+                blocks
             }
         };
         for t in ts {
@@ -736,7 +780,7 @@ pub fn run<C: ContextSource>(
                                 agent::GET_OUT_KEYS
                             );
                         }
-                        drain(agent, overlay, px, svc);
+                        drain(agent, overlay);
                     }
                 } else if id != 0 && id == RELOCATE.get() {
                     let _ = KillTimer(None, id);
@@ -755,7 +799,8 @@ pub fn run<C: ContextSource>(
                     if overlay.is_active() {
                         let _ = overlay.refresh();
                     }
-                    drain(agent, overlay, px, svc);
+                    drain(agent, overlay);
+                    wrong_tick(agent, overlay, px, svc);
                     // The inbox too, in case a wake-up message was lost.
                     service_msgs(agent, overlay, svc);
                     for s in std::mem::take(&mut agent.recall.finished) {
@@ -825,12 +870,12 @@ pub fn run<C: ContextSource>(
             }
             if msg.hwnd.is_invalid() && msg.message == WM_APP_GEOMETRY {
                 let _ = overlay.refresh();
-                drain(agent, overlay, px, svc);
+                drain(agent, overlay);
                 continue;
             }
             if msg.hwnd.is_invalid() && msg.message == WM_APP_INPUT {
                 overlay.handle_input();
-                drain(agent, overlay, px, svc);
+                drain(agent, overlay);
                 continue;
             }
             if msg.message == WM_HOTKEY && msg.wParam.0 == GET_OUT_HOTKEY as usize {

@@ -116,6 +116,7 @@ pub fn status(conn: &UiConn, st: &UiState<'_>) -> Status {
         unlocked: conn.unlocked,
         paired: st.config.remote.enabled && !st.config.remote.partners.is_empty(),
         agents_connected: st.agents_connected,
+        pause_phone_only: st.config.protection.phone_pause_only,
     }
 }
 
@@ -139,6 +140,7 @@ pub fn changed_sections(a: &Config, b: &Config) -> Vec<String> {
     check("struggling", a.content.struggling_notice == b.content.struggling_notice);
     check("dev", a.dev == b.dev);
     check("improve", a.improve.share == b.improve.share);
+    check("wrong", a.wrong == b.wrong);
     v.dedup();
     v
 }
@@ -392,6 +394,8 @@ pub fn handle(req: UiToService, conn: &mut UiConn, st: &mut UiState<'_>) -> Outc
             let mut c = *c;
             c.security = st.config.security.clone();
             c.remote = st.config.remote.clone();
+            // S17c: "Tell me" or "Ask me" is the partner's choice.
+            c.wrong.ask = st.config.wrong.ask;
             // Synced from partners, and the verse switch has its own request.
             c.content.partner_quotes = st.config.content.partner_quotes.clone();
             c.content.partner_verses = st.config.content.partner_verses.clone();
@@ -427,6 +431,10 @@ pub fn handle(req: UiToService, conn: &mut UiConn, st: &mut UiState<'_>) -> Outc
                 ..Outcome::default()
             }
         }
+        UiToService::Pause { .. } if st.config.protection.phone_pause_only => err(
+            UiErrorCode::ManagedRemotely,
+            "Pause is only on the parent's phone.",
+        ),
         UiToService::Pause { minutes } => {
             if minutes == 0 || minutes > MAX_PAUSE_MINUTES {
                 return err(
@@ -632,6 +640,28 @@ mod tests {
         );
         assert_eq!(o.reply, Some(ServiceToUi::Unlocked));
         c
+    }
+
+    #[test]
+    fn parent_pause_only_from_the_phone() {
+        let mut w = World::new();
+        let mut c = setup(&mut w);
+        let mut parent = Config::default_for(blockit_core::config::Mode::Parent);
+        parent.security = w.config.security.clone();
+        w.run(&mut c, UiToService::SetConfig(Box::new(parent)));
+        assert!(w.config.protection.phone_pause_only);
+        let o = w.run(&mut c, UiToService::Pause { minutes: 15 });
+        assert_eq!(code(&o), Some(UiErrorCode::ManagedRemotely));
+        assert_eq!(o.pause, None);
+        match w.run(&mut c, UiToService::GetStatus).reply {
+            Some(ServiceToUi::Status(s)) => assert!(s.pause_phone_only),
+            r => panic!("{r:?}"),
+        }
+        // Turned off (by the parent, with the password): Pause works.
+        let mut cfg = w.config.clone();
+        cfg.protection.phone_pause_only = false;
+        w.run(&mut c, UiToService::SetConfig(Box::new(cfg)));
+        assert!(w.run(&mut c, UiToService::Pause { minutes: 15 }).pause.is_some());
     }
 
     #[test]

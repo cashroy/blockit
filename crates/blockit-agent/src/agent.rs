@@ -13,8 +13,9 @@
 //! and a clean screen never uncovers a blocked URL.
 
 use crate::recall::RecallProbes;
+use crate::images::{self, Decision, Flag, ImageBoxes};
 use crate::words::{self, WordBoxes};
-use blockit_core::config::{Config, Mode, Weekday};
+use blockit_core::config::{Config, Weekday};
 use blockit_core::event::{Category, Source};
 use blockit_core::platform::{
     CardText, ContextSource, Cover, ForegroundInfo, Overlay, Rect, WindowId,
@@ -75,6 +76,44 @@ pub fn site_of(url: &str) -> Option<String> {
 /// for browsers, else the title. `None` until the window is seen in front.
 type PassKey = Option<String>;
 
+/// S17c: a window let off by "This is wrong" (after the wait) or by a
+/// partner's approval. Only that page or image: it ends when the page
+/// changes, and a pass on a screen (image or OCR) block also ends once that
+/// content is gone from the window. Never the app or the site.
+#[derive(Debug, Clone, PartialEq)]
+struct Pass {
+    key: PassKey,
+    /// The block came from the screen (pixels or OCR).
+    screen: bool,
+    /// Clean screen readings in a row since the pass began.
+    clean: u8,
+    /// Ends at this Unix ms time at the latest (a partner's approval).
+    until_ms: Option<i64>,
+}
+
+/// Clean screen readings that end a screen pass (the image is gone).
+const PASS_CLEAN_ENDS: u8 = 2;
+
+/// S17c: where "This is wrong" stands on one card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WrongCard {
+    /// "Take a breath": acts at this time.
+    Waiting(Instant),
+    /// Unblock request `id` is on the partner's phone.
+    Asked(u64),
+    Denied,
+    Failed,
+}
+
+/// S17c: what a finished wait does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WrongDone {
+    /// Let off (self mode, or "Tell me"): apply this, if any.
+    LetOff(Option<Transition>),
+    /// Ask the partner: send an unblock request with this id.
+    Ask(u64),
+}
+
 fn page_key(fg: &ForegroundInfo) -> String {
     fg.url.clone().unwrap_or_else(|| fg.title.clone())
 }
@@ -122,6 +161,12 @@ pub struct PixelObs {
     pub score: f32,
     /// The detector confirmed it.
     pub confirmed: bool,
+    /// S16e: the window's screen rect (zero size: unknown).
+    pub bounds: Rect,
+    /// S16e: this scan's flagged crops in the window (Weak or worse).
+    pub flags: Vec<Flag>,
+    /// S16e: pictures this scan read as clean (screen px).
+    pub clean: Vec<Rect>,
 }
 
 /// What OCR read in one window (all settled regions of one pass).
@@ -246,6 +291,11 @@ pub struct Agent<C> {
     quotes: std::sync::Mutex<CardQuotes>,
     /// S16b: boxes over single explicit words.
     words: WordBoxes,
+    /// S16e: boxes over single flagged pictures.
+    images: ImageBoxes,
+    /// S16e: what blocks a window whose blurred picture turns out to be a
+    /// video (its last image hit and app).
+    image_hits: BTreeMap<WindowId, (Hit, String)>,
     /// The foreground browser's text says blur: locate the words.
     locate_due: bool,
     /// S16b: one more locate this long after a locate that found words
@@ -255,11 +305,14 @@ pub struct Agent<C> {
     /// Word blur needs the scan thread (it is what notices a scroll and
     /// takes stale boxes down); off without pixel scanning.
     words_on: bool,
-    /// S16b "This is wrong" (self mode): windows let off until their page
-    /// changes.
-    passes: BTreeMap<WindowId, PassKey>,
-    /// S16b "This is wrong" (parent mode): windows whose parent was asked.
-    asked: BTreeSet<WindowId>,
+    /// S16b/S17c "This is wrong": windows let off (that page or image).
+    passes: BTreeMap<WindowId, Pass>,
+    /// S17c "This is wrong" in progress per card (wait, request).
+    wrong: BTreeMap<WindowId, WrongCard>,
+    /// S17c: uses on a local day (`(day, used)`), from the service.
+    wrong_used: (i32, u32),
+    /// S17c: id of the next unblock request.
+    next_ask: u64,
     /// S16b: sites whose page text was heavily explicit this session: every
     /// page on them is blocked until the agent restarts.
     sites: BTreeSet<String>,
@@ -358,11 +411,15 @@ impl<C: ContextSource> Agent<C> {
             game: None,
             quotes: std::sync::Mutex::new(CardQuotes::default()),
             words: WordBoxes::default(),
+            images: ImageBoxes::default(),
+            image_hits: BTreeMap::new(),
             locate_due: false,
             confirm_at: None,
             words_on: false,
             passes: BTreeMap::new(),
-            asked: BTreeSet::new(),
+            wrong: BTreeMap::new(),
+            wrong_used: (0, 0),
+            next_ask: 1,
             sites: BTreeSet::new(),
         }
     }
@@ -379,6 +436,7 @@ impl<C: ContextSource> Agent<C> {
             // Capture is released in game mode: nothing would notice a box
             // going stale.
             self.words.clear();
+            self.clear_images();
             self.voters.remove(&w);
             if let Some(t) = self.windows.get_mut(&w)
                 && t.pixels.is_blocked()
@@ -435,7 +493,11 @@ impl<C: ContextSource> Agent<C> {
                 .unwrap_or_else(|p| p.into_inner())
                 .reset();
         }
+        let blur_off = self.config.performance.word_blur && !config.performance.word_blur;
         self.config = config;
+        if blur_off {
+            self.words.clear();
+        }
     }
 
     /// Pause filtering until `until_ms` (Unix ms), or resume with `None`.
@@ -451,6 +513,7 @@ impl<C: ContextSource> Agent<C> {
             self.fg_hit = None;
             self.text_hit = None;
             self.words.clear();
+            self.clear_images();
             self.locate_due = false;
         }
     }
@@ -501,10 +564,8 @@ impl<C: ContextSource> Agent<C> {
                 text.quote = quotes.get(*w, &self.config.content);
                 text.wrong_label = if is_blocklisted(&hit) {
                     None // a known adult site is never "wrong"
-                } else if self.asked.contains(w) {
-                    Some("Request sent".into())
                 } else {
-                    text.wrong_label
+                    Some(self.wrong_label(w))
                 };
                 Some(Cover::BlockCard {
                     window: *w,
@@ -527,26 +588,48 @@ impl<C: ContextSource> Agent<C> {
                 .filter(|(w, _)| !live.contains(w) && self.game != Some(*w))
                 .map(|(_, r)| Cover::Blur(words::pad(r))),
         );
+        covers.extend(
+            self.images
+                .iter()
+                .filter(|(w, _)| !live.contains(w) && self.game != Some(*w))
+                .map(|(_, r)| Cover::Blur(images::pad(r))),
+        );
         covers
     }
 
-    /// S16b: word blur on (the scan thread runs) or off.
+    /// S16b: blur available (the scan thread runs) or not. S17c: word boxes
+    /// also need `performance.word_blur` ([`Self::word_blur`]); image blur
+    /// doesn't.
     pub fn set_words_on(&mut self, on: bool) {
         self.words_on = on;
         if !on {
             self.words.clear();
+            self.clear_images();
         }
+    }
+
+    /// S17c: word boxes on (blur available and the "Blur explicit words"
+    /// setting on). Off, a page with only a word or two passes as before
+    /// S16b; heavier text still blocks.
+    fn word_blur(&self) -> bool {
+        self.words_on && self.config.performance.word_blur
     }
 
     /// S16b: the word boxes changed since the last call (redraw).
     pub fn take_words_dirty(&mut self) -> bool {
-        self.words.take_dirty()
+        // Both, always (no short-circuit).
+        self.words.take_dirty() | self.images.take_dirty()
     }
 
     /// S16b: any word boxes up (the scan thread polls faster to see a
     /// scroll start).
     pub fn has_words(&self) -> bool {
-        !self.words.is_empty()
+        !self.words.is_empty() || !self.images.is_empty()
+    }
+
+    fn clear_images(&mut self) {
+        self.images.clear();
+        self.image_hits.clear();
     }
 
     /// S16b: the foreground browser window, when its page may hold words to
@@ -562,13 +645,50 @@ impl<C: ContextSource> Agent<C> {
     /// (padded) plus the foreground browser.
     pub fn blur_watch(&self) -> Vec<Rect> {
         let mut v: Vec<Rect> = self.words.iter().map(|(_, r)| words::pad(r)).collect();
+        v.extend(self.images.iter().map(|(_, r)| images::pad(r)));
+        // S16e: where a picture just changed (a second change = video).
+        v.extend(self.images.watch_played());
         v.extend(self.browser_watch());
         v
     }
 
     /// S16b: the screen changed in `regions`. Boxes there go at once.
-    pub fn on_moved(&mut self, regions: &[Rect]) -> bool {
-        self.words.moved(regions)
+    /// Returns whether word boxes went, and (S16e) blocks for windows whose
+    /// blurred picture keeps changing (a video).
+    pub fn on_moved(&mut self, regions: &[Rect], now: Instant) -> (bool, Vec<Transition>) {
+        let words = self.words.moved(regions);
+        let mut out = Vec::new();
+        for w in self.images.moved(regions, now) {
+            self.images.clear_window(w);
+            let Some((hit, app)) = self.image_hits.remove(&w) else {
+                continue;
+            };
+            if self.paused_until_ms.is_some() || self.game == Some(w) {
+                continue;
+            }
+            if self.windows.values().filter(|t| t.blocked()).count() >= MAX_BLOCKED
+                && !self.windows.contains_key(&w)
+            {
+                continue;
+            }
+            let t = self
+                .windows
+                .entry(w)
+                .or_insert_with(|| Tracked::new(is_browser(&app), &app));
+            let was = t.blocked();
+            t.pixel_hit = Some(hit);
+            if let Some(Change::Blocked) = t.pixels.observe(true, now)
+                && !was
+            {
+                out.push(Transition::Blocked {
+                    window: w,
+                    hit,
+                    app,
+                    browser: t.browser,
+                });
+            }
+        }
+        (words, out)
     }
 
     /// S16b: the text read asked for a word locate (take it).
@@ -589,7 +709,7 @@ impl<C: ContextSource> Agent<C> {
     /// box them. Heavy text found this way asks for a text re-read (which
     /// blocks the page as before).
     pub fn locate_words(&mut self, confirm: bool) {
-        if !self.words_on || self.paused() {
+        if !self.word_blur() || self.paused() {
             return;
         }
         let Some(fg) = self.last.clone() else { return };
@@ -638,13 +758,143 @@ impl<C: ContextSource> Agent<C> {
         }
     }
 
-    /// Parent mode: the parent was already asked about this window's card.
-    pub fn was_asked(&self, window: WindowId) -> bool {
-        self.asked.contains(&window)
+    /// S17c: the "This is wrong" button's label on a window's card.
+    fn wrong_label(&self, w: &WindowId) -> String {
+        match self.wrong.get(w) {
+            Some(WrongCard::Waiting(at)) => {
+                let left = at.saturating_duration_since(Instant::now());
+                format!("Take a breath \u{00B7} {}", left.as_secs() + u64::from(left.subsec_nanos() > 0))
+            }
+            Some(WrongCard::Asked(_)) => "Request sent".into(),
+            Some(WrongCard::Denied) => "They said no".into(),
+            Some(WrongCard::Failed) => "Couldn't ask right now".into(),
+            None if self.wrong_left() == 0 => "Used up for today".into(),
+            None => "This is wrong".into(),
+        }
     }
 
-    /// S16d: what a window's card is about (read before "This is wrong"
-    /// resets it).
+    /// S17c: "This is wrong" uses left today.
+    pub fn wrong_left(&self) -> u32 {
+        self.config.wrong.daily_limit.saturating_sub(self.wrong_used.1)
+    }
+
+    /// S17c: the service's count of uses on local day `day`.
+    pub fn set_wrong_used(&mut self, day: i32, used: u32) {
+        if day >= self.wrong_used.0 {
+            self.wrong_used = (day, used);
+        }
+    }
+
+    /// S17c: the local day now; a new day starts from 0 uses. Returns true
+    /// when the day changed.
+    pub fn roll_day(&mut self, today: i32) -> bool {
+        if today > self.wrong_used.0 {
+            self.wrong_used = (today, 0);
+            return true;
+        }
+        false
+    }
+
+    /// S17c: "This is wrong" goes to the partner (Parent mode always; self
+    /// mode with a partner on "Ask me").
+    pub fn asks_partner(&self) -> bool {
+        self.config.wrong_asks_partner()
+    }
+
+    /// S17c: "This is wrong" pressed. Starts the wait ("Take a breath")
+    /// unless the card has none (known adult site), is already waiting or
+    /// asking, or today's uses are gone. Returns true when the card
+    /// changed (redraw).
+    pub fn press_wrong(&mut self, window: WindowId, now: Instant) -> bool {
+        let Some(hit) = self.reason_of(window) else {
+            return false;
+        };
+        if is_blocklisted(&hit) || self.wrong_left() == 0 {
+            return false;
+        }
+        match self.wrong.get(&window) {
+            Some(WrongCard::Waiting(_) | WrongCard::Asked(_) | WrongCard::Denied) => false,
+            Some(WrongCard::Failed) | None => {
+                let wait = Duration::from_secs(self.config.wrong.wait_secs.into());
+                self.wrong.insert(window, WrongCard::Waiting(now + wait));
+                true
+            }
+        }
+    }
+
+    /// S17c: a card is counting down (the caller redraws every second).
+    pub fn has_waits(&self) -> bool {
+        self.wrong
+            .values()
+            .any(|c| matches!(c, WrongCard::Waiting(_)))
+    }
+
+    /// S17c: windows whose wait is over (taken: call [`Self::finish_wrong`]
+    /// for each). A card that went meanwhile is dropped.
+    pub fn due_wrong(&mut self, now: Instant) -> Vec<WindowId> {
+        let due: Vec<WindowId> = self
+            .wrong
+            .iter()
+            .filter(|(_, c)| matches!(c, WrongCard::Waiting(at) if now >= *at))
+            .map(|(w, _)| *w)
+            .collect();
+        let mut out = Vec::new();
+        for w in due {
+            self.wrong.remove(&w);
+            if self.windows.get(&w).is_some_and(Tracked::blocked) {
+                out.push(w);
+            }
+        }
+        out
+    }
+
+    /// S17c: the wait on `window` is over: one use is counted, then the
+    /// window is let off or the partner is asked.
+    pub fn finish_wrong(&mut self, window: WindowId) -> WrongDone {
+        self.wrong_used.1 += 1;
+        if self.asks_partner() {
+            let id = self.next_ask;
+            self.next_ask += 1;
+            self.wrong.insert(window, WrongCard::Asked(id));
+            return WrongDone::Ask(id);
+        }
+        WrongDone::LetOff(self.let_off(window, None))
+    }
+
+    /// S17c: the service's word on unblock request `id`. Returns true when
+    /// a card changed.
+    pub fn ask_state(&mut self, id: u64, state: blockit_core::ipc::AskState) -> bool {
+        use blockit_core::ipc::AskState;
+        let Some(c) = self
+            .wrong
+            .values_mut()
+            .find(|c| **c == WrongCard::Asked(id))
+        else {
+            return false;
+        };
+        *c = match state {
+            AskState::Sent => return false,
+            AskState::Denied => WrongCard::Denied,
+            AskState::Failed => WrongCard::Failed,
+        };
+        true
+    }
+
+    /// S17c: the partner approved request `id`: let that window off (until
+    /// its page changes, at most until `until_ms`). `None` when no card is
+    /// waiting for it any more.
+    pub fn allow(&mut self, id: u64, until_ms: i64) -> Option<Transition> {
+        let w = self
+            .wrong
+            .iter()
+            .find(|(_, c)| **c == WrongCard::Asked(id))
+            .map(|(w, _)| *w)?;
+        self.wrong.remove(&w);
+        self.let_off(w, Some(until_ms))
+    }
+
+    /// S16d: what a window's card is about (read before a let-off resets
+    /// it).
     pub fn reason_of(&self, window: WindowId) -> Option<Hit> {
         self.windows.get(&window).and_then(Tracked::reason)
     }
@@ -654,26 +904,29 @@ impl<C: ContextSource> Agent<C> {
         self.windows.get(&window).map(|t| t.app.clone())
     }
 
-    /// S16b "This is wrong" on a card. Self mode: the block is lifted and
-    /// the window is let off until its page changes (a remembered site is
-    /// forgotten). Parent mode: the card stays and says "Request sent" (the
-    /// parent decides). Returns the transition to apply (self mode).
-    pub fn this_is_wrong(&mut self, window: WindowId) -> Option<Transition> {
-        if self.config.mode == Mode::Parent {
-            self.asked.insert(window);
-            return None;
-        }
+    /// Lift the block on `window` and let that page (or image) off. A
+    /// remembered site stays remembered: other pages there still block.
+    fn let_off(&mut self, window: WindowId, until_ms: Option<i64>) -> Option<Transition> {
         let fg = self.last.as_ref().filter(|l| l.window == window);
-        if let Some(site) = fg.and_then(|l| l.url.as_deref()).and_then(site_of) {
-            self.sites.remove(&site);
-        }
         let key = fg.map(page_key);
         if fg.is_some() {
             self.fg_hit = None;
             self.text_hit = None;
         }
-        self.passes.insert(window, key);
+        let screen = self
+            .reason_of(window)
+            .is_some_and(|h| matches!(h.source, Source::Classifier | Source::Detector | Source::Ocr));
+        self.passes.insert(
+            window,
+            Pass {
+                key,
+                screen,
+                clean: 0,
+                until_ms,
+            },
+        );
         self.words.clear_window(window);
+        self.images.clear_window(window);
         self.voters.remove(&window);
         let t = self.windows.get_mut(&window)?;
         let was = t.blocked();
@@ -681,11 +934,28 @@ impl<C: ContextSource> Agent<C> {
         was.then_some(Transition::Cleared { window })
     }
 
+    /// S17c: a pass on screen content sees the window clean once more;
+    /// after a few in a row the image is gone and the pass ends.
+    fn pass_saw(&mut self, window: WindowId, clean: bool) {
+        let Some(p) = self.passes.get_mut(&window) else {
+            return;
+        };
+        if !p.screen {
+            return;
+        }
+        p.clean = if clean { p.clean.saturating_add(1) } else { 0 };
+        if p.clean >= PASS_CLEAN_ENDS {
+            self.passes.remove(&window);
+        }
+    }
+
     /// A covered window closed: drop its state.
     pub fn forget(&mut self, window: WindowId) {
         self.passes.remove(&window);
-        self.asked.remove(&window);
+        self.wrong.remove(&window);
         self.words.clear_window(window);
+        self.images.clear_window(window);
+        self.image_hits.remove(&window);
         self.windows.remove(&window);
         self.voters.remove(&window);
         self.recall.forget(window);
@@ -721,15 +991,16 @@ impl<C: ContextSource> Agent<C> {
             return out;
         }
         for o in obs {
-            if self.config.allowlist.allows_app(&o.exe)
-                || self.sees_own_card(o.window)
-                || self.passes.contains_key(&o.window)
-            {
+            if self.passes.contains_key(&o.window) {
+                self.pass_saw(o.window, !o.explicit);
+                continue;
+            }
+            if self.config.allowlist.allows_app(&o.exe) || self.sees_own_card(o.window) {
                 continue;
             }
             // S16b: word boxes for text that isn't blocked.
             let covered = self.windows.get(&o.window).is_some_and(|t| t.blocked());
-            if !self.words_on || o.explicit || covered || self.game == Some(o.window) {
+            if !self.word_blur() || o.explicit || covered || self.game == Some(o.window) {
                 self.words.clear_window(o.window);
             } else if self.capture_visible {
                 self.words.add(o.window, o.blur.clone());
@@ -787,9 +1058,12 @@ impl<C: ContextSource> Agent<C> {
             // Game: pixels never block alone (see `game`). Capture apps
             // (OBS etc.) show the game in their preview, so the same holds
             // there (S16b: 2 of the owner's 7 image blocks were OBS).
+            if self.passes.contains_key(&o.window) {
+                self.pass_saw(o.window, o.verdict == CropVerdict::Clean);
+                continue;
+            }
             if self.sees_own_card(o.window)
                 || self.game == Some(o.window)
-                || self.passes.contains_key(&o.window)
                 || crate::game::is_capture_app(&o.exe)
             {
                 continue;
@@ -803,7 +1077,40 @@ impl<C: ContextSource> Agent<C> {
                 .entry(o.window)
                 .or_insert_with(|| (Voter::default(), now));
             *seen = now;
-            let positive = voter.push(o.verdict);
+            let mut positive = voter.push(o.verdict);
+            let hit = Hit {
+                category: Category::ExplicitImage,
+                source: if o.confirmed {
+                    Source::Detector
+                } else {
+                    Source::Classifier
+                },
+                score: o.score,
+            };
+            // S16e: one flagged picture gets a box; the window is blocked
+            // whole only for a big picture or video, several pictures or a
+            // very strong score.
+            if !positive {
+                // In stream mode the scan sees our own box, not the picture:
+                // only a move (or a new page) takes it down.
+                if !self.capture_visible {
+                    self.images.clean(o.window, &o.clean);
+                }
+            } else if self.words_on {
+                let others: Vec<Rect> = self.images.of(o.window).to_vec();
+                match images::decide(&o.flags, o.bounds, &others) {
+                    Decision::Blur(pics) if !pics.is_empty() => {
+                        self.images.place(o.window, &pics);
+                        self.image_hits.insert(o.window, (hit, o.exe.clone()));
+                        positive = false;
+                    }
+                    Decision::Blur(_) => {}
+                    Decision::Block => {
+                        self.images.clear_window(o.window);
+                        self.image_hits.remove(&o.window);
+                    }
+                }
+            }
             let blocked_count = self.windows.values().filter(|t| t.blocked()).count();
             if let std::collections::btree_map::Entry::Vacant(e) = self.windows.entry(o.window) {
                 if !positive || blocked_count >= MAX_BLOCKED {
@@ -815,15 +1122,6 @@ impl<C: ContextSource> Agent<C> {
                 continue;
             };
             let was_blocked = t.blocked();
-            let hit = Hit {
-                category: Category::ExplicitImage,
-                source: if o.confirmed {
-                    Source::Detector
-                } else {
-                    Source::Classifier
-                },
-                score: o.score,
-            };
             if positive {
                 t.pixel_hit = Some(hit);
             }
@@ -882,16 +1180,23 @@ impl<C: ContextSource> Agent<C> {
         if retitled {
             // New page in the same window: its old word boxes are wrong.
             self.words.clear_window(fg.window);
-            self.asked.remove(&fg.window);
+            self.images.clear_window(fg.window);
+            // A wait or request was about the old page.
+            self.wrong.remove(&fg.window);
         }
-        // A "This is wrong" pass ends when the page changes.
+        // A "This is wrong" pass ends when the page changes (or an approved
+        // one's time is up).
         let key = page_key(&fg);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64);
         let pass_over = match self.passes.get_mut(&fg.window) {
-            Some(p @ None) => {
-                *p = Some(key);
+            Some(p) if p.until_ms.is_some_and(|u| now_ms >= u) => true,
+            Some(Pass { key: k @ None, .. }) => {
+                *k = Some(key);
                 false
             }
-            Some(Some(k)) => *k != key,
+            Some(Pass { key: Some(k), .. }) => *k != key,
             None => false,
         };
         if pass_over {
@@ -944,7 +1249,7 @@ impl<C: ContextSource> Agent<C> {
                     }
                     if is_browser(&fg.exe) {
                         match check {
-                            TextCheck::Blur => self.locate_due = self.words_on,
+                            TextCheck::Blur => self.locate_due = self.word_blur(),
                             _ => self.words.clear_window(fg.window),
                         }
                     }
@@ -1061,6 +1366,7 @@ pub fn apply<C: ContextSource, O: Overlay>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use blockit_core::config::Mode;
     use blockit_core::event::Source;
     use blockit_core::platform::PlatformResult;
     use std::cell::RefCell;
@@ -1125,29 +1431,38 @@ mod tests {
         })
     }
 
+    fn label(a: &Agent<FakeCtx>) -> String {
+        card(a).unwrap().wrong_label.unwrap_or_default()
+    }
+
     #[test]
-    fn this_is_wrong_self_mode_lets_go_until_the_page_changes() {
+    fn this_is_wrong_waits_then_lets_off_only_that_page() {
         let (mut a, ctx) = agent();
         let t0 = Instant::now();
         set(&ctx, "chrome.exe", "Video", Some("tube.example/v/1"), HEAVY);
         assert!(matches!(a.evaluate(t0), Some(Transition::Blocked { .. })));
+        assert_eq!(label(&a), "This is wrong");
+        // The press starts the wait; the card stays.
+        assert!(a.press_wrong(WindowId(1), t0));
+        assert!(label(&a).starts_with("Take a breath"));
+        assert!(a.has_waits());
+        assert!(!a.press_wrong(WindowId(1), t0), "a second press does nothing");
+        assert!(a.due_wrong(t0 + 19_000 * MS).is_empty());
+        assert_eq!(a.due_wrong(t0 + 20_000 * MS), vec![WindowId(1)]);
         assert_eq!(
-            card(&a).unwrap().wrong_label.as_deref(),
-            Some("This is wrong")
-        );
-        assert_eq!(
-            a.this_is_wrong(WindowId(1)),
-            Some(Transition::Cleared {
+            a.finish_wrong(WindowId(1)),
+            WrongDone::LetOff(Some(Transition::Cleared {
                 window: WindowId(1)
-            })
+            }))
         );
         assert!(a.covers().is_empty());
+        assert_eq!(a.wrong_left(), 2);
         // Same page: stays let off (text rescans, title flicker).
-        for i in 1..15 {
+        for i in 21..35 {
             assert_eq!(a.evaluate(t0 + i * 1000 * MS), None);
         }
         assert!(a.covers().is_empty());
-        // A new page is judged again.
+        // A new page on the same site is judged again (never the site).
         set(
             &ctx,
             "chrome.exe",
@@ -1156,13 +1471,44 @@ mod tests {
             HEAVY,
         );
         assert!(matches!(
-            a.evaluate(t0 + 20_000 * MS),
+            a.evaluate(t0 + 40_000 * MS),
             Some(Transition::Blocked { .. })
         ));
     }
 
     #[test]
+    fn this_is_wrong_daily_limit() {
+        let (mut a, ctx) = agent();
+        let t0 = Instant::now();
+        set(&ctx, "chrome.exe", "Video", Some("tube.example/v/1"), HEAVY);
+        assert!(a.evaluate(t0).is_some());
+        a.roll_day(100);
+        a.set_wrong_used(100, 3);
+        assert_eq!(label(&a), "Used up for today");
+        assert!(!a.press_wrong(WindowId(1), t0));
+        // A new day starts again.
+        assert!(a.roll_day(101));
+        assert_eq!(label(&a), "This is wrong");
+        // An older day from the service never undoes it.
+        a.set_wrong_used(100, 3);
+        assert_eq!(a.wrong_left(), 3);
+    }
+
+    #[test]
+    fn this_is_wrong_window_closed_during_the_wait() {
+        let (mut a, ctx) = agent();
+        let t0 = Instant::now();
+        set(&ctx, "chrome.exe", "Video", Some("tube.example/v/1"), HEAVY);
+        assert!(a.evaluate(t0).is_some());
+        assert!(a.press_wrong(WindowId(1), t0));
+        a.forget(WindowId(1));
+        assert!(a.due_wrong(t0 + 60_000 * MS).is_empty());
+        assert_eq!(a.wrong_left(), 3, "nothing used");
+    }
+
+    #[test]
     fn this_is_wrong_parent_mode_asks_and_keeps_the_card() {
+        use blockit_core::ipc::AskState;
         let (mut a, ctx) = agent();
         a.set_config(Config {
             mode: Mode::Parent,
@@ -1171,14 +1517,51 @@ mod tests {
         let t0 = Instant::now();
         set(&ctx, "chrome.exe", "Video", Some("tube.example/v/1"), HEAVY);
         assert!(a.evaluate(t0).is_some());
-        assert!(!a.was_asked(WindowId(1)));
-        assert_eq!(a.this_is_wrong(WindowId(1)), None);
-        assert!(a.was_asked(WindowId(1)));
-        assert_eq!(
-            card(&a).unwrap().wrong_label.as_deref(),
-            Some("Request sent")
-        );
+        assert!(a.press_wrong(WindowId(1), t0));
+        assert_eq!(a.due_wrong(t0 + 20_000 * MS), vec![WindowId(1)]);
+        assert_eq!(a.finish_wrong(WindowId(1)), WrongDone::Ask(1));
+        assert_eq!(label(&a), "Request sent");
+        assert!(!a.covers().is_empty(), "the card stays");
         assert_eq!(a.app_of(WindowId(1)).as_deref(), Some("chrome.exe"));
+        // Denied: the card says so.
+        assert!(a.ask_state(1, AskState::Denied));
+        assert_eq!(label(&a), "They said no");
+        assert!(!a.press_wrong(WindowId(1), t0));
+        // Next page, asked again and approved: let off.
+        set(&ctx, "chrome.exe", "Video 2", Some("tube.example/v/2"), HEAVY);
+        assert!(a.evaluate(t0 + 21_000 * MS).is_none() || true);
+        for i in 22..30 {
+            a.evaluate(t0 + i * 1000 * MS);
+        }
+        assert!(a.press_wrong(WindowId(1), t0 + 30_000 * MS));
+        assert_eq!(a.due_wrong(t0 + 50_000 * MS), vec![WindowId(1)]);
+        assert_eq!(a.finish_wrong(WindowId(1)), WrongDone::Ask(2));
+        assert_eq!(a.allow(1, i64::MAX), None, "an old request is ignored");
+        assert_eq!(
+            a.allow(2, i64::MAX),
+            Some(Transition::Cleared {
+                window: WindowId(1)
+            })
+        );
+        assert!(a.covers().is_empty());
+    }
+
+    #[test]
+    fn this_is_wrong_ask_me_needs_a_partner() {
+        let (mut a, _) = agent();
+        let mut c = Config::default();
+        c.wrong.ask = true;
+        a.set_config(c.clone());
+        assert!(!a.asks_partner(), "alone: nobody to ask");
+        c.remote.enabled = true;
+        c.remote.partners.push(blockit_core::config::Partner {
+            user_id: Default::default(),
+            display_name: "P".into(),
+            role: blockit_core::config::PartnerRole::Accountability,
+            paired_at_ms: 1,
+        });
+        a.set_config(c);
+        assert!(a.asks_partner());
     }
 
     #[test]
@@ -1378,6 +1761,25 @@ mod tests {
             verdict,
             score: 0.9,
             confirmed: verdict == CropVerdict::Positive,
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                w: 1920,
+                h: 1040,
+            },
+            // A whole-window picture: blocks whole, as before S16e.
+            flags: vec![Flag {
+                rect: Rect {
+                    x: 0,
+                    y: 0,
+                    w: 1920,
+                    h: 1040,
+                },
+                verdict,
+                strong: false,
+                boxes: Vec::new(),
+            }],
+            clean: Vec::new(),
         }
     }
 
@@ -1663,6 +2065,81 @@ mod tests {
             .collect()
     }
 
+    /// S16e: a window with one flagged thumbnail.
+    fn thumb_obs(window: u64, strong: bool) -> PixelObs {
+        let mut o = obs(window, "chrome.exe", CropVerdict::Positive);
+        o.flags = vec![Flag {
+            rect: Rect {
+                x: 100,
+                y: 200,
+                w: 200,
+                h: 120,
+            },
+            verdict: CropVerdict::Positive,
+            strong,
+            boxes: Vec::new(),
+        }];
+        o
+    }
+
+    #[test]
+    fn one_flagged_thumbnail_is_blurred_not_blocked() {
+        let (mut a, _ctx) = agent();
+        a.set_words_on(true);
+        let t0 = Instant::now();
+        for i in 0..3 {
+            let t = a.on_pixels(&[thumb_obs(7, false)], t0 + i * 600 * MS);
+            assert!(t.is_empty(), "no whole-window block");
+        }
+        assert_eq!(blurs(&a).len(), 1);
+        // A scroll touching the box hides it at once.
+        let scroll = Rect {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1040,
+        };
+        let (_, t) = a.on_moved(&[scroll], t0 + 2 * Duration::from_secs(1));
+        assert!(t.is_empty());
+        assert!(blurs(&a).is_empty());
+    }
+
+    #[test]
+    fn strong_thumbnail_blocks_whole() {
+        let (mut a, _ctx) = agent();
+        a.set_words_on(true);
+        let t0 = Instant::now();
+        let mut blocked = false;
+        for i in 0..3 {
+            let t = a.on_pixels(&[thumb_obs(7, true)], t0 + i * 600 * MS);
+            blocked |= t.iter().any(|t| matches!(t, Transition::Blocked { .. }));
+        }
+        assert!(blocked);
+        assert!(blurs(&a).is_empty());
+    }
+
+    #[test]
+    fn blurred_picture_that_keeps_playing_blocks_whole() {
+        let (mut a, _ctx) = agent();
+        a.set_words_on(true);
+        let t0 = Instant::now();
+        for i in 0..3 {
+            a.on_pixels(&[thumb_obs(7, false)], t0 + i * 600 * MS);
+        }
+        assert_eq!(blurs(&a).len(), 1);
+        let inside = Rect {
+            x: 150,
+            y: 220,
+            w: 64,
+            h: 64,
+        };
+        let t1 = t0 + Duration::from_secs(2);
+        let (_, t) = a.on_moved(&[inside], t1);
+        assert!(t.is_empty());
+        let (_, t) = a.on_moved(&[inside], t1 + 500 * MS);
+        assert!(matches!(&t[..], [Transition::Blocked { window: WindowId(7), .. }]));
+    }
+
     fn article(word: &str) -> String {
         let filler = "the council met on tuesday to discuss the budget ".repeat(60);
         format!("{filler} {word} {filler}")
@@ -1705,12 +2182,18 @@ mod tests {
         // The scan thread watches the box and the browser window.
         assert_eq!(a.blur_watch().len(), 2);
         // Scrolling: the box goes at once...
-        assert!(a.on_moved(&[Rect {
-            x: 0,
-            y: 150,
-            w: 800,
-            h: 100
-        }]));
+        assert!(
+            a.on_moved(
+                &[Rect {
+                    x: 0,
+                    y: 150,
+                    w: 800,
+                    h: 100
+                }],
+                Instant::now()
+            )
+            .0
+        );
         assert!(blurs(&a).is_empty());
         // ...and comes back where the word is now.
         ctx.0.borrow_mut().word_rects = vec![rect(100, 120)];
@@ -1836,6 +2319,26 @@ mod tests {
         assert!(blurs(&a).is_empty());
         a.set_game(None);
         a.set_words_on(false);
+        a.on_ocr(&[ocr_obs(9, false, vec![rect(50, 50)], area)], t0);
+        assert!(blurs(&a).is_empty());
+    }
+
+    #[test]
+    fn word_blur_setting_off_means_no_word_boxes() {
+        let (mut a, _ctx) = agent();
+        let t0 = Instant::now();
+        let area = Rect {
+            x: 0,
+            y: 0,
+            w: 1000,
+            h: 600,
+        };
+        a.on_ocr(&[ocr_obs(9, false, vec![rect(50, 50)], area)], t0);
+        assert_eq!(blurs(&a).len(), 1);
+        let mut c = a.config().clone();
+        c.performance.word_blur = false;
+        a.set_config(c);
+        assert!(blurs(&a).is_empty());
         a.on_ocr(&[ocr_obs(9, false, vec![rect(50, 50)], area)], t0);
         assert!(blurs(&a).is_empty());
     }

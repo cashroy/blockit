@@ -156,9 +156,15 @@ pub fn to_event(r: &Record, config: &Config, device: Uuid) -> Option<EventRow> {
             }
             row("struggling", None)
         }
+        // S17c: "This is wrong" used (app name only). `ask`: the partner
+        // was asked too (that request pushes; this one only counts).
+        Record::FalseBlockReport { app, ask, nth, .. } => EventRow {
+            app_name: app_name(app),
+            count: (*nth).clamp(1, 100),
+            ..row("marked_wrong", Some(if *ask { "ask" } else { "tell" }))
+        },
         Record::AgentExit { .. }
         | Record::UnblockRequest { .. }
-        | Record::FalseBlockReport { .. }
         | Record::PasswordSet { .. }
         | Record::UnlockFailed { .. }
         | Record::UninstallApproved { .. }
@@ -261,6 +267,8 @@ pub struct WeeklySummary {
     pub p_struggling: u32,
     pub p_streak_days: u32,
     pub p_best_days: u32,
+    /// S17c: "This is wrong" uses this week.
+    pub p_wrong: u32,
 }
 
 /// Is a summary due, and what does it say? `None` = not yet. The first one
@@ -284,6 +292,7 @@ pub fn weekly_summary(s: &blockit_core::stats::Streaks, today: i32) -> Option<(i
             p_struggling: w.struggling,
             p_streak_days: s.current_days(today),
             p_best_days: s.best(today),
+            p_wrong: w.wrong,
         },
     ))
 }
@@ -351,6 +360,10 @@ pub fn apply_to_config(a: &Action, c: &mut Config) -> Vec<&'static str> {
         Action::ResetPassword(t) => {
             c.security.password_hash = Some(t.hash.clone());
             vec![]
+        }
+        Action::SetWrongPolicy(w) => {
+            c.wrong = w.clamped();
+            vec!["wrong"]
         }
         Action::Pause { .. }
         | Action::Resume

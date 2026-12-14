@@ -328,6 +328,7 @@ impl StatsStore {
             Record::Block { event, .. } => Some(Tally::Block(event.category)),
             Record::Paused { .. } => Some(Tally::Pause),
             Record::Struggling { .. } => Some(Tally::Struggling),
+            Record::FalseBlockReport { .. } => Some(Tally::Wrong),
             _ => None,
         }
     }
@@ -440,6 +441,14 @@ pub enum Record {
         at_ms: i64,
         session: u32,
         app: String,
+        /// S17c: the partner is asked (Parent mode or "Ask me"), so no
+        /// "marked wrong" push (the request has its own).
+        #[serde(default)]
+        ask: bool,
+        /// S17c: which use today (1 = first), from the PC's local day: the
+        /// partner's push says "2nd today".
+        #[serde(default)]
+        nth: u32,
     },
     /// Settings saved from the app (which sections changed, not values).
     SettingsChanged {

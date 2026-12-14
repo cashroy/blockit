@@ -85,6 +85,13 @@ impl Usage {
     }
 }
 
+/// S17c: today's local date as a day number (as the service counts it).
+pub fn local_day() -> i32 {
+    // SAFETY: no arguments.
+    let t = unsafe { GetLocalTime() };
+    blockit_core::stats::days_from_civil(t.wYear as i32, t.wMonth as u32, t.wDay as u32)
+}
+
 /// Local weekday + minute of day.
 pub fn local_clock() -> (Weekday, u16) {
     // SAFETY: no arguments.

@@ -306,6 +306,88 @@ unsafe fn word_rects(found: &IUIAutomationTextRange, want: &str) -> Option<Vec<R
 }
 
 /// Letters and digits only, lower case (to compare a found word).
+/// The page's viewport as one text range, from hit tests: the earliest
+/// start and latest end of the text under a grid of points (left edge,
+/// middle and right edge, five heights; fixed headers or side bars under
+/// one point don't cut the range short). Chromium's GetVisibleRanges walks
+/// the whole page (seconds on a long Wikipedia article); these hit tests
+/// cost a few ms. `None`: no text under any point.
+///
+/// # Safety
+/// COM calls on an interface created on this thread.
+unsafe fn viewport_range(
+    tp: &IUIAutomationTextPattern,
+    view: Rect,
+) -> Option<IUIAutomationTextRange> {
+    unsafe {
+        let mut viewport: Option<IUIAutomationTextRange> = None;
+        let mut last: Option<IUIAutomationTextRange> = None;
+        for fy in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+            for fx in [0.0f32, 0.5, 1.0] {
+                let x = view.x + 2 + ((view.w as f32 - 5.0) * fx) as i32;
+                let y = view.y + 2 + ((view.h as f32 - 5.0) * fy) as i32;
+                let Ok(r) = tp.RangeFromPoint(POINT { x, y }) else {
+                    continue;
+                };
+                match &viewport {
+                    None => viewport = r.Clone().ok(),
+                    Some(v) => {
+                        if v.CompareEndpoints(
+                            TextPatternRangeEndpoint_Start,
+                            &r,
+                            TextPatternRangeEndpoint_Start,
+                        )
+                        .is_ok_and(|c| c > 0)
+                        {
+                            let _ = v.MoveEndpointByRange(
+                                TextPatternRangeEndpoint_Start,
+                                &r,
+                                TextPatternRangeEndpoint_Start,
+                            );
+                        }
+                    }
+                }
+                let later = last.as_ref().is_none_or(|l| {
+                    l.CompareEndpoints(
+                        TextPatternRangeEndpoint_End,
+                        &r,
+                        TextPatternRangeEndpoint_End,
+                    )
+                    .is_ok_and(|c| c < 0)
+                });
+                if later {
+                    last = Some(r);
+                }
+            }
+        }
+        let (v, l) = (viewport?, last?);
+        let _ = v.MoveEndpointByRange(
+            TextPatternRangeEndpoint_End,
+            &l,
+            TextPatternRangeEndpoint_End,
+        );
+        // A degenerate range: hit tests found no text.
+        if v.GetText(2).is_ok_and(|t| t.is_empty()) {
+            return None;
+        }
+        Some(v)
+    }
+}
+
+/// The document's on-screen rectangle.
+///
+/// # Safety
+/// COM calls on an interface created on this thread.
+unsafe fn doc_view(doc: &IUIAutomationElement) -> PlatformResult<Rect> {
+    let view = unsafe { doc.CurrentBoundingRectangle() }.map_err(err)?;
+    Ok(Rect {
+        x: view.left,
+        y: view.top,
+        w: (view.right - view.left).max(0) as u32,
+        h: (view.bottom - view.top).max(0) as u32,
+    })
+}
+
 fn bare(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_alphanumeric())
@@ -362,6 +444,38 @@ impl ContextSource for WinContext {
                 return Ok(String::new());
             }
             let root = self.uia.ElementFromHandle(hwnd).map_err(err)?;
+            // S17c: a page (browsers, Electron apps such as chat apps): the
+            // text of its viewport range from hit tests, ~10x cheaper than
+            // walking every text element (a long chat or article has
+            // thousands, scrolled-out ones included).
+            if !all_text
+                && let Ok(doc) = root.FindFirst(TreeScope_Descendants, &self.doc_cond)
+                && let Ok(tp) =
+                    doc.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+                && let Ok(view) = doc_view(&doc)
+                && view.w > 0
+                && view.h > 0
+                && let Some(r) = viewport_range(&tp, view)
+                && let Ok(t) = r.GetText(max_chars.min(i32::MAX as usize) as i32)
+            {
+                let mut out = t.to_string();
+                // Text outside the page (side panels of some apps) still
+                // comes from the element walk below only when the page
+                // gave none.
+                if std::env::var_os("BLOCKIT_DEBUG_WORDS").is_some() {
+                    eprintln!("[debug] page text from the viewport range: {} chars", out.len());
+                }
+                if !out.trim().is_empty() {
+                    if out.len() > max_chars {
+                        let mut cut = max_chars;
+                        while !out.is_char_boundary(cut) {
+                            cut -= 1;
+                        }
+                        out.truncate(cut);
+                    }
+                    return Ok(out);
+                }
+            }
             let all = root
                 .FindAllBuildCache(TreeScope_Descendants, &self.text_cond, &self.text_cache)
                 .map_err(err)?;
@@ -434,72 +548,12 @@ impl ContextSource for WinContext {
                 return Ok(None);
             };
             // Boxes never go outside the page's viewport (under the toolbar).
-            let view = doc.CurrentBoundingRectangle().map_err(err)?;
-            let view = Rect {
-                x: view.left,
-                y: view.top,
-                w: (view.right - view.left).max(0) as u32,
-                h: (view.bottom - view.top).max(0) as u32,
-            };
+            let view = doc_view(&doc)?;
             let dbg = std::env::var_os("BLOCKIT_DEBUG_WORDS").is_some();
             let t_ranges = std::time::Instant::now();
-            // The viewport as one range, from hit tests: the earliest start
-            // and latest end of the text under a grid of points (left edge
-            // and middle, five heights; fixed headers or side bars under one
-            // point don't cut the range short). Chromium's GetVisibleRanges
-            // walks the whole page (seconds on a long Wikipedia article);
-            // ten hit tests cost ~2 ms. Fallback: GetVisibleRanges.
-            let mut viewport: Option<IUIAutomationTextRange> = None;
-            let mut last: Option<IUIAutomationTextRange> = None;
-            for fy in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
-                for fx in [0.0f32, 0.5] {
-                    let x = view.x + 2 + ((view.w as f32 - 5.0) * fx) as i32;
-                    let y = view.y + 2 + ((view.h as f32 - 5.0) * fy) as i32;
-                    let Ok(r) = tp.RangeFromPoint(POINT { x, y }) else {
-                        continue;
-                    };
-                    match &viewport {
-                        None => viewport = r.Clone().ok(),
-                        Some(v) => {
-                            if v.CompareEndpoints(
-                                TextPatternRangeEndpoint_Start,
-                                &r,
-                                TextPatternRangeEndpoint_Start,
-                            )
-                            .is_ok_and(|c| c > 0)
-                            {
-                                let _ = v.MoveEndpointByRange(
-                                    TextPatternRangeEndpoint_Start,
-                                    &r,
-                                    TextPatternRangeEndpoint_Start,
-                                );
-                            }
-                        }
-                    }
-                    let later = last.as_ref().is_none_or(|l| {
-                        l.CompareEndpoints(
-                            TextPatternRangeEndpoint_End,
-                            &r,
-                            TextPatternRangeEndpoint_End,
-                        )
-                        .is_ok_and(|c| c < 0)
-                    });
-                    if later {
-                        last = Some(r);
-                    }
-                }
-            }
-            if let (Some(v), Some(l)) = (&viewport, &last) {
-                let _ = v.MoveEndpointByRange(
-                    TextPatternRangeEndpoint_End,
-                    l,
-                    TextPatternRangeEndpoint_End,
-                );
-                // A degenerate range: hit tests found no text.
-                if v.GetText(2).is_ok_and(|t| t.is_empty()) {
-                    viewport = None;
-                }
-            }
+            // The viewport as one range, from hit tests (see
+            // `viewport_range`). Fallback: GetVisibleRanges.
+            let viewport = viewport_range(&tp, view);
             let ranges: Vec<IUIAutomationTextRange> = match viewport {
                 Some(r) => vec![r],
                 None => {

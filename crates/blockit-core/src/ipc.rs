@@ -12,7 +12,7 @@
 //! client's process/session id, not by anything inside these messages.
 
 use crate::config::{Config, Strictness};
-use crate::event::BlockEvent;
+use crate::event::{BlockEvent, Category};
 use crate::quotes::CardQuote;
 use crate::stats::{DayCounts, RecallCounts};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -28,7 +28,10 @@ use thiserror::Error;
 /// 7 (S16d): dev mode (dev frames, `SetDevMode`, `GetDev`, `ClearDev`) and
 /// "Help improve block it." samples; the Storage page (`GetStorage`,
 /// `ClearStore`, `ListDevFrames`, `DeleteDevFrame`).
-pub const PROTOCOL_VERSION: u32 = 7;
+/// 8 (S17c): "This is wrong" rework: request ids in
+/// [`AgentToService::UnblockRequest`] / [`ServiceToAgent::TemporaryAllow`],
+/// [`ServiceToAgent::AskState`] and [`ServiceToAgent::WrongUsed`].
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// The service's pipe.
 pub const PIPE_NAME: &str = r"\\.\pipe\blockit";
@@ -77,13 +80,19 @@ pub enum AgentToService {
         uptime_ms: u64,
     },
     Blocked(BlockEvent),
-    /// User pressed "request unblock" on the block card.
+    /// S17c: "This is wrong" finished its wait and the partner (Parent
+    /// mode, or "Ask me") decides. `id` is the agent's own number for it;
+    /// the answer comes back as [`ServiceToAgent::AskState`] /
+    /// [`ServiceToAgent::TemporaryAllow`] with the same id.
     UnblockRequest {
+        id: u64,
         app: String,
         domain: Option<String>,
-        reason: String,
+        /// What the card was about; never screen text.
+        category: Category,
     },
-    /// User pressed "this was a false block".
+    /// "This is wrong" was used (after the wait): counts against the
+    /// daily limit. Answered with [`ServiceToAgent::WrongUsed`].
     FalseBlockReport {
         app: String,
         domain: Option<String>,
@@ -140,15 +149,41 @@ pub enum ServiceToAgent {
         until_ms: i64,
     },
     Resume,
-    /// Partner approved an unblock request: allow this for a while.
+    /// Partner approved unblock request `id`: let that page off (until it
+    /// changes, at most until `until_ms`).
     TemporaryAllow {
+        id: u64,
         app: String,
         domain: Option<String>,
         until_ms: i64,
     },
+    /// S17c: where unblock request `id` stands.
+    AskState {
+        id: u64,
+        state: AskState,
+    },
+    /// S17c: "This is wrong" uses on local day `day` (days since
+    /// 1970-01-01), sent on connect and after each use. The agent counts
+    /// a new day from 0 itself.
+    WrongUsed {
+        day: i32,
+        used: u32,
+    },
     Ping,
     /// Exit cleanly (service stopping or agent being replaced).
     Shutdown,
+}
+
+/// S17c: an unblock request's state, as the card shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskState {
+    /// On the partner's phone.
+    Sent,
+    /// The partner said no.
+    Denied,
+    /// Couldn't send (offline, no partner, online features off).
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -393,6 +428,9 @@ pub struct Status {
     pub unlocked: bool,
     pub paired: bool,
     pub agents_connected: u32,
+    /// S17c: Parent mode, Pause only from the parent's phone.
+    #[serde(default)]
+    pub pause_phone_only: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -54,7 +54,8 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CombineRgn, CreateCompatibleDC,
-    CreateDIBSection, CreateRectRgn, CreateRoundRectRgn, CreateSolidBrush, DIB_RGB_COLORS,
+    CreateDIBSection, CreateEllipticRgn, CreateRectRgn, CreateRoundRectRgn, CreateSolidBrush,
+    DIB_RGB_COLORS, FillRgn,
     DeleteDC, DeleteObject, EndPaint, HBITMAP, HBRUSH, HGDIOBJ, HRGN, InvalidateRect,
     MONITOR_DEFAULTTONEAREST, MonitorFromWindow, NULLREGION, OffsetRgn, PAINTSTRUCT, RGN_AND,
     RGN_COPY, RGN_DIFF, RGN_OR, SRCCOPY, ScreenToClient, SelectObject, SetWindowRgn,
@@ -83,6 +84,12 @@ const PAPER: u32 = 0xffffff;
 pub const TINT: u32 = 0xfff4f3;
 /// Corner size of blur boxes (S16b word boxes are small: keep it soft).
 const BLUR_RADIUS: i32 = 8;
+/// S16e: blur boxes are ink with a red rim (the old veil tint was nearly
+/// invisible on white pages and a pale block on dark ones). Boxes at least
+/// [`BLUR_DOT_MIN`] on their short side (pictures) get the red dot.
+pub const BLUR_FILL: u32 = INK;
+const BLUR_RIM: i32 = 2;
+const BLUR_DOT_MIN: i32 = 48;
 const SOFT_ALPHA: f32 = 0.64;
 
 /// Card layout in DIPs (CSS px at 100% scaling).
@@ -105,6 +112,8 @@ thread_local! {
     static MAIN_TID: Cell<u32> = const { Cell::new(0) };
     static GEOMETRY_PENDING: Cell<bool> = const { Cell::new(false) };
     static INPUTS: RefCell<Vec<Input>> = const { RefCell::new(Vec::new()) };
+    /// S16e: the blur window's boxes (client px), for painting.
+    static BLUR_RECTS: RefCell<Vec<RECT>> = const { RefCell::new(Vec::new()) };
     /// Button rects (card client px) per card window, for the hand cursor.
     static HOT: RefCell<HashMap<isize, Vec<RECT>>> = RefCell::new(HashMap::new());
     /// Target windows we follow (LOCATIONCHANGE filter).
@@ -201,6 +210,67 @@ unsafe extern "system" fn veil_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
         // SAFETY: default handling.
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
+unsafe extern "system" fn blur_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            paint_blur(hwnd);
+            LRESULT(0)
+        }
+        // SAFETY: default handling.
+        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
+/// S16e: each box red, ink inside a thin rim, a red dot on pictures.
+fn paint_blur(hwnd: HWND) {
+    let mut ps = PAINTSTRUCT::default();
+    // SAFETY: paint of our own window; every GDI object made here is
+    // deleted here.
+    unsafe {
+        let dc = BeginPaint(hwnd, &mut ps);
+        let red = CreateSolidBrush(colorref(RED));
+        let ink = CreateSolidBrush(colorref(BLUR_FILL));
+        let fill = |rgn: HRGN, brush: HBRUSH| {
+            let _ = FillRgn(dc, rgn, brush);
+            let _ = DeleteObject(HGDIOBJ(rgn.0));
+        };
+        BLUR_RECTS.with_borrow(|rects| {
+            for r in rects {
+                let (w, h) = (r.right - r.left, r.bottom - r.top);
+                let short = w.min(h);
+                fill(
+                    CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, BLUR_RADIUS, BLUR_RADIUS),
+                    red,
+                );
+                let rim = BLUR_RIM.min(short / 4);
+                let rad = (BLUR_RADIUS - rim).max(2);
+                fill(
+                    CreateRoundRectRgn(
+                        r.left + rim,
+                        r.top + rim,
+                        r.right - rim + 1,
+                        r.bottom - rim + 1,
+                        rad,
+                        rad,
+                    ),
+                    ink,
+                );
+                if short >= BLUR_DOT_MIN {
+                    let d = (short / 6).clamp(8, 24);
+                    let (x, y) = (r.left + w / 2 - d / 2, r.top + h / 2 - d / 2);
+                    fill(CreateEllipticRgn(x, y, x + d + 1, y + d + 1), red);
+                }
+            }
+        });
+        let _ = DeleteObject(HGDIOBJ(red.0));
+        let _ = DeleteObject(HGDIOBJ(ink.0));
+        let _ = EndPaint(hwnd, &ps);
     }
 }
 
@@ -466,6 +536,7 @@ pub struct WinOverlay {
 }
 
 const VEIL_CLASS: PCWSTR = w!("BlockItVeil");
+const BLUR_CLASS: PCWSTR = w!("BlockItBlur");
 const CARD_CLASS: PCWSTR = w!("BlockItCard");
 
 impl WinOverlay {
@@ -494,7 +565,19 @@ impl WinOverlay {
                 lpszClassName: CARD_CLASS,
                 ..Default::default()
             };
-            if RegisterClassExW(&veil) == 0 || RegisterClassExW(&card) == 0 {
+            let blur = WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: Some(blur_proc),
+                hInstance: hinst,
+                hCursor: arrow,
+                hbrBackground: HBRUSH::default(),
+                lpszClassName: BLUR_CLASS,
+                ..Default::default()
+            };
+            if RegisterClassExW(&veil) == 0
+                || RegisterClassExW(&card) == 0
+                || RegisterClassExW(&blur) == 0
+            {
                 return Err(err(windows::core::Error::from_thread()));
             }
             Ok(Self {
@@ -652,7 +735,7 @@ impl WinOverlay {
         let h = match self.blur {
             Some(h) => h,
             None => {
-                let h = self.make_window(VEIL_CLASS, true)?;
+                let h = self.make_window(BLUR_CLASS, true)?;
                 self.blur = Some(h);
                 h
             }
@@ -663,6 +746,17 @@ impl WinOverlay {
         );
         let x1 = rects.iter().map(|r| r.x + r.w as i32).max().unwrap_or(0);
         let y1 = rects.iter().map(|r| r.y + r.h as i32).max().unwrap_or(0);
+        BLUR_RECTS.set(
+            rects
+                .iter()
+                .map(|r| RECT {
+                    left: r.x - x0,
+                    top: r.y - y0,
+                    right: r.x - x0 + r.w as i32,
+                    bottom: r.y - y0 + r.h as i32,
+                })
+                .collect(),
+        );
         // SAFETY: GDI region calls; the system owns the region after
         // SetWindowRgn succeeds.
         unsafe {
@@ -693,6 +787,8 @@ impl WinOverlay {
             if SetWindowRgn(h, Some(rgn), true) == 0 {
                 let _ = DeleteObject(HGDIOBJ(rgn.0));
             }
+            // New boxes, maybe the same window size: paint them.
+            let _ = InvalidateRect(Some(h), None, false);
         }
         Ok(())
     }

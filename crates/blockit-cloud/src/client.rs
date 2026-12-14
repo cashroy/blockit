@@ -274,6 +274,27 @@ impl Client<'_> {
         )
         .map(|_| ())
     }
+
+    /// S17c: insert one row and read back its server-made `id` (the RLS
+    /// select policy must let the caller see the row).
+    pub fn insert_returning_id(&self, token: &str, table: &str, row: &Value) -> Result<Uuid, NetError> {
+        #[derive(Deserialize)]
+        struct Row {
+            id: Uuid,
+        }
+        let body = self.call(
+            Method::Post,
+            &format!("/rest/v1/{table}?select=id"),
+            Some(token),
+            &[("Prefer", "return=representation")],
+            Some(row),
+        )?;
+        let rows: Vec<Row> =
+            serde_json::from_slice(&body).map_err(|e| NetError::Bad(format!("{table}: {e}")))?;
+        rows.first()
+            .map(|r| r.id)
+            .ok_or_else(|| NetError::Bad(format!("{table}: no row returned")))
+    }
 }
 
 /// Answer of `device_checkin()`: the server clock plus what the device

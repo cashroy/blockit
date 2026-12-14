@@ -39,6 +39,58 @@ pub struct Config {
     pub dev: DevMode,
     /// S16d: opt-in "Help improve block it." (numbers only).
     pub improve: Improve,
+    /// S17c: how "This is wrong" on a block card works.
+    pub wrong: WrongPolicy,
+}
+
+/// S17c: "This is wrong" can't be a way out of a real block. Every use
+/// waits on the card first, counts against a daily limit, and lets off only
+/// that page or image. With a partner it is reported (`ask` = false, "Tell
+/// me") or asked for (`ask` = true, "Ask me"); Parent mode always asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WrongPolicy {
+    /// Seconds the card waits ("Take a breath") before it acts.
+    pub wait_secs: u32,
+    /// Uses per local day.
+    pub daily_limit: u32,
+    /// Self mode with a partner: ask them instead of telling them.
+    pub ask: bool,
+}
+
+pub const WRONG_WAIT_MIN: u32 = 5;
+pub const WRONG_WAIT_MAX: u32 = 120;
+pub const WRONG_LIMIT_MAX: u32 = 10;
+
+impl Default for WrongPolicy {
+    fn default() -> Self {
+        Self {
+            wait_secs: 20,
+            daily_limit: 3,
+            ask: false,
+        }
+    }
+}
+
+impl Config {
+    /// S17c: "This is wrong" asks the partner (Parent mode, or "Ask me"
+    /// with a partner) instead of letting the card go.
+    pub fn wrong_asks_partner(&self) -> bool {
+        self.mode == Mode::Parent
+            || (self.wrong.ask && self.remote.enabled && !self.remote.partners.is_empty())
+    }
+}
+
+impl WrongPolicy {
+    /// Clamped to the allowed range (a hand-edited file can't make it
+    /// a free pass).
+    pub fn clamped(self) -> Self {
+        Self {
+            wait_secs: self.wait_secs.clamp(WRONG_WAIT_MIN, WRONG_WAIT_MAX),
+            daily_limit: self.daily_limit.min(WRONG_LIMIT_MAX),
+            ask: self.ask,
+        }
+    }
 }
 
 /// S16d developer mode. Off by default; needs the settings password to
@@ -85,6 +137,7 @@ impl Config {
             performance: Performance::default(),
             protection: Protection {
                 block_incognito: parent,
+                phone_pause_only: parent,
                 ..Protection::default()
             },
             reporting: Reporting::default(),
@@ -93,6 +146,7 @@ impl Config {
             content: Content::default(),
             dev: DevMode::default(),
             improve: Improve::default(),
+            wrong: WrongPolicy::default(),
         }
     }
 
@@ -137,6 +191,10 @@ impl Config {
         self.content.own_quotes.retain(|q| !q.text.is_empty());
         let mut seen = std::collections::HashSet::new();
         self.content.own_verses.retain(|v| seen.insert(v.key()));
+        self.wrong = self.wrong.clamped();
+        if self.mode != Mode::Parent {
+            self.protection.phone_pause_only = false;
+        }
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
@@ -361,6 +419,9 @@ pub struct Performance {
     pub pixel_scan: bool,
     /// Read text in screen regions (Windows OCR) outside browsers.
     pub ocr: bool,
+    /// S17c: blur single explicit words on pages that aren't blocked
+    /// (needs pixel scanning). The switch for S16b's word blur.
+    pub word_blur: bool,
 }
 
 impl Default for Performance {
@@ -373,6 +434,7 @@ impl Default for Performance {
             use_gpu: false,
             pixel_scan: true,
             ocr: true,
+            word_blur: true,
         }
     }
 }
@@ -388,6 +450,9 @@ pub struct Protection {
     pub block_incognito: bool,
     /// Close the browser tab instead of only covering it.
     pub close_tab: bool,
+    /// S17c (Parent mode): Pause is hidden on this PC and only the
+    /// parent's phone can pause. On by default in Parent mode.
+    pub phone_pause_only: bool,
 }
 
 impl Default for Protection {
@@ -398,6 +463,7 @@ impl Default for Protection {
             disable_browser_doh: true,
             block_incognito: false,
             close_tab: false,
+            phone_pause_only: false,
         }
     }
 }
@@ -675,6 +741,8 @@ mod tests {
         let p = Config::default_for(Mode::Parent);
         assert_eq!(p.strictness, Strictness::Strict);
         assert!(p.protection.block_incognito);
+        assert!(p.protection.phone_pause_only && !s.protection.phone_pause_only);
+        assert_eq!(s.wrong, WrongPolicy { wait_secs: 20, daily_limit: 3, ask: false });
         assert_eq!(Config::default(), s);
     }
 

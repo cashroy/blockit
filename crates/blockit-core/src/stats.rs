@@ -118,6 +118,8 @@ pub struct DayCounts {
     pub pauses: u32,
     /// "I'm struggling" presses.
     pub struggling: u32,
+    /// S17c: "This is wrong" used (after the wait).
+    pub wrong: u32,
 }
 
 impl DayCounts {
@@ -128,6 +130,7 @@ impl DayCounts {
         self.text += o.text;
         self.pauses += o.pauses;
         self.struggling += o.struggling;
+        self.wrong += o.wrong;
     }
 }
 
@@ -161,6 +164,8 @@ pub enum Tally {
     Block(crate::event::Category),
     Pause,
     Struggling,
+    /// S17c: "This is wrong" used.
+    Wrong,
 }
 
 impl Streaks {
@@ -201,6 +206,7 @@ impl Streaks {
             }
             Tally::Pause => d.pauses += 1,
             Tally::Struggling => d.struggling += 1,
+            Tally::Wrong => d.wrong += 1,
         }
         let oldest = day - KEEP_DAYS;
         self.days.retain(|k, _| *k > oldest);

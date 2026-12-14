@@ -119,6 +119,25 @@ pub const MAX_LATER: usize = 24;
 pub struct Plan {
     pub now: Vec<Rect>,
     pub later: Vec<Rect>,
+    /// S16e: each crop (now and later) with the block, region or tile it
+    /// was cut from, so a blur box covers the picture itself rather than
+    /// the square grown around it.
+    pub sources: Vec<(Rect, Rect)>,
+}
+
+impl Plan {
+    /// The block/region/tile `crop` came from (`crop` itself if unknown).
+    pub fn source_of(&self, crop: Rect) -> Rect {
+        source_in(&self.sources, crop)
+    }
+}
+
+/// [`Plan::source_of`] over a stored list.
+pub fn source_in(sources: &[(Rect, Rect)], crop: Rect) -> Rect {
+    sources
+        .iter()
+        .find(|(c, _)| *c == crop)
+        .map_or(crop, |(_, s)| *s)
 }
 
 /// Crops for a `w`×`h` frame with changed image `regions` (frame px,
@@ -134,6 +153,7 @@ pub fn plan(w: u32, h: u32, regions: &[Rect], blocks: &[Rect], cfg: &PlanConfig)
 pub fn plan_all(w: u32, h: u32, regions: &[Rect], blocks: &[Rect], cfg: &PlanConfig) -> Plan {
     let mut out: Vec<Rect> = Vec::with_capacity(cfg.max_crops);
     let mut later: Vec<Rect> = Vec::new();
+    let mut sources: Vec<(Rect, Rect)> = Vec::new();
     if w == 0 || h == 0 {
         return Plan::default();
     }
@@ -169,7 +189,12 @@ pub fn plan_all(w: u32, h: u32, regions: &[Rect], blocks: &[Rect], cfg: &PlanCon
         0
     };
     let cap = cfg.max_crops - reserve;
-    let push = |c: Rect, out: &mut Vec<Rect>, later: &mut Vec<Rect>, cap: usize| {
+    let push = |c: Rect,
+                src: Rect,
+                out: &mut Vec<Rect>,
+                later: &mut Vec<Rect>,
+                sources: &mut Vec<(Rect, Rect)>,
+                cap: usize| {
         if !out
             .iter()
             .chain(later.iter())
@@ -181,7 +206,10 @@ pub fn plan_all(w: u32, h: u32, regions: &[Rect], blocks: &[Rect], cfg: &PlanCon
             out.push(c);
         } else if later.len() < MAX_LATER {
             later.push(c);
+        } else {
+            return;
         }
+        sources.push((c, src));
     };
     for r in blocks.iter().chain(regions) {
         if r.w.min(r.h) < cfg.min_side {
@@ -192,15 +220,19 @@ pub fn plan_all(w: u32, h: u32, regions: &[Rect], blocks: &[Rect], cfg: &PlanCon
             continue;
         }
         for c in region_crops(*r, w, h) {
-            push(c, &mut out, &mut later, cap);
+            push(c, *r, &mut out, &mut later, &mut sources, cap);
         }
     }
     if cfg.whole_frame && (out.is_empty() || wide) {
         for t in tiles {
-            push(t, &mut out, &mut later, cfg.max_crops);
+            push(t, t, &mut out, &mut later, &mut sources, cfg.max_crops);
         }
     }
-    Plan { now: out, later }
+    Plan {
+        now: out,
+        later,
+        sources,
+    }
 }
 
 #[cfg(test)]
@@ -310,6 +342,20 @@ mod tests {
         assert_eq!(&c[6..], &[R(0, 0, 540, 540), R(420, 0, 540, 540)]);
         let p = plan_all(960, 540, &[], &blocks, &PlanConfig::default());
         assert_eq!(p.later, blocks[6..]);
+    }
+
+    #[test]
+    fn crops_know_their_source() {
+        let block = R(100, 100, 300, 120);
+        let p = plan_all(960, 540, &[], &[block], &PlanConfig::default());
+        assert_eq!(p.now.len(), p.sources.len());
+        assert!(p.now.iter().any(|c| p.source_of(*c) == block));
+        for c in &p.now {
+            let src = p.source_of(*c);
+            assert!(src == block || src == *c, "{c:?} -> {src:?}");
+        }
+        // Unknown crop: itself.
+        assert_eq!(source_in(&p.sources, R(1, 1, 2, 2)), R(1, 1, 2, 2));
     }
 
     #[test]

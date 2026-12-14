@@ -62,6 +62,7 @@ mod mac;
 mod recall;
 #[cfg(windows)]
 mod win;
+mod images;
 mod words;
 
 use agent::Transition;

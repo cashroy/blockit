@@ -360,6 +360,7 @@ pub fn managed_policies() -> BTreeMap<(&'static str, &'static str), BTreeSet<Reg
         disable_browser_doh: true,
         block_incognito: true,
         close_tab: false,
+        phone_pause_only: false,
     };
     let mut m: BTreeMap<_, BTreeSet<RegValue>> = BTreeMap::new();
     for s in [
@@ -466,6 +467,7 @@ mod tests {
             disable_browser_doh: true,
             block_incognito: true,
             close_tab: false,
+            phone_pause_only: false,
         }
     }
 
@@ -625,6 +627,7 @@ mod tests {
             disable_browser_doh: false,
             block_incognito: false,
             close_tab: true,
+            phone_pause_only: false,
         };
         assert!(policies(&none, Strictness::Strict).is_empty());
         let p = policies(&on(), Strictness::Strict);

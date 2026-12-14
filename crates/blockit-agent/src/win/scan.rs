@@ -9,7 +9,7 @@
 //!   DXGI duplication can't see it (and, as a control, that it can see one
 //!   that isn't excluded). This one does put something on screen.
 
-use super::overlay::{TINT, WinOverlay};
+use super::overlay::{BLUR_FILL, WinOverlay};
 use super::usage::Usage;
 use blockit_capture::win::{DxgiCapture, DxgiOptions};
 use blockit_capture::{GateConfig, Scanner};
@@ -194,7 +194,7 @@ fn pump(for_: Duration) {
     }
 }
 
-/// Share of pixels inside `area` (screen coords) that have the overlay tint.
+/// Share of pixels inside `area` (screen coords) that have the blur fill.
 fn tint_share(cap: &mut DxgiCapture, area: Rect) -> PlatformResult<f64> {
     let monitors = cap.monitors()?;
     let m = monitors
@@ -219,9 +219,9 @@ fn tint_share(cap: &mut DxgiCapture, area: Rect) -> PlatformResult<f64> {
         let t = map.to_thumb(area, f.image.width, f.image.height);
         // Stay 2 px inside: mip filtering blends the edges.
         let (r, g, b) = (
-            (TINT >> 16) as i32,
-            ((TINT >> 8) & 0xff) as i32,
-            (TINT & 0xff) as i32,
+            (BLUR_FILL >> 16) as i32,
+            ((BLUR_FILL >> 8) & 0xff) as i32,
+            (BLUR_FILL & 0xff) as i32,
         );
         let (mut hit, mut n) = (0u64, 0u64);
         for y in t.y as u32 + 2..(t.y as u32 + t.h).saturating_sub(2) {
