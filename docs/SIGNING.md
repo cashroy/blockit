@@ -2,6 +2,8 @@
 
 Until the installer is signed, Windows SmartScreen warns on download and install ("More info → Run anyway"), and UIA can't read elevated windows (needs `uiAccess`, which needs a signed exe). SignPath Foundation signs open-source projects for free. block it. qualifies on paper: public repo, OSI licence (AGPL-3.0), released (v0.1.7).
 
+**Applied 2026-12-14** (owner submitted the form; category Other, build system GitHub Actions, download URL left blank until a page mentions SignPath). Waiting for the approval email.
+
 Check the form for the current details: their rules change now and then.
 
 ## Owner: sign up (about 15 minutes, on a PC)
