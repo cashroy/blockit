@@ -133,7 +133,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - UI test without the service: `target\s16ctest\fake.js` + `bundle.py` (git-ignored) inline the UI with a fake `__TAURI__` (password `test`) into one file for the browser pane.
 
 **After S17 (release)**
-- **0.1.7 not installed on this PC** (owner skipped it): press "Allow an update" (Settings → Uninstall or update), then one UAC run of `target\s17test\upgrade017.ps1` (git-ignored; installs `target\s17test\blockit-017.msi`, the same file as the v0.1.7 release asset). Then test: tray menu (Open block it., Pause… asks for the password, I'm struggling, Quit; the app brings it back), the tray icon's state, Ctrl+Alt+Backspace and "Get me out" over a full-screen game (After S16b), no update panel on 0.1.7.
+- **Owner to check on 0.1.9:** tray menu (Open block it., Pause… asks for the password, I'm struggling, Quit; the app brings it back), the tray icon's state, Ctrl+Alt+Backspace and "Get me out" over a full-screen game (After S16b), no update panel on 0.1.7.
 - **Measured without installing** (60 s idle): 0.1.6 agent 0.049% CPU / 31.5 MB working set; 0.1.7 tray 0.000% / 7.1 MB. **Not measured:** gaming and streaming with the tray (`target\s17test\measure.ps1 <label> [secs]`, git-ignored).
 - **Unsigned:** SmartScreen warns. Owner signs up for SignPath Foundation (free): steps in `docs/SIGNING.md`; then Claude moves the release build to GitHub Actions.
 - **History rewritten (2026-12-13)** to remove a personal email: the **Surface needs a fresh clone** (or save local work, `git fetch`, `git reset --hard origin/main`). Backup bundle of the old history: owner's call to keep or delete (`blockit-before-scrub.bundle`, Claude scratchpad, may be cleared). GitHub can still show the old commits by SHA until GitHub Support purges them (optional).
@@ -157,7 +157,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - The managed agent's `%LOCALAPPDATA%lockitgent.log` held 10-day-old lines after the 0.1.3 restart (not written by the new agent?): check where a service-launched agent's stderr goes (environment block of `CreateProcessAsUser`).
 
 **After S16d (dev mode, storage)**
-- **MSI 0.1.8 is built, not installed** (`target\installer\blockit-0.1.8-x64.msi`): the PC still runs 0.1.7. Installing needs the owner: Settings → Uninstall or update → "Allow an update", then the MSI with UAC.
+- **0.1.9 installed on this PC (2026-12-15)** and released as v0.1.9 (latest, MSI built from 2e333cc; its blockit.exe file version still reads 0.1.8, fixed in `tauri.conf.json` for the next build). Upgrade script: `target\s19test\upgrade019.ps1` (git-ignored). The site home page now has "Download for Windows" (→ releases/latest).
 - Not visually checked: Developer mode, Storage, Help improve pages and the "Keep my stats" tick (no service-backed preview); check after installing 0.1.8. Not hit live: the improve 429 rate-limit path; uninstall with "Keep my stats".
 - No real dev frames yet: the eval dev gate ran on 5 fixture frames only. S17c will change the "This is wrong" flow; keep the strong-block rule (ARCHITECTURE).
 
