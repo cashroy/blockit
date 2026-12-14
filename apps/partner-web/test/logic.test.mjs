@@ -60,9 +60,13 @@ test('events read well and never need screen content', () => {
   assert.equal(describe({ kind: 'service_stop', detail: 'stop' }).tone, 'alert');
   assert.equal(describe({ kind: 'protection_off', detail: 'hosts,dns' }).text, 'Turned off: SafeSearch, family DNS');
   assert.equal(describe({ kind: 'settings_changed', detail: 'schedule' }).text, 'Settings changed: schedule');
+  assert.equal(describe({ kind: 'marked_wrong', app_name: 'chrome.exe', count: 2 }).text, 'Marked a block wrong in chrome.exe, 2nd today');
+  assert.equal(describe({ kind: 'marked_wrong', app_name: 'chrome.exe', count: 2 }).tone, 'alert');
+  assert.equal(describe({ kind: 'marked_wrong', detail: 'ask', count: 1 }).text, 'Said a block was wrong and asked you, 1st today');
+  assert.equal(describe({ kind: 'marked_wrong', count: 13 }).text, 'Marked a block wrong, 13th today');
   for (const k of ['block', 'unblock_request', 'service_start', 'service_stop', 'uninstall_started', 'uninstall_refused',
     'paused', 'resumed', 'protection_off', 'password_reset', 'struggling', 'tamper', 'settings_changed',
-    'password_changed', 'remote_off', 'partner_removed']) {
+    'password_changed', 'remote_off', 'partner_removed', 'marked_wrong']) {
     const d = describe({ kind: k, count: 1 });
     assert.ok(d.text && d.text !== k, k);
   }

@@ -1185,7 +1185,7 @@ scenario('S15 weekly summary: device writes once per week, its partners read it,
   assert.equal((await s.rows('select 1 from public.weekly_summaries')).length, 0, 'other devices see nothing');
   await s.as('postgres');
   const out = await s.rows("select kind, detail from private.push_outbox where device_id = $1", [a.deviceId]);
-  assert.deepEqual(out, [{ kind: 'summary', detail: 'blocks=3,streak=9,struggling=2' }]);
+  assert.deepEqual(out, [{ kind: 'summary', detail: 'blocks=3,streak=9,struggling=2,wrong=0' }]);
 });
 
 scenario('S15 "I\'m struggling" events queue a gentle push; blocks still do not', async (s) => {
@@ -1572,4 +1572,58 @@ scenario('S16d improve samples: 200 per install per hour', async (s) => {
   assert.equal(e.code, 'PT429');
   // Another install isn't affected.
   assert.equal((await s.one(IMPROVE, [randomUUID(), JSON.stringify([sample()])])).n, 1);
+});
+
+// ----------------------------------------------------------------- S17c
+
+scenario('S17c "This is wrong": tell pushes (burst when 2+ in 10 min), ask only counts', async (s) => {
+  const a = await s.device('A');
+  const p = await s.partner();
+  await s.pair(a, p);
+  await s.as(a);
+  const ev = `insert into public.device_events (device_id, kind, detail, app_name, count, occurred_at)
+              values ($1, 'marked_wrong', $2, $3, $4, now() - ($5 || ' minutes')::interval)`;
+  await s.rows(ev, [a.deviceId, 'tell', 'chrome.exe', 1, '30']);
+  await s.rows(ev, [a.deviceId, 'tell', 'Discord, beta', 2, '3']);
+  await s.rows(ev, [a.deviceId, 'ask', 'chrome.exe', 3, '1']);
+  await s.fails(ev, [a.deviceId, 'tell', 'C:/x.exe', 1, '0'], /check/);
+  await s.as('postgres');
+  const out = await s.rows("select kind, detail from private.push_outbox where device_id = $1 order by id", [a.deviceId]);
+  assert.deepEqual(out, [
+    { kind: 'wrong', detail: '1,one,chrome.exe' },
+    { kind: 'wrong', detail: '2,one,Discord, beta' },
+  ], 'the 30-minute-old one is not in the same 10 minutes; ask makes no wrong push');
+  await s.as(a);
+  await s.rows(ev, [a.deviceId, 'tell', 'chrome.exe', 3, '0']);
+  await s.as('postgres');
+  const last = await s.one("select detail from private.push_outbox where device_id = $1 order by id desc limit 1", [a.deviceId]);
+  assert.equal(last.detail, '3,burst,chrome.exe');
+  // partners see the events, counts and app names only
+  await s.as(p);
+  assert.equal((await s.rows("select 1 from public.device_events where kind = 'marked_wrong'")).length, 4);
+});
+
+scenario('S17c set_wrong_policy is a signed partner command; weekly summary counts uses', async (s) => {
+  const a = await s.device('A');
+  const p = await s.partner();
+  const q = await s.partner();
+  await s.pair(a, p);
+  await s.ready(p);
+  const c = await s.cmd(a.deviceId, 'set_wrong_policy', { wait_secs: 30, daily_limit: 3, ask: true });
+  assert.equal(c.kind, 'set_wrong_policy');
+  await s.ready(q);
+  await s.cmdFails(a.deviceId, 'set_wrong_policy', { wait_secs: 30, daily_limit: 3, ask: true }, /not a partner/);
+  await s.as(p);
+  await s.cmdFails(a.deviceId, 'wipe_disk', {}, /check/);
+  await s.as(a);
+  // ten arguments (S17c device) and nine (older devices) both work
+  assert.equal((await s.one('select public.device_weekly_summary(current_date - 1, 4, 0, 0, 0, 0, 0, 2, 2, 5) as ok')).ok, true);
+  assert.equal((await s.one('select public.device_weekly_summary(current_date - 2, 1, 0, 0, 0, 0, 0, 2, 2) as ok')).ok, true);
+  await s.fails('select public.device_weekly_summary(current_date - 3, 1, 0, 0, 0, 0, 0, 2, 2, -1)', [], /check/);
+  await s.as(p);
+  const rows = await s.rows('select wrong from public.weekly_summaries order by week_end desc');
+  assert.deepEqual(rows, [{ wrong: 5 }, { wrong: 0 }]);
+  await s.as('postgres');
+  const out = await s.rows("select detail from private.push_outbox where device_id = $1 and kind = 'summary' order by id", [a.deviceId]);
+  assert.deepEqual(out.map((r) => r.detail), ['blocks=4,streak=2,struggling=0,wrong=5', 'blocks=1,streak=2,struggling=0,wrong=0']);
 });

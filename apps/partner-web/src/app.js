@@ -698,6 +698,7 @@ function renderControls(el, d, w, refresh) {
         const payload = v.endsWith('.exe') ? { app: v } : { domain: v };
         return sendCmd(d, 'add_allow', payload, `Allow ${v}`, refresh)(e);
       } }, 'Allow')),
+    wrongPolicy(d, w, refresh),
     h('p', { class: 'label' }, 'Removal and passwords'),
     h('div', { class: 'row wrap-gap' },
       h('button', { class: 'btn small', onclick: secret('uninstall_token', 'Uninstall token', w.tokenHint) }, 'Make uninstall token'),
@@ -705,10 +706,34 @@ function renderControls(el, d, w, refresh) {
     secretOut));
 }
 
+// S17c: the PC's "This is wrong" button (a 20 s wait, a few uses a day, only
+// that page or image). The partner picks: told after, or asked first.
+const WRONG_WAIT = [10, 20, 30, 60];
+const WRONG_LIMIT = [1, 3, 5, 10];
+function wrongPolicy(d, w, refresh) {
+  const parent = d.mode === 'parent';
+  const how = pillChoice([[false, 'Tell me'], [true, 'Ask me']], false, 'Tell me or ask me');
+  const wait = pillChoice(WRONG_WAIT.map((s) => [s, `${s} s`]), 20, 'Wait before it works');
+  const limit = pillChoice(WRONG_LIMIT.map((n) => [n, `${n} a day`]), 3, 'Uses a day');
+  return h('div', {},
+    h('p', { class: 'label' }, '"This is wrong" button'),
+    h('p', { class: 'muted small' }, parent
+      ? `When ${w.them} says a block is wrong, they wait, then it asks you here. Only that page or image is let off, never the app or site.`
+      : `When ${w.them} says a block is wrong, they wait first, and only that page or image is let off. Tell me: you get a push after. Ask me: you approve it here first.`),
+    parent ? null : how.el,
+    h('p', { class: 'muted small' }, 'Wait before it works'), wait.el,
+    h('p', { class: 'muted small' }, 'Uses a day'), limit.el,
+    h('div', { class: 'row wrap-gap' },
+      h('button', { class: 'btn small', onclick: (e) => sendCmd(d, 'set_wrong_policy',
+        { ask: parent ? true : how.value, daily_limit: limit.value, wait_secs: wait.value }, '"This is wrong" settings', refresh)(e) },
+      'Save')));
+}
+
 const CMD_LABEL = {
   pause: (p) => `Pause ${minLabel(p.minutes)}`, resume: () => 'Resume', set_strictness: (p) => `Strictness: ${p.strictness}`,
   add_allow: (p) => `Allow ${p.app ?? p.domain}`, uninstall_token: () => 'Uninstall token', reset_password: () => 'Password reset',
   approve_unblock: (p) => `Approve request (${minLabel(p.minutes)})`, deny_unblock: () => 'Deny request',
+  set_wrong_policy: (p) => `"This is wrong": ${p.ask ? 'ask me' : 'tell me'}, ${p.wait_secs} s, ${p.daily_limit} a day`,
 };
 
 function renderCommands(el, cmds) {
@@ -742,8 +767,9 @@ function renderSummaries(el, sums, w) {
       stat(s.blocks, s.blocks === 1 ? 'block' : 'blocks'),
       stat(s.sites, 'adult sites'), stat(s.images, 'images'), stat(s.text_blocks, 'text'),
       stat(s.pauses, s.pauses === 1 ? 'pause' : 'pauses'),
-      stat(s.struggling, '"I\'m struggling"')),
-    h('p', { class: 'muted small' }, `Best streak: ${n(s.best_days, 'day', 'days')}. ${s.struggling ? `${w.Them} pressed "I'm struggling" ${n(s.struggling, 'time', 'times')}: a kind message could help.` : ''}`),
+      stat(s.struggling, '"I\'m struggling"'),
+      stat(s.wrong ?? 0, 'marked wrong')),
+    h('p', { class: 'muted small' }, `Best streak: ${n(s.best_days, 'day', 'days')}. ${s.struggling ? `${w.Them} pressed "I'm struggling" ${n(s.struggling, 'time', 'times')}: a kind message could help.` : ''} ${s.wrong ? `Marked a block wrong ${n(s.wrong, 'time', 'times')}.` : ''}`),
     sums.length > 1 ? h('ul', { class: 'list' }, sums.slice(1, 6).map((x) => h('li', {},
       h('span', {}, `Week to ${day(new Date(`${x.week_end}T12:00:00`))}`),
       h('span', { class: 'muted small' }, `${n(x.blocks, 'block', 'blocks')} · ${n(x.streak_days, 'day', 'days')} streak`)))) : null));

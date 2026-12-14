@@ -13,7 +13,7 @@ export type Row = {
   device_id: string;
   device_name: string;
   mode: string;
-  kind: 'request' | 'alert' | 'struggling' | 'summary';
+  kind: 'request' | 'alert' | 'struggling' | 'summary' | 'wrong';
   event_kind: string | null;
   detail: string | null;
   sub_id: string;
@@ -68,7 +68,31 @@ export function summaryText(detail: string | null): string {
   const n = (x: number | undefined, one: string, many: string) => `${x ?? 0} ${(x ?? 0) === 1 ? one : many}`;
   const parts = [`${n(v.blocks, 'block', 'blocks')} this week`, `a ${n(v.streak, 'day', 'day')} streak`];
   if (v.struggling) parts.push(`“I’m struggling” ${n(v.struggling, 'time', 'times')}`);
+  if (v.wrong) parts.push(`marked a block wrong ${n(v.wrong, 'time', 'times')}`);
   return `Weekly summary: ${parts.join(', ')}.`;
+}
+
+// 1 -> "1st", 2 -> "2nd", 11 -> "11th".
+export function ordinal(n: number): string {
+  const t = n % 100;
+  if (t >= 11 && t <= 13) return `${n}th`;
+  return `${n}${['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
+}
+
+// S17c "This is wrong": "<nth>,<one|burst>,<app>" (app last, may hold commas).
+export function wrongText(detail: string | null): { body: string; burst: boolean } {
+  const d = String(detail ?? '');
+  const [a, b] = d.split(',', 2);
+  const rest = d.split(',').slice(2).join(',');
+  const nth = /^\d{1,2}$/.test(a ?? '') ? Number(a) : 0;
+  const app = rest.replace(/[^\p{L}\p{N} ._()+-]/gu, '').slice(0, 64).trim();
+  const where = app ? ` in ${app}` : '';
+  const when = nth >= 1 ? `, ${ordinal(nth)} today` : '';
+  const burst = b === 'burst';
+  const body = burst
+    ? `Marked blocks wrong again${where}${when}. More than once in 10 minutes: a check-in could help.`
+    : `Marked a block wrong${where}${when}.`;
+  return { body, burst };
 }
 
 // Capital first letter and one full stop; "block it." always stays lowercase.
@@ -85,6 +109,11 @@ export function message(r: Row) {
   if (r.kind === 'struggling') {
     // S15: they pressed "I'm struggling" (nothing else is known or sent).
     return { title: r.device_name, body: 'They pressed “I’m struggling”. A kind message could help.', url, tag: `struggling-${r.device_id}` };
+  }
+  if (r.kind === 'wrong') {
+    const w = wrongText(r.detail);
+    // A burst gets its own tag so it shows as a new alert, not a quiet update.
+    return { title: r.device_name, body: w.body, url, tag: `${w.burst ? 'wrong-burst' : 'wrong'}-${r.device_id}` };
   }
   if (r.kind === 'summary') {
     return { title: r.device_name, body: summaryText(r.detail), url, tag: `summary-${r.device_id}` };

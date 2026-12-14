@@ -393,7 +393,7 @@ export async function myCommands(deviceId) {
 // S15: the weekly summaries the PC sent (newest first, counts only).
 export async function weeklySummaries(deviceId) {
   return check(await sb.from('weekly_summaries')
-    .select('week_end, blocks, sites, images, text_blocks, pauses, struggling, streak_days, best_days')
+    .select('week_end, blocks, sites, images, text_blocks, pauses, struggling, streak_days, best_days, wrong')
     .eq('device_id', deviceId).order('week_end', { ascending: false }).limit(6));
 }
 // S15b: quotes and verse picks belong to the person (I see my own).
@@ -425,7 +425,7 @@ export const renameMe = (displayName) => setMyName(displayName);
 // ------------------------------------------- writes that may be queued
 
 // How long the device has to pick a command up (server rule: 10 s .. 7 days).
-const TTL = { pause: 1800, resume: 1800, set_strictness: 86400, add_allow: 86400, uninstall_token: 86400, reset_password: 86400 };
+const TTL = { pause: 1800, resume: 1800, set_strictness: 86400, add_allow: 86400, uninstall_token: 86400, reset_password: 86400, set_wrong_policy: 86400 };
 
 // What loosens protection needs a fresh check (same list as the database's
 // private.command_is_sensitive) and is never queued offline.

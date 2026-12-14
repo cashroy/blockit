@@ -164,3 +164,18 @@ test('S15 push texts: struggling and weekly summary say counts only', async () =
   assert.equal(summaryText('blocks=<script>,streak=2'), 'Weekly summary: 0 blocks this week, a 2 day streak.');
   assert.equal(message({ ...base, kind: 'summary', detail: 'blocks=2,streak=5' }).title, "Sam's PC");
 });
+
+test('S17c push texts: marked wrong (counts, app, burst) and summary count', async () => {
+  const { message, wrongText, ordinal, summaryText } = await import('../functions/push-send/handler.ts');
+  const base = { outbox_id: 1, device_id: 'd', device_name: "Sam's PC", mode: 'self', event_kind: 'marked_wrong', sub_id: 's', endpoint: 'e', p256dh: 'p', auth: 'a' };
+  assert.deepEqual([1, 2, 3, 4, 11, 12, 13, 21, 22].map(ordinal), ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd']);
+  assert.equal(wrongText('2,one,chrome.exe').body, 'Marked a block wrong in chrome.exe, 2nd today.');
+  assert.equal(wrongText('1,one,').body, 'Marked a block wrong, 1st today.');
+  const b = wrongText('3,burst,Discord, beta');
+  assert.equal(b.burst, true);
+  assert.equal(b.body, 'Marked blocks wrong again in Discord beta, 3rd today. More than once in 10 minutes: a check-in could help.');
+  assert.equal(wrongText('x,one,<b>evil</b>').body, 'Marked a block wrong in bevilb.');
+  assert.equal(message({ ...base, kind: 'wrong', detail: '1,one,code.exe' }).tag, 'wrong-d');
+  assert.equal(message({ ...base, kind: 'wrong', detail: '2,burst,code.exe' }).tag, 'wrong-burst-d');
+  assert.equal(summaryText('blocks=3,streak=12,struggling=0,wrong=2'), 'Weekly summary: 3 blocks this week, a 12 day streak, marked a block wrong 2 times.');
+});

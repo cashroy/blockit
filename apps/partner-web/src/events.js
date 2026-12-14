@@ -12,6 +12,13 @@ function words(detail) {
   return String(detail ?? '').split(',').filter(Boolean);
 }
 
+// 1 -> "1st", 2 -> "2nd", 11 -> "11th".
+export function ordinal(n) {
+  const t = n % 100;
+  if (t >= 11 && t <= 13) return `${n}th`;
+  return `${n}${['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
+}
+
 export function describe(e) {
   const d = words(e.detail);
   const n = Number(e.count ?? 1);
@@ -50,6 +57,12 @@ export function describe(e) {
       return { tone: 'info', text: 'block it. password was changed on the PC' };
     case 'struggling':
       return { tone: 'info', text: 'Pressed "I\'m struggling"' };
+    case 'marked_wrong': {
+      // S17c: "This is wrong" used after its wait; count = which use that day.
+      const nth = n >= 1 && n <= 99 ? `, ${ordinal(n)} today` : '';
+      if (d.includes('ask')) return { tone: 'info', text: `Said a block was wrong${app} and asked you${nth}` };
+      return { tone: n >= 2 ? 'alert' : 'info', text: `Marked a block wrong${app}${nth}` };
+    }
     case 'tamper':
       if (d.includes('silent')) return { tone: 'alert', text: 'Went silent without shutting down or sleeping' };
       if (d.includes('service_gap')) return { tone: 'alert', text: 'Protection was off for a while' };
