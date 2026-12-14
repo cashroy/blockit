@@ -6,7 +6,7 @@ Status key: ☐ not started · ◐ in progress · ☑ done
 
 Full notes, measurements and old prompts for finished milestones are in `docs/HISTORY.md`. Don't read it up front: open it (or grep it) only when a task touches that area.
 
-## Done (S0–S17b)
+## Done (S0–S20)
 - ☑ **S0 Research + plan**: research, architecture, theme, workspace.
 - ☑ **S1 Toolchain + skeleton** (2026-11-24): Rust MSVC + VS 2022 Build Tools + Node, Cargo workspace, `blockit-core` config/IPC/Argon2id/OS traits.
 - ☑ **S2 Context + text detection** (2026-11-24): `blockit-detect` normalize/text/domain/context; agent's Windows `ContextSource` + event-driven watcher.
@@ -35,8 +35,9 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S19 macOS daemon + install** (2026-12-13): mac agent loop (title/URL/AX text, card, service link), root launch daemon + per-user launch agent with the same IPC and password gate, unsigned .pkg + gated uninstall, Mac test pack (pre-release v0.2.0-mac-test). Not yet run on a real Mac.
 - ☑ **S16e Image blur** (2026-12-14): one flagged picture gets a box (ink, red rim) that follows scrolling; big, playing, very strong or several still block the window; word boxes no longer invisible on white. Notes: HISTORY.
 - ☑ **S17c Pre-release polish** (2026-12-14): "This is wrong" with a wait, a daily limit and Tell me / Ask me for partners, parent requests reach the phone, Pause from the phone only, faster UIA text, word-blur switch. Notes: HISTORY.
+- ☑ **S20 Chromebook (Chrome extension)** (2026-12-14): browser-only MV3 extension, same models/text scorer/card/backend on-device (ORT Web), unpacked zip on a pre-release; Web Store $5 not paid. Notes: HISTORY, `docs/CHROMEBOOK.md`.
 
-## Still open from S0–S19 (read this; details in HISTORY)
+## Still open from S0–S20 (read this; details in HISTORY)
 **Rules + conventions**
 - Deps are pinned exactly in root `[workspace.dependencies]` (add there first); cargo warns on unused deps, so add a dep only in the session that uses it. `windows` crate `=0.62.2` features live there too.
 - Logs never contain titles, URLs or screen text. Budget counts **working set**.
@@ -70,6 +71,14 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - **Signing + notarisation**: needs the paid Apple Developer account (≈$99 USD/yr): flag before buying. Until then: ad-hoc signed binaries, unsigned .pkg, right-click → Open.
 - `cargo fmt --all` reformats ~20 files that were never fmt-clean; CI has no fmt check. A one-off fmt commit (when no other session is editing) would let CI add `cargo fmt --check`.
 - Signing/notarisation needs the paid Apple Developer account (≈$99 USD/yr): **flagged, not bought**.
+
+**After S20 (Chromebook)**
+- **Chrome Web Store: one-time $5 USD developer fee, flagged, not paid.** Until it is listed: unpacked zip, manual updates, and Family Link can't lock it (force-install needs the store or a self-hosted .crx through the Admin console). Details: `docs/CHROMEBOOK.md`.
+- **Image recall gap vs the PC**: ORT Web int8 scores borderline crops a little lower (S20 smoke: Chrome 12/20 vs PC 15/20; 0 false blocks on 60 photos). Try the fp32 checker/classifier only for borderline crops, or WebGPU, and measure on a low-end Chromebook (none tested yet: only an 8-core PC in headless Chrome).
+- Partner commands not on Chromebook yet: reset password, uninstall token, approve/deny unblock. The refresh token sits in `chrome.storage.local` (no OS secret store).
+- RAM while scanning is ~135 MB (models loaded in the offscreen page), back to ~35 MB 30 s after the last scan: over the 60 MB budget only while pictures change. A smaller set (classifier only until a hit) would lower it.
+- Partner site needs a redeploy for the "Chromebook" device label (`docs/SITE.md` step 2; the code is committed).
+- Android apps on ChromeOS (MediaProjection) not looked into.
 
 **S14 website (do these first)**
 - **Backend live (2026-11-30, owner OK):** migrations 05 + 06 pushed, `auth-extra` deployed (smoke test: unknown origin 403, preflight 204, `login-options` 200 with RP ID `blockit-app.pages.dev`, signed-in actions refuse without a session). **Website live (2026-11-30):** `https://blockit-app.pages.dev` (Pages project `blockit-app`, only `dist/` uploaded; headers/CSP verified, no console errors). Redeploy: `docs/SITE.md`. **Auth live (2026-11-30):** Site URL `https://blockit-app.pages.dev`, redirects `…/**` + `localhost:8788/**`, Confirm email off (fallback), min password 10 (set in the owner's Chrome; `supabase/config.toml` pulled from the live project and matches it). Live test passed: sign-up, recovery code, sign-out, sign-in, recovery-code reset through `auth-extra`; test user deleted.
@@ -188,12 +197,7 @@ All done (S16–S17b, see Done above).
 
 ## Phase 6 — Chromebook
 **Owner goal (2026-12-13):** "Can we also pencil in for chromebooks too?"
-- ◐ **S20 Chromebook (Chrome extension)**.
-  - ChromeOS doesn't let apps capture the whole screen in the background. The practical route is a **Chrome extension**, which covers the browser only: capture the visible tab, run the detector on-device (ONNX Runtime Web / WASM), and reuse the text and word-blur logic.
-  - Parent mode: force-install and lock it through Family Link or the Google Admin console.
-  - Android apps on ChromeOS would need MediaProjection (a permission prompt and a visible cast icon): weaker, an option to look into.
-  - Same privacy rule; must work on low-end Chromebooks.
-  - Chrome Web Store has a one-time **$5 USD** developer fee: flag it to the owner before paying.
+- S20 done (see Done above).
 
 ## Decisions (2026-11-24)
 - Audience: **both** — Self mode (optional partner) and Parent mode.

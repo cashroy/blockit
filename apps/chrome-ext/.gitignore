@@ -3,3 +3,4 @@ wasm/target/
 # built extension and its zip
 dist/
 *.zip
+node_modules/

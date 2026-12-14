@@ -1,0 +1,22 @@
+/* block it. card: the PC overlay card, in the cashroy look (theme.css). */
+html, body { height: 100%; }
+body { display: grid; place-items: center; background: var(--paper); overflow: auto; }
+.wrap { width: min(560px, calc(100vw - 32px)); padding: 24px 0; }
+.blk { display: flex; flex-direction: column; gap: 16px; padding: 32px; border: var(--border); border-radius: var(--radius-card); background: var(--paper); }
+.logo { margin: 0; font-size: 22px; }
+h1 { margin: 0; font-size: clamp(30px, 5vw, 42px); line-height: 1.05; font-weight: 900; letter-spacing: -0.03em; }
+p { margin: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 12px; }
+.row .btn { flex: 1 1 180px; }
+blockquote { margin: 0; padding: 14px 18px; border-left: 4px solid var(--red); background: var(--tint); border-radius: 0 12px 12px 0; }
+blockquote p { font-weight: 600; }
+cite { display: block; margin-top: 6px; font-style: normal; font-size: 14px; color: var(--soft); }
+input[type=password] { flex: 1 1 180px; min-height: 52px; padding: 0 20px; font: inherit; border: 1.5px solid var(--ink); border-radius: var(--radius-pill); }
+.msg:empty { display: none; }
+.msg { color: var(--red-deep); font-weight: 700; }
+.link { align-self: flex-start; padding: 0; border: 0; background: none; font: inherit; font-weight: 800; color: var(--red); text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+.hint { font-size: 14px; }
+.breath { display: flex; align-items: center; gap: 18px; font-size: 22px; font-weight: 800; }
+.ring { width: 54px; height: 54px; border-radius: 50%; background: var(--red); animation: breathe 10s var(--ease-io) infinite; }
+@keyframes breathe { 0%, 100% { transform: scale(.55); } 50% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .ring { animation: none; } }

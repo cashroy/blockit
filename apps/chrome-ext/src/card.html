@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>block it.</title>
+<link rel="stylesheet" href="theme.css" />
+<link rel="stylesheet" href="card.css" />
+</head>
+<body>
+<main id="block" class="wrap">
+  <section class="blk">
+    <p class="brand logo">block it<span class="dot">.</span></p>
+    <h1 id="heading">This page is blocked.</h1>
+    <p id="body" class="muted">It looks explicit, so we covered it. "Get me out" closes the tab. You've got this.</p>
+    <blockquote id="quote" hidden><p id="quote-text"></p><cite id="quote-by"></cite></blockquote>
+    <div class="row">
+      <button id="out" class="btn primary" autofocus>Get me out</button>
+      <button id="wrong" class="btn">This is wrong</button>
+    </div>
+    <form id="pw" class="row" hidden>
+      <input id="pw-in" type="password" autocomplete="off" placeholder="Password" aria-label="Password" />
+      <button class="btn" type="submit">Unblock</button>
+    </form>
+    <p id="msg" class="msg" role="status"></p>
+    <button id="struggling" class="link">I'm struggling</button>
+    <p class="hint muted">Stuck? Ctrl+W always gets you out.</p>
+  </section>
+</main>
+
+<main id="support" class="wrap" hidden>
+  <section class="blk">
+    <p class="eyebrow">Right now</p>
+    <h1>Take a breath<span class="red">.</span></h1>
+    <div class="breath" aria-live="polite"><span class="ring"></span><span id="cue">Breathe in</span></div>
+    <blockquote><p id="s-quote"></p><cite id="s-by"></cite></blockquote>
+    <div class="row">
+      <button id="another" class="btn">Another quote</button>
+      <button id="ok" class="btn primary">I'm OK now</button>
+    </div>
+    <p class="hint muted">Stand up, drink some water, step outside, or text someone you trust. Urges peak and fade within minutes.</p>
+  </section>
+</main>
+<script type="module" src="card.js"></script>
+</body>
+</html>

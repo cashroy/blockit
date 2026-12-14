@@ -582,7 +582,7 @@ async function devicePage(id) {
     h('section', { class: 'hero small' },
       h('p', { class: 'eyebrow' }, w.tag),
       renameable(d.name, 'h1', async (n) => { await api.setDeviceName(d.id, n); d.name = n; }),
-      h('p', { class: 'muted' }, `${w.Their} ${d.platform === 'macos' ? 'Mac' : 'PC'} · `,
+      h('p', { class: 'muted' }, `${w.Their} ${({ macos: 'Mac', chromeos: 'Chromebook' })[d.platform] ?? 'PC'} · `,
         h('a', { href: `#/p/${d.person_id}` }, 'Quotes, verses and their other devices'))),
     Object.values(sections));
 

@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "block it.",
+  "short_name": "block it.",
+  "version": "0.1.8",
+  "description": "Free, on-device blocker for sexually explicit content. Nothing you see leaves this Chromebook: only counts.",
+  "minimum_chrome_version": "116",
+  "incognito": "spanning",
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": { "default_popup": "popup.html", "default_title": "block it." },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["tabs", "storage", "alarms", "offscreen", "scripting"],
+  "host_permissions": ["<all_urls>"],
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    { "resources": ["card.html"], "matches": ["http://*/*", "https://*/*"] }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>block it.</title>
+<link rel="stylesheet" href="theme.css" />
+<link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+<header>
+  <p class="brand logo">block it<span class="dot">.</span></p>
+  <span id="state" class="tag">…</span>
+</header>
+
+<section id="welcome" class="box" hidden>
+  <p class="eyebrow">Welcome</p>
+  <p>block it. is on. It checks pages, pictures and video on this Chromebook, on the device. Nothing you see leaves it: only counts.</p>
+  <p class="muted small">Parents: to stop it being removed, install it with Family Link or the Admin console (see the guide on GitHub).</p>
+</section>
+
+<section class="box">
+  <div class="stats">
+    <div><b id="n-blocks">0</b><span>blocked today</span></div>
+    <div><b id="n-words">0</b><span>words covered</span></div>
+    <div><b id="n-total">0</b><span>blocked in all</span></div>
+  </div>
+  <div class="row">
+    <button id="pause" class="btn small">Pause 15 min</button>
+    <button id="resume" class="btn small primary" hidden>Resume now</button>
+  </div>
+</section>
+
+<section class="box">
+  <label>Strictness
+    <select id="strictness">
+      <option value="relaxed">Relaxed</option>
+      <option value="standard">Standard</option>
+      <option value="strict">Strict</option>
+    </select>
+  </label>
+  <label>Who set this up
+    <select id="mode">
+      <option value="self">Me, for myself</option>
+      <option value="parent">A parent</option>
+    </select>
+  </label>
+  <label class="check"><input id="struggling" type="checkbox" /> Tell my partners when I tap "I'm struggling"</label>
+  <div id="pw-wrap" hidden>
+    <label>Password (needed for changes)
+      <input id="pw" type="password" autocomplete="off" />
+    </label>
+  </div>
+</section>
+
+<section class="box">
+  <p class="eyebrow">Password</p>
+  <p class="muted small" id="pw-state">No password yet. With one, pausing and loosening need it.</p>
+  <input id="pw-old" type="password" autocomplete="off" placeholder="Current password" hidden />
+  <div class="row">
+    <input id="pw-new" type="password" autocomplete="off" placeholder="New password" />
+    <button id="pw-set" class="btn small">Save</button>
+  </div>
+</section>
+
+<section class="box">
+  <p class="eyebrow">Allowed sites</p>
+  <ul id="allow" class="list"></ul>
+  <div class="row">
+    <input id="allow-in" type="text" placeholder="example.com" />
+    <button id="allow-add" class="btn small">Allow</button>
+  </div>
+</section>
+
+<section class="box">
+  <p class="eyebrow">Partners</p>
+  <p class="muted small">Optional. A partner (or parent) sees counts and times only, never what was on screen.</p>
+  <div id="off-ui">
+    <div class="row">
+      <input id="name" type="text" placeholder="Device name" value="Chromebook" maxlength="40" />
+      <button id="online" class="btn small primary">Turn on</button>
+    </div>
+  </div>
+  <div id="on-ui" hidden>
+    <ul id="partners" class="list"></ul>
+    <p id="code" class="code" hidden></p>
+    <div class="row">
+      <button id="pair" class="btn small primary">Get a pairing code</button>
+      <button id="offline" class="btn small">Turn off</button>
+    </div>
+  </div>
+</section>
+
+<p id="msg" class="msg" role="status"></p>
+<footer class="muted small">Nothing you see leaves this Chromebook: only counts. <span id="ver"></span></footer>
+<script type="module" src="popup.js"></script>
+</body>
+</html>

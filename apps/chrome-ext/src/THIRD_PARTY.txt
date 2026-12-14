@@ -1,0 +1,8 @@
+block it. for Chromebook bundles:
+
+- ONNX Runtime Web 1.31.1 (ort/): MIT License, Copyright (c) Microsoft Corporation.
+  https://github.com/microsoft/onnxruntime
+- Models (models/): see models/MODELS.md for each model's source and license
+  (GantMan nsfw_model: MIT; NudeNet 320n: AGPL-3.0; OpenNSFW2:
+  BSD-2-Clause weights, MIT port).
+- block it. itself: AGPL-3.0 (LICENSE).
