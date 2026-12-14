@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "blockit-cloud"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "blockit-core",
  "ed25519-dalek",
@@ -59,7 +59,7 @@ dependencies = [
 
 [[package]]
 name = "blockit-core"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "argon2",
  "miniz_oxide",

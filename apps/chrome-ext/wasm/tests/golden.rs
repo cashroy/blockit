@@ -155,7 +155,8 @@ fn golden() {
     // A real hash, checked both ways (hashes are salted, so not stored as an answer).
     let h = call(&json!({"op": "hash_password", "password": "correct horse"}))["hash"].clone();
     assert!(h.as_str().unwrap().starts_with("$argon2id$"));
-    reqs.push(json!({"op": "verify_password", "password": "correct horse", "hash": h}));
+    let v = call(&json!({"op": "verify_password", "password": "correct horse", "hash": h}));
+    assert_eq!(v["ok"], json!(true)); // the wasm round trip is in test/golden.test.mjs
     let cases: Vec<Value> = reqs
         .into_iter()
         .map(|r| {

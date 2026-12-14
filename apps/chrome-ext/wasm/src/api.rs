@@ -587,6 +587,8 @@ fn action(a: Action) -> Value {
             json!({"kind": "approve_unblock", "request_id": request_id, "minutes": minutes})
         }
         Action::DenyUnblock { request_id } => json!({"kind": "deny_unblock", "request_id": request_id}),
+        // No "This is wrong" button on the Chromebook card yet.
+        Action::SetWrongPolicy(_) => json!({"kind": "set_wrong_policy"}),
     }
 }
 

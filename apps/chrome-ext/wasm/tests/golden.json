@@ -3547,15 +3547,5 @@
     "res": {
       "ok": false
     }
-  },
-  {
-    "req": {
-      "hash": "$argon2id$v=19$m=19456,t=2,p=1$oO8i+JtmWBG+jlyEoWOYew$SKnmn9nO3qNV3Ed/8Ad1Ubzw60Yho9rFA+l5RkiHxnE",
-      "op": "verify_password",
-      "password": "correct horse"
-    },
-    "res": {
-      "ok": true
-    }
   }
 ]
