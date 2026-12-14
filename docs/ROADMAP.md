@@ -77,7 +77,6 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - **Image recall gap vs the PC**: ORT Web int8 scores borderline crops a little lower (S20 smoke: Chrome 12/20 vs PC 15/20; 0 false blocks on 60 photos). Try the fp32 checker/classifier only for borderline crops, or WebGPU, and measure on a low-end Chromebook (none tested yet: only an 8-core PC in headless Chrome).
 - Partner commands not on Chromebook yet: reset password, uninstall token, approve/deny unblock. The refresh token sits in `chrome.storage.local` (no OS secret store).
 - RAM while scanning is ~135 MB (models loaded in the offscreen page), back to ~35 MB 30 s after the last scan: over the 60 MB budget only while pictures change. A smaller set (classifier only until a hit) would lower it.
-- Partner site needs a redeploy for the "Chromebook" device label (`docs/SITE.md` step 2; the code is committed).
 - Android apps on ChromeOS (MediaProjection) not looked into.
 
 **S14 website (do these first)**
