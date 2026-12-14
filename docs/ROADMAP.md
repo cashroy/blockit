@@ -35,7 +35,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S19 macOS daemon + install** (2026-12-13): mac agent loop (title/URL/AX text, card, service link), root launch daemon + per-user launch agent with the same IPC and password gate, unsigned .pkg + gated uninstall, Mac test pack (pre-release v0.2.0-mac-test). Not yet run on a real Mac.
 - ☑ **S16e Image blur** (2026-12-14): one flagged picture gets a box (ink, red rim) that follows scrolling; big, playing, very strong or several still block the window; word boxes no longer invisible on white. Notes: HISTORY.
 - ☑ **S17c Pre-release polish** (2026-12-14): "This is wrong" with a wait, a daily limit and Tell me / Ask me for partners, parent requests reach the phone, Pause from the phone only, faster UIA text, word-blur switch. Notes: HISTORY.
-- ☑ **S20 Chromebook (Chrome extension)** (2026-12-14): browser-only MV3 extension, same models/text scorer/card/backend on-device (ORT Web), unpacked zip on a pre-release; Web Store $5 not paid. Notes: HISTORY, `docs/CHROMEBOOK.md`.
+- ☑ **S20 Chromebook (Chrome extension)** (2026-12-14): browser-only MV3 extension, same models/text scorer/card/backend on-device (ORT Web), unpacked zip on pre-release v0.1.8-chromebook; Web Store $5 not paid. Notes: HISTORY, `docs/CHROMEBOOK.md`.
 
 ## Still open from S0–S20 (read this; details in HISTORY)
 **Rules + conventions**
