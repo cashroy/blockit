@@ -27,7 +27,7 @@ The Chrome Web Store charges a **one-time $5 USD developer fee**. That has not b
 3. Under **Details**, turn on **Allow in Incognito**. The extension runs as "spanning", so incognito tabs are covered too.
 4. Click the block it. icon, set a password and, if wanted, pair with a person.
 
-Updates are manual: unzip the new version over the same folder, then click the reload arrow on `chrome://extensions`.
+Updates are manual: unzip the new version over the same folder, then click the reload arrow on `chrome://extensions`. Since S21 the extension checks once a day and shows a red ↑ badge and the steps in its popup when a newer release is out; the parent's dashboard shows "Needs updating" too.
 
 ## Locking it (parents)
 
