@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pub = (f) => readFileSync(path.join(here, '..', 'public', f), 'utf8');
-const PAGES = ['index.html', 'download.html', 'privacy.html'];
+const PAGES = ['index.html', 'download.html', 'privacy.html', 'download/iphone.html', 'download/android.html'];
 
 test('public pages: no inline scripts or styles, nothing from other hosts', () => {
   for (const f of PAGES) {
@@ -57,4 +57,17 @@ test('glyphs.svg: every symbol is outside comments and the file ends once', () =
   assert.equal((noComments.match(/<\/svg>/g) || []).length, 1);
   assert.equal((g.match(/<symbol /g) || []).length, (noComments.match(/<symbol /g) || []).length);
   assert.match(noComments, /<symbol id="apple"/);
+});
+
+test('phone pages: Download goes to numbered install steps, then the protect steps', () => {
+  const dl = pub('download.html');
+  for (const [p, must] of [['iphone', ['Add to Home Screen', 'Screen Time', 'Limit Adult Websites']],
+    ['android', ['Install app', 'Private DNS', 'family.cloudflare-dns.com', 'Family Link']]]) {
+    assert.match(dl, new RegExp(`<a class="btn" href="/download/${p}">Download</a>`), `${p}: card button`);
+    const h = pub(`download/${p}.html`);
+    assert.match(h, /href="\/app\/"/, `${p}: opens the web app`);
+    assert.equal((h.match(/<div class="art"><svg class="ill"/g) ?? []).length, 4, `${p}: four illustrated steps`);
+    assert.ok(h.indexOf('class="install-steps"') < h.indexOf('id="protect"'), `${p}: install first`);
+    for (const m of must) assert.ok(h.includes(m), `${p}: ${m}`);
+  }
 });

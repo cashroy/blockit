@@ -10,5 +10,5 @@ const label = document.getElementById('download-label');
 if (btn && label) {
   const p = detectPlatform();
   label.textContent = p === 'windows' || p === 'chromebook' ? `Download for ${LABELS[p]}` : `Get started on ${LABELS[p]}`;
-  btn.href = `/download#${p}`;
+  btn.href = p === 'iphone' || p === 'android' ? `/download/${p}` : `/download#${p}`;
 }

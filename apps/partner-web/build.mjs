@@ -227,7 +227,7 @@ writeFileSync(path.join(dist, '_headers'), `/*
   Cache-Control: public, max-age=604800
 `);
 
-const shell = ['/', '/app/', '/privacy.html', '/download.html', '/app.js', '/landing.js', '/download.js', '/app.css', '/site.css', '/glyphs.svg', '/theme.css', '/manifest.webmanifest',
+const shell = ['/', '/app/', '/privacy.html', '/download.html', '/download/iphone.html', '/download/android.html', '/app.js', '/landing.js', '/download.js', '/app.css', '/site.css', '/glyphs.svg', '/theme.css', '/manifest.webmanifest',
   '/icons/icon.svg', '/icons/icon-180.png', '/icons/icon-192.png', '/icons/icon-512.png',
   // Shared chunks the pages import (and jsQR, so scanning works offline too).
   ...readdirSync(path.join(dist, 'chunks')).map((f) => `/chunks/${f}`)];

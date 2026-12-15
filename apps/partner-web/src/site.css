@@ -178,3 +178,32 @@ body.site main { display: block; }
 .glyph.brand, .platform .glyph.brand, .guide > summary .glyph.brand { width: 26px; height: 26px; }
 .platform .top .glyph.brand { margin: 9px; }
 .btn .glyph.brand { width: 22px; height: 22px; }
+
+/* Phone install pages (/download/iphone, /download/android) */
+.phone-hero h1 { margin: 0; }
+.install-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr; gap: 48px 20px; }
+@media (min-width: 600px) { .install-steps { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 1040px) { .install-steps { grid-template-columns: repeat(4, 1fr); } }
+.install-steps li { display: flex; flex-direction: column; gap: 8px; }
+.install-steps .art { border: var(--border); border-radius: var(--radius-card); background: var(--tint); overflow: hidden; margin-top: 8px; }
+.install-steps .step-no { margin: 0; font-size: 13px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--red); }
+.install-steps h3 { margin: 0; font-size: 20px; font-weight: 900; }
+.install-steps p { margin: 0; color: var(--soft); font-size: 15px; line-height: 1.5; }
+.install-steps p b { color: var(--ink); }
+.ill { display: block; width: 100%; height: auto; font-family: var(--font); font-size: 10px; }
+.ill .ph { fill: var(--paper); stroke: var(--ink); stroke-width: 1.5; }
+.ill .tn { fill: rgba(11, 11, 11, .07); }
+.ill .ink { fill: var(--ink); }
+.ill .red { fill: var(--red); }
+.ill .ln { fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.ill .hl { fill: none; stroke: var(--red); stroke-width: 2.5; }
+.ill .sheet { fill: var(--paper); stroke: var(--line); }
+.ill .menu { stroke: var(--ink); stroke-width: 1.2; }
+.ill .icon { fill: var(--paper); stroke: var(--ink); stroke-width: 1.5; }
+.ill text { fill: var(--ink); }
+.ill text.b { font-weight: 800; }
+.ill text.s { font-size: 8px; font-weight: 800; }
+.ill text.m { font-size: 9px; fill: var(--soft); }
+.protect { border-top: 1.5px solid var(--line); padding-top: 80px !important; }
+.plain-steps { margin: 0 0 24px; padding-left: 1.4em; display: flex; flex-direction: column; gap: 12px; font-size: 17px; line-height: 1.55; }
+.protect .aside { padding: 14px 18px; border-radius: 14px; background: var(--tint); font-size: 15px; margin: 0; }

@@ -15,9 +15,9 @@ const GLYPH = { windows: 'pc', mac: 'apple', chromebook: 'chromebook', iphone: '
 const SETUP = {
   mac: ['Set up a Mac today', ['Mac app coming soon', 'Chrome extension and Screen Time today'],
     'The Mac app is in testing. Until it ships, the Chrome extension and Screen Time cover a good part of it.'],
-  iphone: ['Set up iPhone and iPad', ['Uses Screen Time', 'Dashboard runs on iPhone'],
+  iphone: ['Download for iPhone', ['Uses Screen Time', 'Dashboard runs on iPhone'],
     "Apple doesn't let apps see what other apps show, so block it. can't run on iPhone. Screen Time's filter, locked with a passcode, helps."],
-  android: ['Set up Android', ['Uses Private DNS', 'Dashboard runs on Android'],
+  android: ['Download for Android', ['Uses Private DNS', 'Dashboard runs on Android'],
     'No Android app yet. A family DNS filter blocks adult sites in every app.'],
 };
 
@@ -34,7 +34,7 @@ function setHero(p) {
   if (p === 'windows') return; // the page's own markup
   const setup = SETUP[p];
   if (setup) {
-    btn.href = `#${p}`;
+    btn.href = p === 'mac' ? '#mac' : `/download/${p}`;
     btn.removeAttribute('rel');
     label.textContent = setup[0];
     meta.replaceChildren(...setup[1].map((t) => Object.assign(document.createElement('li'), { textContent: t })));
