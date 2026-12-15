@@ -22,7 +22,7 @@
         <a href="/download" aria-current="page">Download</a>
         <a href="/#how">How it works</a>
         <a href="/privacy">Privacy</a>
-        <a href="https://github.com/cashroy/blockit" rel="noopener">Source code</a>
+        <a href="/support">Support</a>
       </nav>
       <div class="header-actions">
         <a class="btn" href="/app/">Sign in</a>
@@ -33,14 +33,13 @@
   <main id="main">
     <section class="dl-hero" aria-labelledby="dl-title">
       <div class="container">
-        <p class="eyebrow">Download</p>
         <h1 id="dl-title">Download <span class="nowrap">block it<span class="red">.</span></span></h1>
-        <p class="lead">Free, with no ads and no tracking. It checks the screen on the device itself, and what it sees stays there.</p>
+        <p class="lead">Free, with no ads and no account needed. It checks the screen on the device itself, and what it sees stays there.</p>
         <div class="btn-row">
           <a class="btn primary lg" id="hero-btn" href="https://github.com/cashroy/blockit/releases/download/v0.1.9/blockit-0.1.9-x64.msi" rel="noopener">
             <svg class="glyph" aria-hidden="true"><use id="hero-glyph" href="/glyphs.svg#pc"/></svg><span id="hero-label">Download for Windows</span>
           </a>
-          <a class="text-link" id="hero-other" href="#platforms">Other platforms</a>
+          <a class="text-link" id="hero-other" href="#platforms">Other devices</a>
         </div>
         <ul class="meta" id="hero-meta">
           <li>Version 0.1.9</li><li>MSI installer, 32 MB</li><li>Windows 10 and 11, 64-bit</li>
@@ -52,88 +51,94 @@
     <section class="section" id="platforms" aria-labelledby="platforms-title">
       <div class="container">
         <div class="section-head">
-          <h2 id="platforms-title">Every platform</h2>
-          <p class="lead">block it. runs on Windows and Chromebook today. On phones it can't look at other apps, so we show you the built-in settings that do the most.</p>
+          <h2 id="platforms-title">Every device.</h2>
+          <p>block it. runs on Windows and in Chrome today. On phones, no app is allowed to look at other apps, so we show you the built-in settings that do the most.</p>
         </div>
-
-        <div class="platforms">
-          <article class="platform" id="card-windows" data-platform="windows">
-            <span class="here-label">Your device</span>
-            <div class="top"><svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#pc"/></svg><span class="tag ok">Available</span></div>
-            <h3>Windows</h3>
-            <p>Blocks explicit pictures and text in any app, browser or game.</p>
-            <p class="spec">Version 0.1.9 · 32 MB · Windows 10 and 11, 64-bit</p>
+        <ul class="dl-list">
+          <li class="dl-row" id="card-windows" data-platform="windows">
+            <svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#pc"/></svg>
+            <div class="what">
+              <h3>Windows <span class="state">Ready</span><span class="here-label">Your device</span></h3>
+              <p>Covers explicit pictures and text in any app, browser or game.</p>
+              <p class="spec">Version 0.1.9 · 32 MB · Windows 10 and 11, 64-bit</p>
+            </div>
             <div class="actions">
               <a class="btn primary" href="https://github.com/cashroy/blockit/releases/download/v0.1.9/blockit-0.1.9-x64.msi" rel="noopener"><svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#download"/></svg>Download MSI</a>
               <a class="text-link" href="#windows">Install steps</a>
             </div>
-          </article>
+          </li>
 
-          <article class="platform" id="card-chromebook" data-platform="chromebook">
-            <span class="here-label">Your device</span>
-            <div class="top"><svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#chromebook"/></svg><span class="tag warn">Test build</span></div>
-            <h3>Chromebook</h3>
-            <p>A Chrome extension that blocks explicit pictures, text and adult sites in Chrome. Also works in Chrome on a Mac or PC.</p>
-            <p class="spec">Version 0.1.8 · 16 MB zip · Chrome 116 or later</p>
+          <li class="dl-row" id="card-chromebook" data-platform="chromebook">
+            <svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#chromebook"/></svg>
+            <div class="what">
+              <h3>Chromebook <span class="state">Test build</span><span class="here-label">Your device</span></h3>
+              <p>A Chrome extension. Covers pictures, text and adult sites in Chrome, on a Chromebook or in Chrome on any computer.</p>
+              <p class="spec">Version 0.1.8 · 16 MB zip · Chrome 116 or later</p>
+            </div>
             <div class="actions">
               <a class="btn primary" href="https://github.com/cashroy/blockit/releases/download/v0.1.8-chromebook/blockit-chromebook-0.1.8.zip" rel="noopener"><svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#download"/></svg>Download zip</a>
               <a class="text-link" href="#chromebook">Install steps</a>
             </div>
-          </article>
+          </li>
 
-          <article class="platform" id="card-mac" data-platform="mac">
-            <span class="here-label">Your device</span>
-            <div class="top"><svg class="glyph brand" aria-hidden="true"><use href="/glyphs.svg#apple"/></svg><span class="tag warn">Coming soon</span></div>
-            <h3>Mac</h3>
-            <p>The Mac app is in testing. Today, use the Chrome extension in Chrome and turn on Screen Time's adult website filter.</p>
-            <p class="spec">Test pack for macOS 14 or later</p>
+          <li class="dl-row" id="card-mac" data-platform="mac">
+            <svg class="glyph brand" aria-hidden="true"><use href="/glyphs.svg#apple"/></svg>
+            <div class="what">
+              <h3>Mac <span class="state">In testing</span><span class="here-label">Your device</span></h3>
+              <p>The Mac app isn't ready yet. Until it is, use the Chrome extension and Screen Time's adult website filter.</p>
+              <p class="spec">Test pack for macOS 14 or later</p>
+            </div>
             <div class="actions">
               <a class="btn" href="#mac">Set up a Mac today</a>
               <a class="text-link" href="https://github.com/cashroy/blockit/releases/tag/v0.2.0-mac-test" rel="noopener">Mac test pack</a>
             </div>
-          </article>
+          </li>
 
-          <article class="platform" id="card-iphone" data-platform="iphone">
-            <span class="here-label">Your device</span>
-            <div class="top"><svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#phone"/></svg><span class="tag">Built-in settings</span></div>
-            <h3>iPhone and iPad</h3>
-            <p>Apple doesn't let apps see what other apps show. Screen Time's filter, locked with a passcode, does a good part of the job.</p>
-            <p class="spec">Parents and partners: the dashboard runs on iPhone</p>
+          <li class="dl-row" id="card-iphone" data-platform="iphone">
+            <svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#phone"/></svg>
+            <div class="what">
+              <h3>iPhone and iPad <span class="state">Built-in settings</span><span class="here-label">Your device</span></h3>
+              <p>Apple doesn't let apps see what other apps show. Screen Time's filter, locked with a passcode, does a good part of the job.</p>
+              <p class="spec">Parents and partners: the dashboard runs on iPhone</p>
+            </div>
             <div class="actions">
               <a class="btn" href="/download/iphone">Download</a>
               <a class="text-link" href="/app/">Open the dashboard</a>
             </div>
-          </article>
+          </li>
 
-          <article class="platform" id="card-android" data-platform="android">
-            <span class="here-label">Your device</span>
-            <div class="top"><svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#android"/></svg><span class="tag">Built-in settings</span></div>
-            <h3>Android</h3>
-            <p>No app yet. A family DNS filter blocks adult sites in every app, and Family Link can lock it for a child.</p>
-            <p class="spec">Parents and partners: the dashboard runs on Android</p>
+          <li class="dl-row" id="card-android" data-platform="android">
+            <svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#android"/></svg>
+            <div class="what">
+              <h3>Android <span class="state">Built-in settings</span><span class="here-label">Your device</span></h3>
+              <p>No app yet. A family DNS filter covers adult sites in every app, and Family Link can lock it for a child.</p>
+              <p class="spec">Parents and partners: the dashboard runs on Android</p>
+            </div>
             <div class="actions">
               <a class="btn" href="/download/android">Download</a>
               <a class="text-link" href="/app/">Open the dashboard</a>
             </div>
-          </article>
+          </li>
 
-          <article class="platform" id="card-dashboard">
-            <div class="top"><svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#device"/></svg><span class="tag">Web app</span></div>
-            <h3>Parent and partner dashboard</h3>
-            <p>Approve unblocks, see alerts and send encouragement from your phone. Add it to your home screen like an app.</p>
-            <p class="spec">Any modern phone or computer browser</p>
+          <li class="dl-row" id="card-dashboard">
+            <svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#device"/></svg>
+            <div class="what">
+              <h3>Parent and partner dashboard <span class="state">Web app</span></h3>
+              <p>Approve unblock requests, see alerts and send encouragement from your phone. Add it to your home screen like an app.</p>
+              <p class="spec">Any modern phone or computer browser</p>
+            </div>
             <div class="actions">
               <a class="btn" href="/app/">Open the dashboard</a>
             </div>
-          </article>
-        </div>
+          </li>
+        </ul>
       </div>
     </section>
 
     <section class="section" aria-labelledby="guides-title">
       <div class="container narrow">
         <div class="section-head">
-          <h2 id="guides-title">Install steps</h2>
+          <h2 id="guides-title">Install steps.</h2>
         </div>
         <div class="guides">
           <details class="guide" id="windows">
@@ -215,13 +220,13 @@
       <div class="cols">
         <div class="about">
           <span class="brand">block it<span class="dot">.</span></span>
-          <p>A free blocker for explicit content that works on the device itself. No ads, no tracking.</p>
+          <p>A free porn blocker that works on the device itself. No ads, no tracking.</p>
         </div>
         <nav aria-labelledby="f-product"><h2 id="f-product">Product</h2><ul>
           <li><a href="/download">Download</a></li><li><a href="/#how">How it works</a></li><li><a href="/app/">Dashboard</a></li>
         </ul></nav>
         <nav aria-labelledby="f-project"><h2 id="f-project">Project</h2><ul>
-          <li><a href="https://github.com/cashroy/blockit" rel="noopener">Source code</a></li><li><a href="https://github.com/cashroy/blockit/releases" rel="noopener">Releases</a></li><li><a href="https://github.com/cashroy/blockit/blob/main/LICENSE" rel="noopener">AGPL-3.0 licence</a></li>
+          <li><a href="/support">Support</a></li><li><a href="https://github.com/cashroy/blockit" rel="noopener">Source code</a></li><li><a href="https://github.com/cashroy/blockit/releases" rel="noopener">Releases</a></li><li><a href="https://github.com/cashroy/blockit/blob/main/LICENSE" rel="noopener">AGPL-3.0 licence</a></li>
         </ul></nav>
         <nav aria-labelledby="f-help"><h2 id="f-help">Help</h2><ul>
           <li><a href="/privacy">Privacy</a></li><li><a href="https://github.com/cashroy/blockit/issues" rel="noopener">Report a problem</a></li>

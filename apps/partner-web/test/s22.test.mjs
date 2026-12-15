@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pub = (f) => readFileSync(path.join(here, '..', 'public', f), 'utf8');
-const PAGES = ['index.html', 'download.html', 'privacy.html', 'download/iphone.html', 'download/android.html'];
+const PAGES = ['index.html', 'download.html', 'privacy.html', 'download/iphone.html', 'download/android.html', 'support.html'];
 
 test('public pages: no inline scripts or styles, nothing from other hosts', () => {
   for (const f of PAGES) {
@@ -70,4 +70,29 @@ test('phone pages: Download goes to numbered install steps, then the protect ste
     assert.ok(h.indexOf('class="install-steps"') < h.indexOf('id="protect"'), `${p}: install first`);
     for (const m of must) assert.ok(h.includes(m), `${p}: ${m}`);
   }
+});
+
+test('every public page links Support in the nav and the footer', () => {
+  for (const f of PAGES) {
+    const html = pub(f);
+    const nav = html.slice(html.indexOf('class="site-nav"'), html.indexOf('</nav>'));
+    const foot = html.slice(html.indexOf('class="site-footer"'));
+    assert.match(nav, /href="\/support"/, `${f} nav`);
+    assert.match(foot, /href="\/support"/, `${f} footer`);
+  }
+});
+
+test('support page: coffee button hidden in HTML, address only in the config', async () => {
+  const html = pub('support.html');
+  assert.match(html, /<div class="coffee" id="coffee" hidden>/);
+  assert.ok(!/buymeacoffee/i.test(html), 'no BMC address in HTML');
+  const src = (f) => readFileSync(path.join(here, '..', 'src', f), 'utf8');
+  assert.ok(!/buymeacoffee\.com\//i.test(src('support.js').replace(/^\s*\/\/.*$/gm, '')), 'no address in support.js');
+  assert.match(src('support-config.js'), /export const BMC_URL = '[^']*';/);
+  const { coffeeUrl } = await import('../src/support.js');
+  assert.equal(coffeeUrl(''), null);
+  assert.equal(coffeeUrl('https://evil.example/cashroy'), null);
+  assert.equal(coffeeUrl('http://buymeacoffee.com/cashroy'), null);
+  assert.equal(coffeeUrl('https://buymeacoffee.com.evil.example/x'), null);
+  assert.equal(coffeeUrl('https://www.buymeacoffee.com/name'), 'https://www.buymeacoffee.com/name');
 });
