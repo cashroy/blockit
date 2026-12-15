@@ -84,8 +84,9 @@ settings instead of icons; numbers instead of adjectives; and a person's voice.
 - Write like the maker talking to one person. Short sentences. Contractions.
   "I" for the maker on the support page and the note; "block it." or "it"
   elsewhere; "you" for the reader.
-- Say the plain word: "porn" where a person would, "explicit" where it needs
-  to be precise (images, text, categories).
+- Call it a **content blocker**, never a "porn blocker" (owner decision
+  2026-12-16). Say "explicit" where it needs to be precise (images, text,
+  categories).
 - Specific beats general: name apps (Discord, Chrome, games), keys
   (Ctrl+Alt+Backspace), file names (`blockit-0.1.9-x64.msi`), numbers with
   how they were measured.

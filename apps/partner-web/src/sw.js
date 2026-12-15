@@ -56,7 +56,10 @@ self.addEventListener('fetch', (e) => {
     })());
     return;
   }
-  e.respondWith(caches.match(req).then((hit) => hit ?? fetch(req)));
+  // S22: public pages ask for /site.css?v=<build>; offline, fall back to the
+  // cached copy without the stamp.
+  e.respondWith(caches.match(req).then((hit) => hit ?? fetch(req).catch(async () =>
+    (await caches.match(req, { ignoreSearch: true })) ?? Response.error())));
 });
 
 // S14b Web Push: unblock requests and tamper alerts. The message says which

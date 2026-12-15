@@ -15,7 +15,7 @@ test('public pages: no inline scripts or styles, nothing from other hosts', () =
     const h = pub(f);
     assert.ok(!/<script(?![^>]*\bsrc=)/.test(h), `${f}: inline script`);
     assert.ok(!/<style|\sstyle=/.test(h), `${f}: inline style`);
-    assert.ok(!/\s(?:src|href)="(?:https?:)?\/\/(?!github\.com\/cashroy\/blockit)/.test(h), `${f}: other host`);
+    assert.ok(!/\s(?:src|href)="(?:https?:)?\/\/(?!github\.com\/cashroy\/blockit|buymeacoffee\.com\/cashroy")/.test(h), `${f}: other host`);
     assert.ok(!/\son[a-z]+=/.test(h), `${f}: inline handler`);
     assert.match(h, /href="\/site\.css"/);
     assert.match(h, /class="site-header"/);
@@ -82,17 +82,24 @@ test('every public page links Support in the nav and the footer', () => {
   }
 });
 
-test('support page: coffee button hidden in HTML, address only in the config', async () => {
-  const html = pub('support.html');
-  assert.match(html, /<div class="coffee" id="coffee" hidden>/);
-  assert.ok(!/buymeacoffee/i.test(html), 'no BMC address in HTML');
-  const src = (f) => readFileSync(path.join(here, '..', 'src', f), 'utf8');
-  assert.ok(!/buymeacoffee\.com\//i.test(src('support.js').replace(/^\s*\/\/.*$/gm, '')), 'no address in support.js');
-  assert.match(src('support-config.js'), /export const BMC_URL = '[^']*';/);
+test('Buy me a coffee: one address, in every footer and on /support, new tab', async () => {
+  const { BMC_URL } = await import('../src/support-config.js');
   const { coffeeUrl } = await import('../src/support.js');
+  assert.equal(coffeeUrl(BMC_URL), BMC_URL, 'config holds a real BMC page');
+  const link = `<a href="${BMC_URL}" target="_blank" rel="noopener">Buy me a coffee</a>`;
+  for (const f of PAGES) {
+    const html = pub(f);
+    const foot = html.slice(html.indexOf('class="site-footer"'));
+    assert.ok(foot.includes(link), `${f}: footer coffee link`);
+    for (const m of html.matchAll(/href="(https:\/\/[^"]*buymeacoffee[^"]*)"/g)) assert.equal(m[1], BMC_URL, `${f}: same address`);
+    for (const m of html.matchAll(/<a [^>]*target="_blank"[^>]*>/g)) assert.match(m[0], /rel="noopener"/, `${f}: noopener`);
+  }
+  const sup = pub('support.html');
+  assert.match(sup, /<div class="coffee" id="coffee">/);
+  assert.match(sup, new RegExp(`id="coffee-link" href="${BMC_URL}" target="_blank" rel="noopener"`));
+  assert.ok(!/<script[^>]*buymeacoffee/i.test(sup), 'no BMC widget script');
   assert.equal(coffeeUrl(''), null);
   assert.equal(coffeeUrl('https://evil.example/cashroy'), null);
   assert.equal(coffeeUrl('http://buymeacoffee.com/cashroy'), null);
   assert.equal(coffeeUrl('https://buymeacoffee.com.evil.example/x'), null);
-  assert.equal(coffeeUrl('https://www.buymeacoffee.com/name'), 'https://www.buymeacoffee.com/name');
 });

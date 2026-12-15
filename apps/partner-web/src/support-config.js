@@ -1,5 +1,5 @@
-// The one place the "Buy me a coffee" link lives (/support).
-// PLACEHOLDER: empty until the owner makes a Buy Me a Coffee page. While it's
-// empty the button stays hidden. Set it to the full page address, e.g.
-// 'https://buymeacoffee.com/yourname', then rebuild and deploy the site.
-export const BMC_URL = '';
+// The one address for "Buy me a coffee" (owner's page, 2026-12-16).
+// The same address is written in the footer of every public page and the
+// button on /support (so they work without JavaScript); test/s22.test.mjs
+// checks they all match this. To change it, change it here and in the HTML.
+export const BMC_URL = 'https://buymeacoffee.com/cashroy';

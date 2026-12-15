@@ -71,3 +71,15 @@ test('no source, maps or secrets in what gets deployed', () => {
   // (supabase-js mentions the "sb_secret_" prefix itself; a real key has a body.)
   assert.ok(!/sb_secret_[A-Za-z0-9_-]{10,}|SUPABASE_SERVICE_ROLE_KEY|\bre_[A-Za-z0-9]{8,}_[A-Za-z0-9]{8,}/.test(all), 'no secret keys');
 });
+
+test('S22: public pages load this build\'s CSS/JS, and those files are re-checked each visit', () => {
+  const headers = readFileSync(path.join(dist, '_headers'), 'utf8');
+  for (const f of ['/site.css', '/app.css', '/theme.css', '/landing.js', '/download.js', '/support.js']) {
+    assert.match(headers, new RegExp(`^${f.replace('.', '\\.')}\\n  Cache-Control: no-cache$`, 'm'), f);
+  }
+  for (const p of ['index.html', 'download.html', 'privacy.html', 'support.html', 'download/iphone.html', 'download/android.html']) {
+    const html = readFileSync(path.join(dist, p), 'utf8');
+    assert.match(html, /href="\/site\.css\?v=[0-9a-f]{12}"/, p);
+    assert.ok(!/(?:href|src)="\/(?:theme|app|site)\.css"|src="\/(?:landing|download|support)\.js"/.test(html), `${p}: unstamped link`);
+  }
+});

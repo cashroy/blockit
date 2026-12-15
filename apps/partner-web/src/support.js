@@ -1,13 +1,13 @@
-// /support page: shows the "Buy me a coffee" button once BMC_URL is set
-// (src/support-config.js). The address is set here, not in the HTML, so the
-// page never links anywhere until the owner has a real page. No payment code:
-// the button is a plain link to Buy Me a Coffee.
+// /support page. The button's address is in the HTML (works without JS);
+// this keeps it in step with BMC_URL (src/support-config.js) and hides the
+// box if the address ever stops being a Buy Me a Coffee page. No payment
+// code and no third-party script: the button is a plain link.
 import { redirectIfOldAddress } from './redirect.js';
 import { BMC_URL } from './support-config.js';
 
 redirectIfOldAddress();
 
-// Only a Buy Me a Coffee page address counts; anything else keeps it hidden.
+// Only a Buy Me a Coffee page address counts.
 export function coffeeUrl(url) {
   try {
     const u = new URL(String(url ?? ''));
@@ -21,9 +21,8 @@ export function coffeeUrl(url) {
 
 const box = typeof document !== 'undefined' && document.getElementById('coffee');
 const link = box && document.getElementById('coffee-link');
-const url = coffeeUrl(BMC_URL);
-if (box && link && url) {
-  link.href = url;
-  box.hidden = false;
-  document.getElementById('coffee-none')?.setAttribute('hidden', '');
+if (box && link) {
+  const url = coffeeUrl(BMC_URL);
+  if (url) link.href = url;
+  else box.hidden = true;
 }

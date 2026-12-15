@@ -214,6 +214,35 @@ writeFileSync(path.join(dist, '_headers'), `/*
 /sw.js
   Cache-Control: no-cache
 
+# Root files the public pages load: check every visit (cheap, ETags), so a
+# deploy never pairs new pages with an old stylesheet (S22).
+/site.css
+  Cache-Control: no-cache
+
+/app.css
+  Cache-Control: no-cache
+
+/theme.css
+  Cache-Control: no-cache
+
+/glyphs.svg
+  Cache-Control: no-cache
+
+/landing.js
+  Cache-Control: no-cache
+
+/download.js
+  Cache-Control: no-cache
+
+/support.js
+  Cache-Control: no-cache
+
+/app.js
+  Cache-Control: no-cache
+
+/manifest.webmanifest
+  Cache-Control: no-cache
+
 /versions.json
   Cache-Control: no-cache
 
@@ -245,6 +274,16 @@ await build({
   define: { __VERSION__: JSON.stringify(version), __SHELL__: JSON.stringify(shell) },
   logLevel: 'warning',
 });
+
+// Public pages: stamp this build's version on their CSS/JS links, so a
+// browser (or an older service worker) holding last deploy's copy fetches
+// the new one at once. Source HTML keeps plain links.
+const PUBLIC = ['index.html', 'download.html', 'privacy.html', 'support.html', 'download/iphone.html', 'download/android.html'];
+for (const p of PUBLIC) {
+  const f = path.join(dist, p);
+  const html = readFileSync(f, 'utf8').replace(/((?:href|src)="\/(?:theme|app|site)\.css|src="\/(?:landing|download|support)\.js)"/g, `$1?v=${version}"`);
+  writeFileSync(f, html);
+}
 
 const size = (f) => (statSync(path.join(dist, f)).size / 1024).toFixed(0);
 console.log(`built dist/ for ${SITE.siteUrl} (app.js ${size('app.js')} KB, version ${version})`);
