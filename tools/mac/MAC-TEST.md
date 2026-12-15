@@ -42,7 +42,7 @@ The permissions go to **Terminal**, because Terminal runs the test.
 1. Open System Settings → Privacy & Security → **Screen & System Audio Recording**
    (called "Screen Recording" on older macOS). Turn **Terminal** on. If it isn't listed,
    click +, then Applications → Utilities → Terminal.
-2. Do the same under Privacy & Security → **Accessibility**.
+2. Do the same under Privacy & Security → **Accessibility** (on newer macOS it is called **Device Control and Data Access**). If you can't find it, run `open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"` in Terminal to open it directly.
 3. **Quit Terminal completely** (Cmd+Q) and open it again, so the permissions take
    effect. Then `cd` into the folder again, as in step 1.4.
 
