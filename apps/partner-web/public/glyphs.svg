@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <!-- block it. site glyphs, used as <svg><use href="/glyphs.svg#pc"/></svg>.
+       Our own neutral device drawings: the Windows, Apple and Chrome logos
+       need a licence or written permission (see docs/SITE.md, S22).
+       The Android robot is reproduced or modified from work created and shared
+       by Google and used according to terms described in the Creative Commons
+       3.0 Attribution License. -->
+  <symbol id="pc" viewBox="0 0 24 24">
+    <rect x="2.5" y="3.5" width="19" height="13" rx="2"/>
+    <path d="M12 16.5v4M8 20.5h8"/>
+  </symbol>
+  <symbol id="mac" viewBox="0 0 24 24">
+    <path d="M4.5 16V6a1.5 1.5 0 0 1 1.5-1.5h12A1.5 1.5 0 0 1 19.5 6v10"/>
+    <path d="M10.5 4.5v.75a.75.75 0 0 0 .75.75h1.5a.75.75 0 0 0 .75-.75V4.5"/>
+    <path d="M2 17.5h20l-.6 1.2a1.5 1.5 0 0 1-1.34.8H3.94a1.5 1.5 0 0 1-1.34-.8z"/>
+  </symbol>
+  <symbol id="chromebook" viewBox="0 0 24 24">
+    <path d="M4.5 16V6a1.5 1.5 0 0 1 1.5-1.5h12A1.5 1.5 0 0 1 19.5 6v10"/>
+    <path d="M4.5 8h15M7 6.25h.01M9 6.25h.01"/>
+    <path d="M2 17.5h20l-.6 1.2a1.5 1.5 0 0 1-1.34.8H3.94a1.5 1.5 0 0 1-1.34-.8z"/>
+  </symbol>
+  <symbol id="phone" viewBox="0 0 24 24">
+    <rect x="6" y="2.5" width="12" height="19" rx="3"/>
+    <path d="M10.5 5.25h3"/>
+  </symbol>
+  <symbol id="android" viewBox="0 0 24 24">
+    <path d="M3 18.5a9 9 0 0 1 18 0z"/>
+    <path d="M7.2 10.6 5.4 7.6M16.8 10.6l1.8-3"/>
+    <circle cx="8.5" cy="14.75" r=".6"/>
+    <circle cx="15.5" cy="14.75" r=".6"/>
+  </symbol>
+  <symbol id="download" viewBox="0 0 24 24">
+    <path d="M12 3.5v12M7 10.5l5 5 5-5M4.5 20.5h15"/>
+  </symbol>
+  <symbol id="chev" viewBox="0 0 24 24">
+    <path d="M6 9l6 6 6-6"/>
+  </symbol>
+  <symbol id="arrow" viewBox="0 0 24 24">
+    <path d="M5 12h14M13 6l6 6-6 6"/>
+  </symbol>
+  <symbol id="screen" viewBox="0 0 24 24">
+    <rect x="3" y="4" width="18" height="13" rx="2"/>
+    <path d="M7 21h10M9 12.5l2 2 4-4.5"/>
+  </symbol>
+  <symbol id="lock" viewBox="0 0 24 24">
+    <rect x="4.5" y="10.5" width="15" height="10" rx="2"/>
+    <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3M12 14.5v2.5"/>
+  </symbol>
+  <symbol id="device" viewBox="0 0 24 24">
+    <path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.3 7.5 9.5 4.3-1.2 7.5-4.9 7.5-9.5V6z"/>
+    <path d="M9 12l2 2 4-4.5"/>
+  </symbol>
+  <symbol id="gauge" viewBox="0 0 24 24">
+    <path d="M4 17a8 8 0 1 1 16 0"/>
+    <path d="M12 17l4-5M3.5 20.5h17"/>
+  </symbol>
+</svg>

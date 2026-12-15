@@ -24,6 +24,7 @@ mkdirSync(dist, { recursive: true });
 cpSync(path.join(here, 'public'), dist, { recursive: true });
 cpSync(path.join(repo, 'design', 'theme.css'), path.join(dist, 'theme.css'));
 cpSync(path.join(here, 'src', 'app.css'), path.join(dist, 'app.css'));
+cpSync(path.join(here, 'src', 'site.css'), path.join(dist, 'site.css')); // S22: public pages only
 const fonts = path.join(repo, 'design', 'fonts');
 if (existsSync(fonts) && readdirSync(fonts).some((f) => /\.(ttf|woff2)$/.test(f))) {
   cpSync(fonts, path.join(dist, 'fonts'), { recursive: true, filter: (p) => statSync(p).isDirectory() || /\.(ttf|woff2)$/.test(p) });
@@ -198,7 +199,7 @@ writeFileSync(path.join(dist, '_headers'), `/*
   Cache-Control: public, max-age=604800
 `);
 
-const shell = ['/', '/app/', '/privacy.html', '/download.html', '/app.js', '/landing.js', '/download.js', '/app.css', '/theme.css', '/manifest.webmanifest',
+const shell = ['/', '/app/', '/privacy.html', '/download.html', '/app.js', '/landing.js', '/download.js', '/app.css', '/site.css', '/glyphs.svg', '/theme.css', '/manifest.webmanifest',
   '/icons/icon.svg', '/icons/icon-180.png', '/icons/icon-192.png', '/icons/icon-512.png',
   // Shared chunks the pages import (and jsQR, so scanning works offline too).
   ...readdirSync(path.join(dist, 'chunks')).map((f) => `/chunks/${f}`)];

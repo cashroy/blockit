@@ -5,32 +5,49 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Privacy · block it.</title>
   <meta name="description" content="What block it. stores, where, and why. Screenshots and screen text never leave your PC.">
-  <meta name="theme-color" content="#e10600">
+  <meta name="theme-color" content="#ffffff">
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/theme.css">
   <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/site.css">
   <script type="module" src="/landing.js"></script>
 </head>
-<body>
-  <header class="top">
-    <a href="/" class="wordmark" aria-label="block it. home"><span class="brand">block it<span class="dot">.</span></span></a>
-    <nav><a href="/download">Download</a><a href="/app/">Sign in</a></nav>
+<body class="site">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="container">
+      <a href="/" class="wordmark" aria-label="block it. home"><span class="brand">block it<span class="dot">.</span></span></a>
+      <nav class="site-nav" aria-label="Main">
+        <a href="/download">Download</a>
+        <a href="/#how">How it works</a>
+        <a href="/privacy" aria-current="page">Privacy</a>
+        <a href="https://github.com/cashroy/blockit" rel="noopener">Source code</a>
+      </nav>
+      <div class="header-actions">
+        <a class="btn" href="/app/">Sign in</a>
+      </div>
+    </div>
   </header>
-  <main class="wrap">
-    <section class="hero small">
+
+  <main id="main">
+    <section class="doc-hero" aria-labelledby="doc-title">
+      <div class="container narrow">
       <p class="eyebrow">Privacy</p>
-      <h1>What we keep<span class="red">.</span></h1>
+      <h1 id="doc-title">What we keep<span class="red">.</span></h1>
       <p class="lead">block it. is free, has no ads and no tracking. It checks your screen on your PC, and what it sees stays there.</p>
       <p class="muted small">Last updated 13 December 2026 (“Help improve block it.”, developer mode).</p>
+      </div>
     </section>
 
-    <article class="card">
+    <div class="doc container narrow">
+
+    <section>
       <h2>On your PC</h2>
       <p><strong>Screenshots and screen text never leave the computer.</strong> block it. looks at the screen on the PC itself, offline, and keeps only what it needs to cover explicit content. Nothing it sees is uploaded.</p>
       <p><strong>Developer mode</strong> (off unless you turn it on with the settings password): when you press “This is wrong” on a block, that one screen is saved on the PC, encrypted, in a folder only an administrator can open, so you can test changes against it. It keeps at most 500 MB, deletes the oldest first, and one button deletes it all. Blocks you don't mark as wrong are never saved, and these screens are never uploaded.</p>
-    </article>
+    </section>
 
-    <article class="card">
+    <section>
       <h2>If you turn on “Help improve block it.”</h2>
       <p>Off unless you turn it on in Settings, after a screen that explains it. It sends numbers only, so we can find what blocks wrongly:</p>
       <ul>
@@ -39,9 +56,9 @@
         <li>whether you pressed “This is wrong”.</li>
       </ul>
       <p>It never sends screenshots or screen text. The numbers carry a random id made when you turn sharing on (a new one each time), not your account, your PC or a partner. Nobody can read them back from the app or the website, and they're deleted after 90 days. Turning it off stops it at once and drops anything not yet sent.</p>
-    </article>
+    </section>
 
-    <article class="card">
+    <section>
       <h2>If you turn on a parent or partner</h2>
       <p>Online features are optional. When a PC is paired with a parent or accountability partner, it sends only:</p>
       <ul>
@@ -53,9 +70,9 @@
       </ul>
       <p>The parent or partner sees these on their dashboard. Requests to unblock, quotes and verses they choose for the block screen are stored too, and whether Bible verses are switched on.</p>
       <p>Streaks and daily counts are worked out on the PC and stay there; only the weekly summary above is sent.</p>
-    </article>
+    </section>
 
-    <article class="card">
+    <section>
       <h2>Your dashboard account</h2>
       <ul>
         <li><strong>Email and password</strong>: your email, and your password stored only as a hash.</li>
@@ -69,9 +86,9 @@
         <li><strong>Security</strong>: failed sign-in attempts are counted for 15 minutes to stop guessing, using a one-way hash of the network address.</li>
       </ul>
       <p>Emails we send are only about your account: confirming your address and resetting your password.</p>
-    </article>
+    </section>
 
-    <article class="card">
+    <section>
       <h2>Who handles it</h2>
       <ul>
         <li><strong>Supabase</strong> stores accounts and data (servers in London).</li>
@@ -81,16 +98,37 @@
         <li><strong>Your browser's push service</strong> (Apple, Google or Mozilla), only if you turn on notifications. It carries the encrypted notification and can't read it.</li>
       </ul>
       <p>We don't sell or share data with anyone else, and we don't use analytics or advertising cookies. The dashboard keeps your sign-in and unsent changes in your browser so it works offline.</p>
-    </article>
+    </section>
 
-    <article class="card">
+    <section>
       <h2>Removing your data</h2>
       <p>Unpairing a PC or uninstalling block it. stops it sending anything.</p>
       <p>To delete your account and everything linked to it, sign in and open <a href="/app/#/account">Account</a>, then <strong>Delete my account</strong>. You confirm by typing your email and with Face ID, your fingerprint or your password. It happens at once and can't be undone: your pairings, quotes, verse picks, passkeys, keys, PIN and notifications go with it. The PCs you were paired with keep protecting with their own settings; their other partners see that you left.</p>
-    </article>
+    </section>
+    </div>
   </main>
-  <footer class="wrap muted small">
-    <p><a href="/">Home</a> · <a href="/app/">Dashboard</a></p>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="cols">
+        <div class="about">
+          <span class="brand">block it<span class="dot">.</span></span>
+          <p>A free blocker for explicit content that works on the device itself. No ads, no tracking.</p>
+        </div>
+        <nav aria-labelledby="f-product"><h2 id="f-product">Product</h2><ul>
+          <li><a href="/download">Download</a></li><li><a href="/#how">How it works</a></li><li><a href="/app/">Dashboard</a></li>
+        </ul></nav>
+        <nav aria-labelledby="f-project"><h2 id="f-project">Project</h2><ul>
+          <li><a href="https://github.com/cashroy/blockit" rel="noopener">Source code</a></li><li><a href="https://github.com/cashroy/blockit/releases" rel="noopener">Releases</a></li><li><a href="https://github.com/cashroy/blockit/blob/main/LICENSE" rel="noopener">AGPL-3.0 licence</a></li>
+        </ul></nav>
+        <nav aria-labelledby="f-help"><h2 id="f-help">Help</h2><ul>
+          <li><a href="/privacy">Privacy</a></li><li><a href="https://github.com/cashroy/blockit/issues" rel="noopener">Report a problem</a></li>
+        </ul></nav>
+      </div>
+      <div class="legal">
+        <p>Windows is a trademark of Microsoft. Mac is a trademark of Apple. Chrome and Chromebook are trademarks of Google. block it. isn't made or endorsed by them.</p>
+      </div>
+    </div>
   </footer>
 </body>
 </html>

@@ -3,64 +3,142 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>block it.</title>
-  <meta name="description" content="A free, private blocker for explicit content on Windows. Works in every app, offline, and barely uses your PC.">
-  <meta name="theme-color" content="#e10600">
+  <title>block it. · A free, private blocker for explicit content</title>
+  <meta name="description" content="A free, private blocker for explicit content on Windows and Chromebook. Works in every app, on the device itself, and stays light even while gaming.">
+  <meta name="theme-color" content="#ffffff">
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icons/icon-180.png">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/theme.css">
   <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/site.css">
   <script type="module" src="/landing.js"></script>
 </head>
-<body>
-  <header class="top">
-    <a href="/" class="wordmark" aria-label="block it. home"><span class="brand">block it<span class="dot">.</span></span></a>
-    <nav><a href="/download">Download</a><a href="/app/">Sign in</a></nav>
+<body class="site">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="container">
+      <a href="/" class="wordmark" aria-label="block it. home"><span class="brand">block it<span class="dot">.</span></span></a>
+      <nav class="site-nav" aria-label="Main">
+        <a href="/download">Download</a>
+        <a href="#how">How it works</a>
+        <a href="/privacy">Privacy</a>
+        <a href="https://github.com/cashroy/blockit" rel="noopener">Source code</a>
+      </nav>
+      <div class="header-actions">
+        <a class="btn" href="/app/">Sign in</a>
+      </div>
+    </div>
   </header>
-  <main>
-    <section class="hero wrap">
-      <p class="eyebrow">Free · Private · Windows</p>
-      <h1>Blocks explicit content.<br>Everywhere on screen<span class="red">.</span></h1>
-      <span class="underline-draw" aria-hidden="true"></span>
-      <p class="lead">block it. looks at what's on screen, in any app or browser, and covers explicit content before you see it. It runs on your PC, offline, and barely uses it, even while gaming.</p>
-      <div class="row wrap-gap">
-        <a class="btn primary" id="download-btn" href="/download">Download</a>
-        <a class="btn" href="/app/">Dashboard for parents and partners</a>
-        <a class="btn" href="#how">How it works</a>
-      </div>
-      <p class="muted small">Free and open source. Windows and Chromebook today; Mac is coming. <a href="/download">All downloads</a></p>
-    </section>
 
-    <section class="band">
-      <div class="wrap grid three" id="how">
-        <div><h3>On your PC, not in the cloud</h3><p>Screenshots and screen text never leave the computer. Only counts, times and app names go to a parent or partner, and only if online features are on.</p></div>
-        <div><h3>Any app</h3><p>Browsers, chat apps, image viewers, games: it checks the screen, so there's nothing to get around.</p></div>
-        <div><h3>Light</h3><p>Under 1% CPU and 60 MB of memory. Game mode keeps it out of your way.</p></div>
+  <main id="main">
+    <section class="home-hero" aria-labelledby="hero-title">
+      <div class="container">
+        <p class="eyebrow">Free and open source</p>
+        <h1 id="hero-title">Blocks explicit content, anywhere on screen<span class="red">.</span></h1>
+        <span class="underline-draw" aria-hidden="true"></span>
+        <p class="lead">block it. checks what's on screen, in any app or browser, and covers explicit pictures and text as they appear. It runs on the device itself, works offline and stays light, even while gaming.</p>
+        <div class="btn-row">
+          <a class="btn primary lg" id="download-btn" href="/download"><svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#download"/></svg><span id="download-label">Download</span></a>
+          <a class="btn lg" href="#how">How it works</a>
+        </div>
+        <p class="meta">Windows 10 and 11 · Chromebook · Mac coming soon. <a href="/download">All downloads</a></p>
       </div>
     </section>
 
-    <section class="wrap grid two">
-      <article class="card">
-        <span class="tag">Self mode</span>
-        <h3>For you, with a friend</h3>
-        <p>Pick an accountability partner. They can approve an unblock, pause protection, and send you encouraging quotes for the block screen.</p>
-      </article>
-      <article class="card">
-        <span class="tag">Parent mode</span>
-        <h3>For your child's PC</h3>
-        <p>Settings and removal are locked with a password. See alerts if protection is stopped, and manage it from your phone.</p>
-      </article>
+    <section class="section" id="how" aria-labelledby="how-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">How it works</p>
+          <h2 id="how-title">Looks at the screen, not at websites<span class="red">.</span></h2>
+        </div>
+        <ol class="steps">
+          <li><h3>It watches the screen</h3><p>Window titles, text and pictures are checked on the device, in every app: browsers, chat apps, image viewers and games.</p></li>
+          <li><h3>It covers what's explicit</h3><p>A single word or picture gets a small cover. Anything more gets a block card over the window, with a way out.</p></li>
+          <li><h3>Someone can have your back</h3><p>Optional: pair a parent or accountability partner. They get counts and alerts, never what was on screen.</p></li>
+        </ol>
+      </div>
     </section>
 
-    <section class="wrap">
-      <h2>For parents and partners</h2>
-      <p class="lead">Parents and accountability partners use the same dashboard: a phone app you add to your home screen. Pair it with the code shown on the PC, and the wording fits Parent mode or Self mode.</p>
-      <a class="btn primary" href="/app/">Open the dashboard</a>
+    <section class="section" aria-labelledby="why-title">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="why-title">Built to be trusted<span class="red">.</span></h2>
+        </div>
+        <div class="features">
+          <div class="feature"><svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#device"/></svg><h3>Private</h3><p>Screenshots and screen text never leave the device. No ads, no tracking.</p></div>
+          <div class="feature"><svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#screen"/></svg><h3>Any app</h3><p>It checks the screen itself, so it isn't limited to one browser.</p></div>
+          <div class="feature"><svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#gauge"/></svg><h3>Light</h3><p>Under 1% CPU and 60 MB of memory on Windows, measured while gaming and streaming.</p></div>
+          <div class="feature"><svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#lock"/></svg><h3>Locked</h3><p>Settings and uninstalling need a password, and a partner sees if protection stops.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="modes-title">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="modes-title">For you, or for your child<span class="red">.</span></h2>
+        </div>
+        <div class="modes">
+          <article class="card">
+            <span class="tag">Self mode</span>
+            <h3>For you, with a friend</h3>
+            <p>Pick an accountability partner. They can approve an unblock, pause protection, and send you encouraging quotes for the block screen.</p>
+          </article>
+          <article class="card">
+            <span class="tag">Parent mode</span>
+            <h3>For your child's PC</h3>
+            <p>Settings and removal are locked with a password. See alerts if protection is stopped, and manage it from your phone.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="platforms-title">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="platforms-title">Get it on your device<span class="red">.</span></h2>
+        </div>
+        <div class="platform-strip">
+          <a href="/download#windows"><svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#pc"/></svg><span><strong>Windows</strong><span>Windows 10 and 11</span></span></a>
+          <a href="/download#chromebook"><svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#chromebook"/></svg><span><strong>Chromebook</strong><span>Chrome extension, test build</span></span></a>
+          <a href="/download#mac"><svg class="glyph" aria-hidden="true"><use href="/glyphs.svg#mac"/></svg><span><strong>Mac</strong><span>Coming soon</span></span></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="cta-band" aria-labelledby="partners-title">
+      <div class="container">
+        <div class="copy">
+          <h2 id="partners-title">For parents and partners</h2>
+          <p>One dashboard for parents and accountability partners. Add it to your phone's home screen, then pair it with the code shown on the PC.</p>
+        </div>
+        <a class="btn lg" href="/app/">Open the dashboard</a>
+      </div>
     </section>
   </main>
-  <footer class="wrap muted small">
-    <p><span class="brand">block it<span class="dot">.</span></span> is free. No ads, no tracking. <a href="/privacy">Privacy</a></p>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="cols">
+        <div class="about">
+          <span class="brand">block it<span class="dot">.</span></span>
+          <p>A free blocker for explicit content that works on the device itself. No ads, no tracking.</p>
+        </div>
+        <nav aria-labelledby="f-product"><h2 id="f-product">Product</h2><ul>
+          <li><a href="/download">Download</a></li><li><a href="#how">How it works</a></li><li><a href="/app/">Dashboard</a></li>
+        </ul></nav>
+        <nav aria-labelledby="f-project"><h2 id="f-project">Project</h2><ul>
+          <li><a href="https://github.com/cashroy/blockit" rel="noopener">Source code</a></li><li><a href="https://github.com/cashroy/blockit/releases" rel="noopener">Releases</a></li><li><a href="https://github.com/cashroy/blockit/blob/main/LICENSE" rel="noopener">AGPL-3.0 licence</a></li>
+        </ul></nav>
+        <nav aria-labelledby="f-help"><h2 id="f-help">Help</h2><ul>
+          <li><a href="/privacy">Privacy</a></li><li><a href="https://github.com/cashroy/blockit/issues" rel="noopener">Report a problem</a></li>
+        </ul></nav>
+      </div>
+      <div class="legal">
+        <p>Windows is a trademark of Microsoft. Mac is a trademark of Apple. Chrome and Chromebook are trademarks of Google. block it. isn't made or endorsed by them.</p>
+      </div>
+    </div>
   </footer>
 </body>
 </html>

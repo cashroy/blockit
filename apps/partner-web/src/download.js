@@ -1,27 +1,70 @@
-// /download page: shows the section for this device, with pills to switch.
-// Without JavaScript every section shows, one under the other.
+// /download page: the hero offers this device's download (Windows MSI,
+// Chromebook zip) or its setup steps (Mac, iPhone, Android); its card is
+// marked "Your device" and its install steps open. Without JavaScript the
+// hero offers Windows and every card and step list is still there.
+// The release links and sizes live in download.html only (the cards); the
+// hero copies them from the card, so a release updates one place.
 import { redirectIfOldAddress } from './redirect.js';
 import { PLATFORMS, LABELS, detectPlatform } from './platform.js';
 
 redirectIfOldAddress();
 
-function pick(platform, push) {
-  for (const p of PLATFORMS) {
-    const on = p === platform;
-    const sec = document.getElementById(`dl-${p}`);
-    if (sec) sec.hidden = !on;
-    const pill = document.querySelector(`.pill[data-for="${p}"]`);
-    if (pill) pill.setAttribute('aria-pressed', String(on));
+const GLYPH = { windows: 'pc', mac: 'mac', chromebook: 'chromebook', iphone: 'phone', android: 'android' };
+
+// Hero for platforms with nothing to download: [button, meta lines, note].
+const SETUP = {
+  mac: ['Set up a Mac today', ['Mac app coming soon', 'Chrome extension and Screen Time today'],
+    'The Mac app is in testing. Until it ships, the Chrome extension and Screen Time cover a good part of it.'],
+  iphone: ['Set up iPhone and iPad', ['Uses Screen Time', 'Dashboard runs on iPhone'],
+    "Apple doesn't let apps see what other apps show, so block it. can't run on iPhone. Screen Time's filter, locked with a passcode, helps."],
+  android: ['Set up Android', ['Uses Private DNS', 'Dashboard runs on Android'],
+    'No Android app yet. A family DNS filter blocks adult sites in every app.'],
+};
+
+function setHero(p) {
+  const btn = document.getElementById('hero-btn');
+  const label = document.getElementById('hero-label');
+  const glyph = document.getElementById('hero-glyph');
+  const meta = document.getElementById('hero-meta');
+  const note = document.getElementById('hero-note');
+  const card = document.getElementById(`card-${p}`);
+  if (!btn || !label || !meta || !note || !card) return;
+  glyph?.setAttribute('href', `/glyphs.svg#${GLYPH[p]}`);
+  if (p === 'windows') return; // the page's own markup
+  const setup = SETUP[p];
+  if (setup) {
+    btn.href = `#${p}`;
+    btn.removeAttribute('rel');
+    label.textContent = setup[0];
+    meta.replaceChildren(...setup[1].map((t) => Object.assign(document.createElement('li'), { textContent: t })));
+    note.textContent = setup[2];
+    return;
   }
-  const here = document.getElementById('here');
-  if (here) here.textContent = LABELS[platform];
-  if (push) history.replaceState(null, '', `#${platform}`);
+  // Chromebook: copy the download and its spec line from the card.
+  const dl = card.querySelector('.actions .btn.primary');
+  const spec = card.querySelector('.spec');
+  btn.href = dl.href;
+  label.textContent = `Download for ${LABELS[p]}`;
+  meta.replaceChildren(...spec.textContent.split('·').map((t) => Object.assign(document.createElement('li'), { textContent: t.trim() })));
+  note.replaceChildren('Not in the Chrome Web Store yet: you load it with ', Object.assign(document.createElement('b'), { textContent: 'Load unpacked' }), '. ',
+    Object.assign(document.createElement('a'), { href: `#${p}`, textContent: 'Install steps' }));
+}
+
+function openGuide(id, scroll) {
+  const d = document.getElementById(id);
+  if (!(d instanceof HTMLDetailsElement)) return;
+  d.open = true;
+  if (scroll) d.scrollIntoView({ block: 'start' });
 }
 
 const fromHash = location.hash.slice(1);
-const start = PLATFORMS.includes(fromHash) ? fromHash : detectPlatform();
-document.getElementById('picker').hidden = false;
-for (const p of PLATFORMS) {
-  document.querySelector(`.pill[data-for="${p}"]`)?.addEventListener('click', () => pick(p, true));
-}
-pick(start, false);
+const here = PLATFORMS.includes(fromHash) ? fromHash : detectPlatform();
+document.getElementById(`card-${here}`)?.classList.add('here');
+setHero(here);
+openGuide(here, PLATFORMS.includes(fromHash));
+// "Install steps" links and the hero's setup buttons open their step list.
+// (A click, not hashchange: the same link twice must open it again.)
+document.addEventListener('click', (e) => {
+  const a = e.target instanceof Element ? e.target.closest('a[href^="#"]') : null;
+  if (a) openGuide(a.getAttribute('href').slice(1), false);
+});

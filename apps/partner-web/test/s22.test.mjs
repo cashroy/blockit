@@ -1,0 +1,52 @@
+// S22: the public pages (home, download, privacy) stay CSP-clean, honest
+// and complete.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const pub = (f) => readFileSync(path.join(here, '..', 'public', f), 'utf8');
+const PAGES = ['index.html', 'download.html', 'privacy.html'];
+
+test('public pages: no inline scripts or styles, nothing from other hosts', () => {
+  for (const f of PAGES) {
+    const h = pub(f);
+    assert.ok(!/<script(?![^>]*\bsrc=)/.test(h), `${f}: inline script`);
+    assert.ok(!/<style|\sstyle=/.test(h), `${f}: inline style`);
+    assert.ok(!/\s(?:src|href)="(?:https?:)?\/\/(?!github\.com\/cashroy\/blockit)/.test(h), `${f}: other host`);
+    assert.ok(!/\son[a-z]+=/.test(h), `${f}: inline handler`);
+    assert.match(h, /href="\/site\.css"/);
+    assert.match(h, /class="site-header"/);
+    assert.match(h, /class="site-footer"/);
+  }
+});
+
+test('public pages: no claims we can\'t back', () => {
+  for (const f of PAGES) {
+    const h = pub(f);
+    assert.ok(!/99\s*%/.test(h), `${f}: 99%`);
+    assert.ok(!/before you see/i.test(h), `${f}: "before you see it"`);
+  }
+});
+
+test('download page: every platform has a card and install steps', () => {
+  const h = pub('download.html');
+  const glyphs = pub('glyphs.svg');
+  for (const p of ['windows', 'mac', 'chromebook', 'iphone', 'android']) {
+    assert.match(h, new RegExp(`id="card-${p}"`), p);
+    assert.match(h, new RegExp(`<details class="guide" id="${p}"`), p);
+  }
+  for (const [, id] of h.matchAll(/glyphs\.svg#([a-z]+)/g)) assert.match(glyphs, new RegExp(`<symbol id="${id}"`), id);
+  // The instructions people rely on.
+  for (const s of ['More info', 'Run anyway', 'Load unpacked', 'Allow in Incognito', 'Screen Time', 'Limit Adult Websites', 'family.cloudflare-dns.com', 'Allow an update']) {
+    assert.ok(h.includes(s), s);
+  }
+  // Hero and card offer the same Windows installer.
+  const msi = [...h.matchAll(/href="(https:\/\/github\.com\/cashroy\/blockit\/releases\/download\/v[^"]+\.msi)"/g)].map((m) => m[1]);
+  assert.equal(msi.length, 2);
+  assert.equal(msi[0], msi[1]);
+  // The Android robot (CC BY 3.0) needs its attribution.
+  assert.match(h, /Creative Commons 3\.0 Attribution License/);
+});
