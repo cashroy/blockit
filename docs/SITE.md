@@ -34,6 +34,10 @@ cd ..\..\supabase\tests; npm install; npm test              # RLS + passkey test
    `npx.cmd wrangler@4.162.0 pages deploy dist --project-name blockit-app --branch main --commit-dirty=true`
    Wrangler is logged in on the desktop PC (`wrangler login` in a real terminal; the Surface needs its own). Don't add a `wrangler.jsonc` and don't run `pages project create` again: newer wrangler turns that into a Workers deploy unless `--force` is given (that happened once on 2026-11-30; the stray Worker was deleted).
 
+## Public pages (S22)
+
+`index.html`, `download.html` and `privacy.html` use `src/site.css` (public pages only) on top of `theme.css`, and icons from `public/glyphs.svg` (`<use href="/glyphs.svg#pc">`). **On every release** update the MSI link, version and size in the hero and the Windows card of `download.html` (keep both hrefs equal, a test checks it), and the Chromebook card for a new extension zip. Platform logos are our own glyphs on purpose: Microsoft, Apple and Google need permission for theirs (see HISTORY S22).
+
 ## Step by step: free dpdns domain + email (owner)
 
 You type every password and key yourself. Nothing secret goes in the repo or in chat.
