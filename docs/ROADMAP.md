@@ -38,6 +38,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S20 Chromebook (Chrome extension)** (2026-12-14): browser-only MV3 extension, same models/text scorer/card/backend on-device (ORT Web), unpacked zip on pre-release v0.1.8-chromebook; Web Store $5 not paid. Notes: HISTORY, `docs/CHROMEBOOK.md`.
 
 ## Still open from S0–S20 (read this; details in HISTORY)
+- **Owner decisions 2026-12-16 (1.0):** 1.0 means **all platforms** (Windows, Chromebook, Mac); Windows + Chromebook stay shipped as they are meanwhile. The red-dot icon is fine for now. Most 0.1.9 checks pass (owner, from memory). SignPath declined (see After S17). Before 1.0: in-app update notice + dashboard "needs updating" alert (S21), the Mac fixes (owner runs `tools/mac/CLAUDE-ON-MAC-FIX.md` with Claude on the Mac, branch `mac-fixes`, the lead reviews and merges).
 **Rules + conventions**
 - Deps are pinned exactly in root `[workspace.dependencies]` (add there first); cargo warns on unused deps, so add a dep only in the session that uses it. `windows` crate `=0.62.2` features live there too.
 - Logs never contain titles, URLs or screen text. Budget counts **working set**.
