@@ -8,6 +8,7 @@
 import { Engine } from './engine.js';
 import * as cloud from './cloud.js';
 import { loadSettings, saveSettings, bump, today, logEvent } from './store.js';
+import { checkChromebook, isNewer, CHECK_EVERY_MS } from './update.js';
 
 const VERSION = chrome.runtime.getManifest().version;
 /** captureVisibleTab allows 2 calls a second; we stay well under. */
@@ -242,6 +243,37 @@ chrome.alarms.onAlarm.addListener(async (a) => {
   await cloud.tick();
 });
 
+// S21: newer release check (once a day; the first a few minutes after start).
+// Created only when missing: re-creating on every worker start would reset it.
+chrome.alarms.get('update').then((a) => a || chrome.alarms.create('update', { delayInMinutes: 3, periodInMinutes: 60 }));
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === 'update') checkUpdate().catch(() => {});
+});
+
+/** The newer release found, if it is still newer than this build. */
+async function pendingUpdate() {
+  const { update } = await chrome.storage.local.get('update');
+  const l = update?.latest;
+  return l && isNewer(l.version, VERSION) ? l : null;
+}
+
+async function showUpdateBadge() {
+  const l = await pendingUpdate();
+  await chrome.action.setBadgeBackgroundColor({ color: '#e10600' });
+  await chrome.action.setBadgeText({ text: l ? '↑' : '' });
+  await chrome.action.setTitle({ title: l ? `block it. (${l.version} is out: open for the steps)` : 'block it.' });
+}
+
+async function checkUpdate() {
+  const { update } = await chrome.storage.local.get('update');
+  const now = Date.now();
+  if (update?.checked && now >= update.checked && now - update.checked < CHECK_EVERY_MS) return showUpdateBadge();
+  const latest = await checkChromebook(VERSION); // throws when offline: next hour
+  await chrome.storage.local.set({ update: { checked: now, latest } });
+  await showUpdateBadge();
+}
+showUpdateBadge().catch(() => {});
+
 chrome.runtime.onStartup.addListener(() => logEvent({ kind: 'service_start', detail: 'clean' }));
 chrome.runtime.onInstalled.addListener(async (d) => {
   if (d.reason === 'install') chrome.tabs.create({ url: chrome.runtime.getURL('popup.html?welcome=1') });
@@ -335,6 +367,7 @@ const handlers = {
       today: st?.day === today() ? st.counts : {},
       total: st?.total ?? {},
       cloud: await cloud.view(),
+      update: await pendingUpdate(),
     };
   },
   async setPassword(m) {

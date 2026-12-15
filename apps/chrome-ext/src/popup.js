@@ -57,6 +57,13 @@ async function refresh() {
   );
   if (c.problem) msg('Online: ' + c.problem);
   $('ver').textContent = 'v' + st.version;
+  const u = st.update;
+  $('update').hidden = !u;
+  if (u) {
+    $('upd-ver').textContent = u.version;
+    $('upd-zip').textContent = `blockit-chromebook-${u.version}.zip`;
+    $('upd-open').onclick = () => chrome.tabs.create({ url: u.url });
+  }
 }
 
 async function change(what, value, extra = {}) {

@@ -24,3 +24,6 @@ label.check { flex-direction: row; align-items: center; gap: 8px; font-weight: 6
 .tag.on { color: var(--ink); }
 .tag.paused { color: var(--red); }
 footer { text-align: center; }
+/* S21: update notice */
+.box.update { border-color: var(--red); border-width: 2px; }
+.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
