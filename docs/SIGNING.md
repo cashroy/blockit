@@ -1,5 +1,7 @@
 # Code signing (SignPath Foundation, free)
 
+> **Status 2026-12-16:** SignPath Foundation declined the application. Nothing below is in use until the owner picks another route (see ROADMAP "After S17").
+
 Until the installer is signed, Windows SmartScreen warns on download and install ("More info → Run anyway"), and UIA can't read elevated windows (needs `uiAccess`, which needs a signed exe). SignPath Foundation signs open-source projects for free. block it. qualifies on paper: public repo, OSI licence (AGPL-3.0), released (v0.1.7).
 
 **Applied 2026-12-14** (owner submitted the form; category Other, build system GitHub Actions, download URL left blank until a page mentions SignPath). Waiting for the approval email.
