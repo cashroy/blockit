@@ -174,3 +174,7 @@ body.site main { display: block; }
 .skip:focus { top: 12px; }
 @media (prefers-reduced-motion: reduce) { .platform-strip a:hover { transform: none; } }
 .nowrap { white-space: nowrap; }
+/* Brand logos (owner decision): one colour, never bigger than our own name. */
+.glyph.brand, .platform .glyph.brand, .guide > summary .glyph.brand { width: 26px; height: 26px; }
+.platform .top .glyph.brand { margin: 9px; }
+.btn .glyph.brand { width: 22px; height: 22px; }

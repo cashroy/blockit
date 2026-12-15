@@ -50,3 +50,11 @@ test('download page: every platform has a card and install steps', () => {
   // The Android robot (CC BY 3.0) needs its attribution.
   assert.match(h, /Creative Commons 3\.0 Attribution License/);
 });
+
+test('glyphs.svg: every symbol is outside comments and the file ends once', () => {
+  const g = readFileSync(new URL('../public/glyphs.svg', import.meta.url), 'utf8');
+  const noComments = g.replace(/<!--[\s\S]*?-->/g, '');
+  assert.equal((noComments.match(/<\/svg>/g) || []).length, 1);
+  assert.equal((g.match(/<symbol /g) || []).length, (noComments.match(/<symbol /g) || []).length);
+  assert.match(noComments, /<symbol id="apple"/);
+});

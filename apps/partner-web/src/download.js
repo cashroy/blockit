@@ -9,7 +9,7 @@ import { PLATFORMS, LABELS, detectPlatform } from './platform.js';
 
 redirectIfOldAddress();
 
-const GLYPH = { windows: 'pc', mac: 'mac', chromebook: 'chromebook', iphone: 'phone', android: 'android' };
+const GLYPH = { windows: 'pc', mac: 'apple', chromebook: 'chromebook', iphone: 'phone', android: 'android' };
 
 // Hero for platforms with nothing to download: [button, meta lines, note].
 const SETUP = {
@@ -30,6 +30,7 @@ function setHero(p) {
   const card = document.getElementById(`card-${p}`);
   if (!btn || !label || !meta || !note || !card) return;
   glyph?.setAttribute('href', `/glyphs.svg#${GLYPH[p]}`);
+  glyph?.parentNode?.classList.toggle('brand', p === 'mac');
   if (p === 'windows') return; // the page's own markup
   const setup = SETUP[p];
   if (setup) {
