@@ -184,9 +184,9 @@ async function openApp() {
   checkUpdate();
 }
 
-// S17: one quiet check per app start for a newer release on GitHub. Nothing
-// is downloaded: the person gets the installer from the release page.
-let update = null;      // { version, url } when a newer release exists
+// S17: one quiet check per app start for a newer release on GitHub (S21:
+// the banner below can download and install it).
+let update = null;      // { version, current, url, can_install } when newer
 let updateChecked = false;
 async function checkUpdate() {
   if (updateChecked || !window.__TAURI__) return;
@@ -197,19 +197,82 @@ async function checkUpdate() {
   if (update) render();
 }
 
+// S21: "Update available" banner. Update downloads the release's installer
+// from GitHub and checks it (Rust side), then the password allows the update
+// (the uninstall gate) and the installer starts. The state lives out here,
+// so Home's re-renders (status every 5 s) don't lose a running download.
+const upd = { step: "idle", pct: 0, error: "" }; // step: idle | downloading | ready
+function updateInvoke(c, a) { return window.__TAURI__.core.invoke(c, a); }
+async function updateDownload() {
+  if (upd.step === "downloading") return;
+  Object.assign(upd, { step: "downloading", pct: 0, error: "" });
+  render();
+  const poll = setInterval(async () => {
+    try {
+      const [done, total] = await updateInvoke("update_progress");
+      if (total) upd.pct = Math.floor((done / total) * 100);
+      const bar = document.querySelector(".update-progress");
+      if (bar) bar.value = upd.pct;
+    } catch { /* keep the last value */ }
+  }, 300);
+  try {
+    await updateInvoke("update_download");
+    upd.step = "ready";
+  } catch (e) {
+    Object.assign(upd, { step: "idle", error: String(e) });
+  }
+  clearInterval(poll);
+  render();
+}
 function updatePanel() {
   if (!update) return null;
-  const err = h("p", { class: "error", role: "alert" });
-  async function get() {
-    try { await window.__TAURI__.core.invoke("update_open", { url: update.url }); }
-    catch (e) { err.textContent = String(e); }
+  const err = h("p", { class: "error", role: "alert" }, upd.error);
+  const say = (t) => { upd.error = t; err.textContent = t; };
+  async function page() {
+    try { await updateInvoke("update_open", { url: update.url }); }
+    catch (e) { say(String(e)); }
   }
-  return panel(`Version ${update.version} is ready`,
-    h("p", { class: "muted" }, "Download the installer from the release page. Before you run it, press \"Allow an update\" in Settings, Uninstall or update."),
+  const title = h("h3", {}, "Update available");
+  const intro = h("p", { class: "muted" },
+    `block it. ${update.version} is out (this PC has ${update.current}). ` +
+    "Update downloads it from block it.'s page on GitHub (github.com/cashroy/blockit) and checks it. " +
+    "Then your password allows the update (the same as \"Allow an update\"), and Windows asks for an administrator's OK. Your settings and stats stay.");
+  if (!update.can_install) {
+    return h("section", { class: "panel update-banner" }, title, intro, err,
+      h("div", { class: "btn-row" },
+        h("button", { class: "btn primary", type: "button", onclick: page }, "Open the release page"),
+        h("button", { class: "btn ghost", type: "button", onclick: () => go("uninstall") }, "Allow an update")));
+  }
+  const pw = h("input", { type: "password", autocomplete: "off" });
+  async function install() {
+    if (!pw.value) return say("Type your password to allow the update.");
+    btn.disabled = true;
+    const r = await approveUninstall({ with: "password", password: pw.value });
+    pw.value = "";
+    if (isErr(r)) {
+      btn.disabled = false;
+      if (r.code === "internal") return handleError(r);
+      return say(r.message);
+    }
+    say("");
+    try { await updateInvoke("update_install"); }
+    catch (e) {
+      btn.disabled = false;
+      say(String(e));
+      if (String(e).includes("Press Update")) { upd.step = "idle"; render(); }
+    }
+  }
+  const ready = upd.step === "ready";
+  const busy = upd.step === "downloading";
+  const btn = h("button", { class: "btn primary", type: "button", disabled: busy, onclick: ready ? install : updateDownload },
+    ready ? "Install the update" : busy ? `Downloading…` : "Update");
+  return h("section", { class: "panel update-banner" }, title, intro,
+    ready ? h("label", { class: "field" }, h("span", {}, "Downloaded and checked. Type your password to install it"), pw) : null,
+    busy ? h("progress", { class: "update-progress", max: 100, value: upd.pct }) : null,
     err,
     h("div", { class: "btn-row" },
-      h("button", { class: "btn primary", type: "button", onclick: get }, "Get the update"),
-      h("button", { class: "btn ghost", type: "button", onclick: () => go("uninstall") }, "Allow an update")));
+      btn,
+      h("button", { class: "btn ghost", type: "button", onclick: page }, "What's new")));
 }
 
 async function refreshStatus(rerenderHome) {
@@ -1217,7 +1280,7 @@ function storagePanels(items, load) {
   } }, "Show saved frames");
   return h("div", { class: "stack" },
     panel(`${fmtSize(total)} in all`, ...rows,
-      h("p", { class: "hint" }, "block it. doesn't download updates itself, so there are no installer leftovers. Uninstalling deletes all of this, unless you tick “Keep my stats”.")),
+      h("p", { class: "hint" }, "An installer downloaded by Update is deleted the next time the app opens. Uninstalling deletes all of this, unless you tick “Keep my stats”.")),
     panel("Developer mode frames",
       h("p", { class: "muted" }, "Frames are blurred until you tap them. A strong block keeps only its numbers, never the picture."),
       h("div", {}, showFrames), frames));

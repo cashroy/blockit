@@ -317,7 +317,9 @@ dependencies = [
 name = "blockit-tray"
 version = "0.1.9"
 dependencies = [
+ "blockit-cloud",
  "blockit-core",
+ "serde_json",
  "windows",
 ]
 

@@ -179,6 +179,67 @@ impl WinHttp {
     }
 }
 
+impl WinHttp {
+    /// S21: a GET streamed to `sink` in chunks (for installers, too big for
+    /// [`Http::send`]'s in-memory body), at most `max` bytes. Redirects are
+    /// followed (never HTTPS → HTTP). Returns the status and the final URL
+    /// after redirects; on a non-200 status nothing is read.
+    pub fn download(
+        &self,
+        url: &str,
+        max: u64,
+        sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<(u16, String), NetError> {
+        let (_conn, req) = self.open(Method::Get.as_str(), url)?;
+        let status = Self::exchange(&req, &[], None)?;
+        let final_url = Self::final_url(&req).unwrap_or_default();
+        if status != 200 {
+            return Ok((status, final_url));
+        }
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut total = 0u64;
+        loop {
+            let mut read = 0u32;
+            // SAFETY: `buf` is writable for its length.
+            unsafe {
+                WinHttpReadData(req.0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut read)
+                    .map_err(|e| NetError::Offline(format!("read: {e}")))?;
+            }
+            if read == 0 {
+                break;
+            }
+            total += read as u64;
+            if total > max {
+                return Err(NetError::Bad("download larger than expected".into()));
+            }
+            sink(&buf[..read as usize]).map_err(NetError::Bad)?;
+        }
+        Ok((status, final_url))
+    }
+
+    fn final_url(req: &Handle) -> Option<String> {
+        let mut len = 0u32;
+        // SAFETY: a size query (no buffer) on a valid request handle.
+        let _ = unsafe { WinHttpQueryOption(req.0, WINHTTP_OPTION_URL, None, &mut len) };
+        if len == 0 || len > 64 * 1024 {
+            return None;
+        }
+        let mut wide = vec![0u16; (len as usize).div_ceil(2)];
+        // SAFETY: `wide` holds `len` bytes.
+        unsafe {
+            WinHttpQueryOption(
+                req.0,
+                WINHTTP_OPTION_URL,
+                Some(wide.as_mut_ptr().cast()),
+                &mut len,
+            )
+            .ok()?;
+        }
+        let n = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
+        Some(String::from_utf16_lossy(&wide[..n]))
+    }
+}
+
 impl Http for WinHttp {
     fn send(&self, r: &Request) -> Result<Response, NetError> {
         let (_conn, req) = self.open(r.method.as_str(), &r.url)?;
@@ -202,13 +263,8 @@ impl Http for WinHttp {
             let mut read = 0u32;
             // SAFETY: the buffer has `avail` bytes free at `start`.
             unsafe {
-                WinHttpReadData(
-                    req.0,
-                    body[start..].as_mut_ptr().cast(),
-                    avail,
-                    &mut read,
-                )
-                .map_err(|e| NetError::Offline(format!("read: {e}")))?;
+                WinHttpReadData(req.0, body[start..].as_mut_ptr().cast(), avail, &mut read)
+                    .map_err(|e| NetError::Offline(format!("read: {e}")))?;
             }
             body.truncate(start + read as usize);
             if read == 0 {

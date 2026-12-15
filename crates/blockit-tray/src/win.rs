@@ -18,8 +18,9 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_SYSTEM_AWARE, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
-    NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_INFO, NIIF_RESPECT_QUIET_TIME,
+    NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
@@ -47,6 +48,12 @@ const ID_OPEN: usize = 10;
 const ID_PAUSE: usize = 11;
 const ID_STRUGGLING: usize = 12;
 const ID_QUIT: usize = 13;
+const ID_UPDATE: usize = 14;
+
+/// S21: the update checker found a newer release (show the notice).
+const WM_UPDATE: u32 = WM_APP + 3;
+/// shellapi.h: the notice was clicked.
+const NIN_BALLOONUSERCLICK: u32 = 0x405;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum View {
@@ -91,6 +98,8 @@ static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static WAKE: OnceLock<Mutex<Sender<()>>> = OnceLock::new();
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
 static ICONS: OnceLock<Icons> = OnceLock::new();
+/// S21: a newer release than this build (menu item + notice).
+static NEW_VERSION: Mutex<Option<String>> = Mutex::new(None);
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -155,6 +164,7 @@ pub fn run() {
         let (tx, rx) = channel();
         let _ = WAKE.set(Mutex::new(tx));
         std::thread::spawn(move || worker(rx));
+        std::thread::spawn(update_loop);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -335,13 +345,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let x = (wp.0 & 0xffff) as i16 as i32;
                 let y = ((wp.0 >> 16) & 0xffff) as i16 as i32;
                 show_menu(hwnd, x, y);
-            } else if event == NIN_SELECT || event == NIN_KEYSELECT {
+            } else if event == NIN_SELECT || event == NIN_KEYSELECT || event == NIN_BALLOONUSERCLICK
+            {
                 open_app(None);
             }
             LRESULT(0)
         }
         WM_STATUS => {
             update_icon(hwnd);
+            LRESULT(0)
+        }
+        WM_UPDATE => {
+            show_update_notice(hwnd);
             LRESULT(0)
         }
         WM_CLOSE => {
@@ -386,6 +401,9 @@ fn show_menu(hwnd: HWND, x: i32, y: i32) {
         item(MF_STRING | MF_DISABLED | MF_GRAYED, 0, &v.line());
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         item(MF_STRING, ID_OPEN, "Open block it.");
+        if let Some(v) = new_version() {
+            item(MF_STRING, ID_UPDATE, &format!("Update to {v}…"));
+        }
         // Resume stays (it protects); Pause can be phone-only (S17c).
         if paused || !PHONE_PAUSE.load(Ordering::Relaxed) {
             item(
@@ -413,7 +431,7 @@ fn show_menu(hwnd: HWND, x: i32, y: i32) {
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
         match cmd {
-            ID_OPEN => open_app(None),
+            ID_OPEN | ID_UPDATE => open_app(None),
             ID_PAUSE => open_app(Some("--pause")),
             ID_STRUGGLING => open_app(Some("--struggling")),
             ID_QUIT => {
@@ -585,5 +603,125 @@ fn worker(wake: Receiver<()>) {
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
+    }
+}
+
+// ---- S21: update check -----------------------------------------------------
+
+/// First check a few minutes after sign-in (never slows the start), then at
+/// most once a day. One small GET to GitHub's public API: no personal data.
+const UPDATE_FIRST: Duration = Duration::from_secs(3 * 60);
+const UPDATE_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
+const UPDATE_RECHECK: Duration = Duration::from_secs(60 * 60);
+
+fn update_state_path() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    Some(
+        PathBuf::from(base)
+            .join("blockit")
+            .join("update-check.json"),
+    )
+}
+
+fn read_update_state() -> serde_json::Value {
+    update_state_path()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+fn write_update_state(v: &serde_json::Value) {
+    if let Some(p) = update_state_path() {
+        if let Some(d) = p.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(p, v.to_string());
+    }
+}
+
+fn set_new_version(v: Option<String>) {
+    *NEW_VERSION.lock().unwrap_or_else(|p| p.into_inner()) = v;
+}
+
+fn new_version() -> Option<String> {
+    NEW_VERSION
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+}
+
+fn update_loop() {
+    use blockit_cloud::update::{Platform, check, is_newer};
+    let current = blockit_core::VERSION;
+    // A release seen yesterday still shows in the menu after a restart.
+    let st = read_update_state();
+    if let Some(l) = st["latest"].as_str()
+        && is_newer(l, current)
+    {
+        set_new_version(Some(l.to_string()));
+    }
+    std::thread::sleep(UPDATE_FIRST);
+    loop {
+        let mut st = read_update_state();
+        let last = st["checked_ms"].as_i64().unwrap_or(0);
+        let now = now_ms();
+        if now - last >= UPDATE_EVERY_MS || now < last {
+            let http = blockit_cloud::winhttp::WinHttp::with_timeout(8000).ok();
+            // Offline or rate limited: try again in an hour.
+            if let Some(Ok(found)) = http.map(|h| check(&h, current, Platform::Windows)) {
+                st["checked_ms"] = now.into();
+                st["latest"] = found
+                    .as_ref()
+                    .map_or(serde_json::Value::Null, |r| r.version.clone().into());
+                let fresh = found
+                    .as_ref()
+                    .filter(|r| st["notified"].as_str() != Some(r.version.as_str()))
+                    .map(|r| r.version.clone());
+                set_new_version(found.map(|r| r.version));
+                if let Some(v) = fresh {
+                    st["notified"] = v.into();
+                    let hwnd = HWND(WINDOW.load(Ordering::Relaxed) as *mut _);
+                    // SAFETY: plain post to our window.
+                    unsafe {
+                        let _ = PostMessageW(Some(hwnd), WM_UPDATE, WPARAM(0), LPARAM(0));
+                    }
+                }
+                write_update_state(&st);
+            }
+        }
+        std::thread::sleep(UPDATE_RECHECK);
+    }
+}
+
+/// One Windows notification per new release (Focus Assist is respected).
+fn show_update_notice(hwnd: HWND) {
+    let Some(v) = new_version() else {
+        return;
+    };
+    let mut nid = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: ICON_ID,
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_INFO | NIIF_RESPECT_QUIET_TIME,
+        ..Default::default()
+    };
+    let title = "Update available";
+    let text = format!(
+        "block it. {v} is ready. Open block it. and press Update (it asks for the password)."
+    );
+    for (d, s) in nid
+        .szInfoTitle
+        .iter_mut()
+        .zip(title.encode_utf16().take(63))
+    {
+        *d = s;
+    }
+    for (d, s) in nid.szInfo.iter_mut().zip(text.encode_utf16().take(255)) {
+        *d = s;
+    }
+    // SAFETY: `nid` is fully set up for our icon.
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
     }
 }

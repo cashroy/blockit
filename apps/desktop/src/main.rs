@@ -136,7 +136,11 @@ fn run_uninstaller(app: tauri::AppHandle, keep_stats: Option<bool>) -> Result<()
     // the install folder): msiexec holding it open left it behind, empty.
     let dir = HSTRING::from(system32.as_os_str());
     // S16d: "Keep my stats" keeps stats.json and recall.json (msica).
-    let keep = if keep_stats == Some(true) { " KEEPSTATS=1" } else { "" };
+    let keep = if keep_stats == Some(true) {
+        " KEEPSTATS=1"
+    } else {
+        ""
+    };
     let params = HSTRING::from(format!("/x {code} /passive /norestart{keep}"));
     let verb = HSTRING::from("runas");
     let mut info = SHELLEXECUTEINFOW {
@@ -172,6 +176,8 @@ fn main() {
     // S16d: the Storage page asked to clear the window's cache (in use
     // while the window was open).
     storage::clear_pending();
+    // S21: an installer downloaded by an earlier Update.
+    update::clear_leftovers();
     // S17: opening the app undoes the tray's "Quit" and brings it back.
     if !launched_for_uninstall()
         && let Some(dir) = std::env::current_exe()
@@ -203,6 +209,9 @@ fn main() {
             storage::local_storage,
             storage::clear_local_store,
             update::update_check,
+            update::update_download,
+            update::update_progress,
+            update::update_install,
             update::update_open
         ])
         .run(tauri::generate_context!());

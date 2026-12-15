@@ -261,3 +261,7 @@ h4 { margin: 6px 0 0; font-size: 15px; font-weight: 800; letter-spacing: .02em; 
 .devthumb.none { display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--soft); cursor: default; }
 .keep { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; color: var(--soft); line-height: 1.45; cursor: pointer; }
 .keep input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--red); }
+
+/* S21: Update available banner (Home) */
+.update-banner { border-color: var(--red); border-width: 2px; }
+.update-progress { width: 100%; height: 10px; accent-color: var(--red); }

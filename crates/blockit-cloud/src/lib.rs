@@ -13,6 +13,7 @@ pub mod http;
 pub mod keys;
 pub mod realtime;
 pub mod report;
+pub mod update;
 #[cfg(windows)]
 pub mod winhttp;
 
