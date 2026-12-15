@@ -437,7 +437,7 @@ fn main() {
     };
     if !mac::overlay::accessibility_trusted() {
         eprintln!(
-            "blockit-agent: no Accessibility permission: titles and addresses can't be read (System Settings > Privacy & Security > Accessibility, called "Device Control and Data Access" on newer macOS)"
+            "blockit-agent: no Accessibility permission: titles and addresses can't be read (System Settings > Privacy & Security > Accessibility, called Device Control and Data Access on newer macOS)"
         );
     }
     eprintln!(
