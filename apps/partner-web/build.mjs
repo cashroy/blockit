@@ -75,6 +75,31 @@ await build({
   writeFileSync(path.join(dist, 'pack', 'quotes.json'), JSON.stringify(pack.map((q) => [packKey(q.text), q.text, q.author])));
 }
 
+// ------------------------------------------------- versions (S21)
+// The newest release per platform, for the dashboard's "Needs updating".
+// Read from GitHub's public releases list here, at build time, so the
+// dashboard never calls GitHub. Rebuild and deploy after each release.
+// Offline: the last deployed file is kept if it can be read, else nulls.
+{
+  const { newestByPlatform } = await import(pathToFileURL(path.join(here, 'src', 'versions.js')).href);
+  let versions = null;
+  try {
+    const r = await fetch('https://api.github.com/repos/cashroy/blockit/releases?per_page=30', {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'blockit-site-build' },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    versions = newestByPlatform(await r.json());
+  } catch (e) {
+    try {
+      const r = await fetch(new URL('/versions.json', SITE.siteUrl), { signal: AbortSignal.timeout(10_000) });
+      versions = r.ok ? await r.json() : null;
+    } catch { /* offline */ }
+    console.warn(`versions.json: GitHub not reachable (${e.message}); ${versions ? 'kept the live file' : 'no versions'}`);
+  }
+  writeFileSync(path.join(dist, 'versions.json'), JSON.stringify(versions ?? { windows: null, chromeos: null, macos: null }));
+}
+
 // ------------------------------------------------------------- icons
 // Placeholder until the owner supplies the icon: the red dot.
 function png(size, { pad = 0.18 } = {}) {
@@ -187,6 +212,9 @@ writeFileSync(path.join(dist, '_headers'), `/*
   Strict-Transport-Security: max-age=31536000
 
 /sw.js
+  Cache-Control: no-cache
+
+/versions.json
   Cache-Control: no-cache
 
 /app/*

@@ -289,3 +289,8 @@ button.link:active, .device-link:active, .person-head:active, a.panel:active { o
 .dl > .btn { align-self: flex-start; }
 .dl-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
 .dl[hidden], .dl-picker[hidden] { display: none; }
+
+/* S21: "Needs updating" on device cards */
+.update-note { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.update-note p { margin: 0; }
+.update-note a { font-weight: 800; color: var(--red); }

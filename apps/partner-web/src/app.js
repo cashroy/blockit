@@ -8,6 +8,7 @@ import { describe, deviceStatus, pauseState, timeAgo } from './events.js';
 import { formatRef, versePicker } from './verses.js';
 import { loadPack, searchPack } from './pack.js';
 import { signinGuard } from './guard.js';
+import { loadVersions, needsUpdate } from './versions.js';
 import { redirectIfOldAddress } from './redirect.js';
 import { codeFromText, pairLink, qrSvg } from './qr.js';
 import { canScan, scanQr } from './scan.js';
@@ -414,9 +415,9 @@ async function homePage() {
   else loading();
   let fresh;
   try {
-    const [people, notes] = await Promise.all([api.myPeople(session.user.id), api.notices()]);
+    const [people, notes, versions] = await Promise.all([api.myPeople(session.user.id), api.notices(), loadVersions()]);
     const latest = await api.latestEvents(people.flatMap((x) => x.pairs.map((p) => p.device_id)));
-    fresh = { people, notes, latest };
+    fresh = { people, notes, latest, versions };
   } catch (e) {
     if (cached) return toast(friendly(e), 'alert');
     return page(h('p', { class: 'note alert' }, friendly(e)), h('button', { class: 'btn', onclick: route }, 'Try again'));
@@ -427,7 +428,7 @@ async function homePage() {
   if (!cached || JSON.stringify(cached) !== text) drawHome(fresh);
 }
 
-function drawHome({ people, notes, latest }) {
+function drawHome({ people, notes, latest, versions }) {
   const cards = people.map((person) => {
     const w = wording(person.pairs[0].device.mode);
     return h('div', { class: 'panel person' },
@@ -441,6 +442,7 @@ function drawHome({ people, notes, latest }) {
         return h('li', {},
           h('a', { href: `#/d/${d.id}`, class: 'device-link' }, h('strong', {}, d.name),
             alert ? h('span', { class: 'alert-line' }, ` ${describe(alert).text} · ${timeAgo(Date.now() - new Date(alert.occurred_at))}`) : null),
+          updateTag(d, versions),
           h('span', { class: `tag ${st.online ? 'ok' : ''}` }, st.text));
       })));
   });
@@ -588,12 +590,12 @@ async function devicePage(id) {
 
   const refresh = async () => {
     try {
-      const [ev, req, cmds, sums] = await Promise.all([
+      const [ev, req, cmds, sums, versions] = await Promise.all([
         api.events(id), api.unblockRequests(id), api.myCommands(id),
-        api.weeklySummaries(id).catch(() => []),
+        api.weeklySummaries(id).catch(() => []), loadVersions(),
       ]);
       const fresh = (await api.myDevices(session.user.id)).find((p) => p.device_id === id)?.device ?? d;
-      renderStatus(sections.status, fresh, ev, w);
+      renderStatus(sections.status, fresh, ev, w, versions);
       renderRequests(sections.requests, req, w, refresh);
       renderCommands(sections.commands, cmds);
       renderSummaries(sections.summary, sums, w);
@@ -621,14 +623,20 @@ function section(title, ...kids) {
   return h('section', { class: 'panel' }, h('h3', {}, title), ...kids);
 }
 
-function renderStatus(el, d, ev, w) {
+function renderStatus(el, d, ev, w, versions) {
   const st = deviceStatus(d);
   const paused = pauseState(ev);
+  const upd = needsUpdate(d, versions);
   el.replaceChildren(section('Status',
     h('div', { class: 'row wrap-gap' },
       h('span', { class: `tag ${st.online ? 'ok' : ''}` }, st.text),
       paused ? h('span', { class: 'tag warn' }, 'Paused') : h('span', { class: 'tag' }, 'Protecting'),
-      d.app_version ? h('span', { class: 'tag' }, `v${d.app_version}`) : null),
+      d.app_version ? h('span', { class: 'tag' }, `v${d.app_version}`) : null,
+      upd ? h('span', { class: 'tag warn' }, 'Needs updating') : null),
+    upd ? h('div', { class: 'note update-note' },
+      h('p', {}, h('strong', {}, `block it. ${upd.version} is out.`), ` This device has v${d.app_version}. Updates bring fixes and better blocking.`),
+      h('p', { class: 'small' }, upd.steps),
+      h('a', { href: upd.url, target: '_blank', rel: 'noopener' }, "What's new")) : null,
     !st.online && d.last_seen_at ? h('p', { class: 'muted small' },
       `Commands wait until ${w.them}'s PC is back online.`) : null));
 }
@@ -870,9 +878,10 @@ async function renderDevicePartners(el, pair, w) {
 // S15b: a person: their devices, quotes, verse picks, built-in pack choice.
 async function personPage(id) {
   loading();
-  let person;
+  let person, versions;
   try {
-    person = (await api.myPeople(session.user.id)).find((x) => x.id === id);
+    [person, versions] = await Promise.all([
+      api.myPeople(session.user.id).then((all) => all.find((x) => x.id === id)), loadVersions()]);
   } catch (e) {
     return page(h('p', { class: 'note alert' }, friendly(e)));
   }
@@ -896,6 +905,7 @@ async function personPage(id) {
       const st = deviceStatus(p.device);
       const link = h('a', { href: `#/d/${p.device_id}`, class: 'device-link' }, h('strong', {}, p.device.name));
       return h('li', {}, link, renameButton(p.device.name, link, async (n) => { await api.setDeviceName(p.device_id, n); p.device.name = n; }),
+        updateTag(p.device, versions),
         h('span', { class: `tag ${st.online ? 'ok' : ''}` }, st.text));
     })),
     h('p', { class: 'muted small' }, 'To add another PC of theirs, tap "Add a device" on the People page and pick them.')));
@@ -1572,3 +1582,9 @@ async function boot() {
 }
 
 boot();
+
+// S21: a device whose block it. is older than the newest release.
+function updateTag(d, versions) {
+  const upd = needsUpdate(d, versions);
+  return upd ? h('span', { class: 'tag warn', title: `${upd.version} is out; this device has v${d.app_version}` }, 'Needs updating') : null;
+}
