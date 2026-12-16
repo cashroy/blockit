@@ -265,7 +265,23 @@ pub fn start(opts: Options, strictness: Strictness) -> Result<PixelThread, Strin
     }
 }
 
+/// Set once this run has shown the Screen Recording prompt.
+static ASKED_ACCESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A capture stream, only once Screen Recording is allowed. Without it,
+/// every ScreenCaptureKit call shows the system prompt again, and the
+/// 2 s retry turned that into a flood (installed agent, a new ad-hoc
+/// signature after each update). So: ask once per run, then check
+/// quietly (`CGPreflightScreenCaptureAccess` never prompts).
 fn new_scanner() -> Result<Scanner<SckCapture>, PlatformError> {
+    if !blockit_capture::mac::screen_access() {
+        if !ASKED_ACCESS.swap(true, Ordering::Relaxed) {
+            blockit_capture::mac::request_screen_access();
+        }
+        return Err(PlatformError::AccessDenied(
+            "Screen Recording permission not granted".into(),
+        ));
+    }
     Scanner::new(
         SckCapture::new(SckOptions {
             max_width: THUMB_MAX_W,
@@ -617,7 +633,13 @@ impl<'a> Scan<'a> {
                         if !std::mem::replace(&mut capture_failing, true) {
                             eprintln!("blockit-agent: capture: {e}; retrying");
                         }
-                        std::thread::sleep(Duration::from_secs(2));
+                        // Waiting for the user to allow it: check slowly.
+                        let wait = if matches!(e, PlatformError::AccessDenied(_)) {
+                            10
+                        } else {
+                            2
+                        };
+                        std::thread::sleep(Duration::from_secs(wait));
                     }
                 }
                 continue;
