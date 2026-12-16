@@ -57,7 +57,12 @@ const DETECTOR_IDLE: Duration = Duration::from_secs(60);
 const HEAVY_YIELD: Duration = Duration::from_secs(5);
 const MOTION_FRACTION: f32 = 0.25;
 const MOTION_STREAK: u32 = 2;
-pub const MOTION_MAX_WAIT: Duration = Duration::from_millis(2000);
+pub const MOTION_MAX_WAIT: Duration = Duration::from_millis(1000);
+/// A weak (unconfirmed) verdict needs a second vote. A page that stops
+/// moving makes no new frames, so look again this soon (once per weak
+/// verdict: a clean second look ends it).
+const WEAK_RECHECK: Duration = Duration::from_millis(400);
+const WEAK_TRIES: u8 = 2;
 const GAME_TICK: Duration = Duration::from_millis(250);
 const GAME_FIRST_CHECK: Duration = Duration::from_secs(3);
 pub const OCR_SETTLE: Duration = Duration::from_millis(1000);
@@ -491,6 +496,11 @@ struct Scan<'a> {
     /// Our app is in the capture filter's exclude list.
     excluded: bool,
     throttle: u32,
+    /// When to rescan after a weak verdict ([`WEAK_RECHECK`]).
+    weak_recheck: Option<Instant>,
+    /// Rechecks in a row; capped so a lasting borderline picture costs
+    /// at most [`WEAK_TRIES`] extra scans.
+    weak_tries: u8,
     cpu_at: (Instant, Duration),
     cores: f64,
 }
@@ -518,6 +528,8 @@ impl<'a> Scan<'a> {
             blur: BlurList::builtin(),
             excluded: false,
             throttle: 0,
+            weak_recheck: None,
+            weak_tries: 0,
             cpu_at: (now, thread_cpu()),
             cores: std::thread::available_parallelism().map_or(4, |n| n.get()) as f64,
         }
@@ -644,7 +656,12 @@ impl<'a> Scan<'a> {
                 }
                 continue;
             };
+            let weak_due = self.weak_recheck.is_some_and(|t| t0 >= t);
+            if weak_due {
+                self.weak_recheck = None;
+            }
             if self.shared.reset.swap(false, Ordering::Relaxed)
+                || weak_due
                 || (self.shared.rescan.load(Ordering::Relaxed)
                     && last_rescan.elapsed() >= RESCAN_EVERY)
             {
@@ -796,6 +813,16 @@ impl<'a> Scan<'a> {
         }
         if classified {
             self.shared.stats.classified.fetch_add(1, Ordering::Relaxed);
+        }
+        if !scans.is_empty() {
+            if scans.iter().any(|(s, _)| s.verdict() == CropVerdict::Weak) {
+                if self.weak_tries < WEAK_TRIES && self.weak_recheck.is_none() {
+                    self.weak_tries += 1;
+                    self.weak_recheck = Some(now + WEAK_RECHECK);
+                }
+            } else {
+                self.weak_tries = 0;
+            }
         }
         for (s, map) in &scans {
             self.observe(s, *map, t, &mut obs);
