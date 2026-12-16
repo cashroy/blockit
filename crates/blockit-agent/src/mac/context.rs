@@ -236,7 +236,7 @@ fn covers_display(r: Rect) -> bool {
 
 /// The executable's file name (`Google Chrome`, `Safari`, `firefox`): what
 /// app rules and [`is_browser`] match on.
-fn exe_name(app: &objc2_app_kit::NSRunningApplication) -> String {
+pub(crate) fn exe_name(app: &objc2_app_kit::NSRunningApplication) -> String {
     app.executableURL()
         .and_then(|u| u.lastPathComponent())
         .map(|s| s.to_string())

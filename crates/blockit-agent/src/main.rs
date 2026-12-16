@@ -50,7 +50,10 @@
 //! (ScreenCaptureKit), --ocr-file / --ocr-bench (Vision's fast recogniser,
 //! the default for the budget; --accurate = the accurate one) and --demo (AppKit overlay).
 //! S19: with no dev flag it runs the agent ([`mac::watcher`]); `--managed`
-//! when launchd starts it, `--config FILE` standalone, `--version`.
+//! when launchd starts it, `--config FILE` standalone, `--version`. Pixel
+//! scanning ([`mac::pixels`]) takes the same flags as on Windows
+//! (`--no-pixels`, `--pixels`, `--fp32`, `--eager-detector`, `--no-ocr`;
+//! no `--gpu`: CPU only on the Mac for now).
 
 // The mac build has only the dev modes so far (S19 wires the agent loop).
 #![cfg_attr(target_os = "macos", allow(dead_code))]
@@ -462,11 +465,38 @@ fn main() {
     let ctx = mac::context::MacContext::new();
     let checker = blockit_detect::ContextChecker::builtin();
     let mut agent = agent::Agent::new(ctx, checker, config, mac::usage::local_clock);
+    // Pixel scanning (classifier + Vision OCR), as on Windows:
+    // `performance.pixel_scan: false` or `--no-pixels` turns it off,
+    // `--pixels` forces it on for testing.
+    let pixels_on = flag("--pixels").is_some()
+        || (agent.config().performance.pixel_scan && flag("--no-pixels").is_none());
+    let px = if pixels_on {
+        let opts = mac::pixels::Options {
+            int8: flag("--fp32").is_none(),
+            eager_detector: flag("--eager-detector").is_some(),
+            ocr: agent.config().performance.ocr && flag("--no-ocr").is_none(),
+        };
+        match mac::pixels::start(opts, agent.strictness()) {
+            Ok(p) => {
+                p.shared
+                    .verbose
+                    .store(verbose, std::sync::atomic::Ordering::Relaxed);
+                Some(p)
+            }
+            Err(e) => {
+                // Context checks still protect; say why pixels are off.
+                eprintln!("blockit-agent: pixel scan off: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let svc = mac::watcher::Service {
         link: link.as_ref(),
         managed,
     };
-    mac::watcher::run(&mut agent, &mut overlay, svc, verbose);
+    mac::watcher::run(&mut agent, &mut overlay, svc, px.as_ref(), verbose);
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]

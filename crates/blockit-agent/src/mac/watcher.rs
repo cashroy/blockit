@@ -7,13 +7,14 @@
 //! (title and URL changes inside an app, pause expiry). Service messages,
 //! overlay events and usage reports ride the same loop.
 //!
-//! Screen scanning (SCK + classifier + Vision OCR) joins this loop as a
-//! scan thread; until then the agent protects by title, URL and the
-//! window's accessibility text (see `docs/ROADMAP.md` "Still open").
+//! Screen scanning runs on its own thread ([`crate::mac::pixels`]); its
+//! observations are drained here every turn of the loop, and the loop
+//! tells it the strictness, what to re-read, and the game/battery modes.
 
 use crate::agent::{self, Agent, POLL, Transition};
 use crate::mac::link::Link;
 use crate::mac::overlay::{MacOverlay, front_pid};
+use crate::mac::pixels::{PixelThread, ScanMsg};
 use crate::mac::usage::Usage;
 use blockit_core::event::{Action, BlockEvent, Category};
 use blockit_core::ipc::{AGENT_EXIT_RESTART, AGENT_EXIT_SHUTDOWN, AgentToService, ServiceToAgent};
@@ -23,6 +24,7 @@ use std::time::{Duration, Instant};
 /// How often to look for a new front app.
 const FRONT_EVERY: Duration = Duration::from_millis(150);
 const USAGE_EVERY: Duration = Duration::from_secs(60);
+const BATTERY_EVERY: Duration = Duration::from_secs(30);
 
 /// The service side, if any (standalone runs have none).
 #[derive(Debug, Clone, Copy)]
@@ -44,14 +46,19 @@ pub fn run<C: ContextSource>(
     agent: &mut Agent<C>,
     overlay: &mut MacOverlay,
     svc: Service<'_>,
+    px: Option<&PixelThread>,
     verbose: bool,
 ) -> ! {
     let mut usage = Usage::new();
     let mut last_usage = Instant::now();
     let mut last_poll = Instant::now();
+    let mut modes = Modes::default();
     let mut front = front_pid();
     let t = agent.on_change();
     handle(agent, overlay, t, svc);
+    if let Some(px) = px {
+        update_modes(agent, overlay, px, &mut modes);
+    }
     loop {
         overlay.wait(FRONT_EVERY);
         let now_front = front_pid();
@@ -68,6 +75,12 @@ pub fn run<C: ContextSource>(
                 eprintln!("blockit-agent: overlay: {e}");
             }
             wrong_tick(agent, overlay, svc);
+            if let Some(px) = px {
+                update_modes(agent, overlay, px, &mut modes);
+            }
+        }
+        if let Some(px) = px {
+            pixels(agent, overlay, px, svc);
         }
         drain(agent, overlay, svc);
         service_msgs(agent, overlay, svc);
@@ -85,6 +98,22 @@ pub fn run<C: ContextSource>(
                     u.cpu_percent,
                     u.rss_mb
                 );
+                if let Some(px) = px {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    let st = &px.shared.stats;
+                    // Counts only: never text or pixels.
+                    eprintln!(
+                        "[scan] classified {} deferred (motion) {} game checks {} ocr passes {} regions {} throttle {} game {} battery {}",
+                        st.classified.load(Relaxed),
+                        st.deferred.load(Relaxed),
+                        st.game_checks.load(Relaxed),
+                        st.ocr_passes.load(Relaxed),
+                        st.ocr_regions.load(Relaxed),
+                        st.throttle.load(Relaxed),
+                        px.shared.game().is_some(),
+                        px.shared.battery.load(Relaxed),
+                    );
+                }
             }
         }
     }
@@ -109,7 +138,9 @@ fn handle<C: ContextSource>(
             crate::log_event(&OverlayEvent::Closed(*window));
         }
         if agent.config().improve.share {
-            svc.send(AgentToService::Improve(improve_sample(agent, app, *hit, false)));
+            svc.send(AgentToService::Improve(improve_sample(
+                agent, app, *hit, false,
+            )));
         }
         svc.send(AgentToService::Blocked(BlockEvent {
             at_ms: crate::now_ms() as i64,
@@ -236,7 +267,9 @@ fn this_is_wrong<C: ContextSource>(agent: &mut Agent<C>, w: WindowId, svc: Servi
     if let Some(hit) = reason
         && agent.config().improve.share
     {
-        svc.send(AgentToService::Improve(improve_sample(agent, &app, hit, true)));
+        svc.send(AgentToService::Improve(improve_sample(
+            agent, &app, hit, true,
+        )));
     }
     svc.send(AgentToService::FalseBlockReport {
         app: app.clone(),
@@ -283,5 +316,124 @@ fn open_support_screen() {
             "[{}] support screen: no Mac settings app yet",
             crate::now_ms()
         );
+    }
+}
+
+/// Mode state kept by the loop between polls.
+#[derive(Debug)]
+struct Modes {
+    battery_at: Option<Instant>,
+    on_battery: bool,
+    /// (pid, is a game) for the last fullscreen app looked up.
+    game_pid: Option<(u32, bool)>,
+}
+
+impl Default for Modes {
+    fn default() -> Self {
+        Self {
+            battery_at: None,
+            on_battery: false,
+            game_pid: None,
+        }
+    }
+}
+
+/// The executable's full path (game folders are matched on it).
+fn exe_path(pid: u32) -> Option<String> {
+    let app =
+        objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid as i32)?;
+    let url = app.executableURL()?;
+    url.path().map(|p| p.to_string())
+}
+
+/// Game and battery modes from the latest foreground reading, plus what
+/// the scan thread needs to know about our covers.
+fn update_modes<C: ContextSource>(
+    agent: &mut Agent<C>,
+    overlay: &mut MacOverlay,
+    px: &PixelThread,
+    modes: &mut Modes,
+) {
+    use crate::game;
+    use std::sync::atomic::Ordering::Relaxed;
+    let perf = agent.config().performance.clone();
+    let game_win = agent.foreground().and_then(|fg| {
+        // Only look the app up when it could matter (fullscreen).
+        let recognised = fg.fullscreen && {
+            match modes.game_pid {
+                Some((pid, g)) if pid == fg.pid => g,
+                _ => {
+                    let g = exe_path(fg.pid).is_some_and(|p| game::is_game(&p, &[], &perf.games));
+                    modes.game_pid = Some((fg.pid, g));
+                    g
+                }
+            }
+        };
+        game::game_mode(perf.game_mode, fg.fullscreen, &fg.exe, recognised).then_some(fg.window)
+    });
+    for t in agent.set_game(game_win) {
+        crate::log_transition(&t);
+        agent::apply(agent, overlay, &t);
+    }
+    if px.shared.game() != game_win {
+        eprintln!(
+            "[{}] game mode {}",
+            crate::now_ms(),
+            if game_win.is_some() { "on" } else { "off" }
+        );
+    }
+    px.shared.set_game(game_win);
+    if modes
+        .battery_at
+        .is_none_or(|at| at.elapsed() >= BATTERY_EVERY)
+    {
+        modes.battery_at = Some(Instant::now());
+        modes.on_battery = crate::mac::pixels::on_battery();
+    }
+    px.shared.battery.store(
+        game::battery_mode(perf.battery_mode, modes.on_battery),
+        Relaxed,
+    );
+    px.shared
+        .covers_up
+        .store(!agent.covers().is_empty(), Relaxed);
+}
+
+/// Scan observations arrived: let the agent vote, then tell the scan
+/// thread whether to keep rescanning and at which strictness.
+fn pixels<C: ContextSource>(
+    agent: &mut Agent<C>,
+    overlay: &mut MacOverlay,
+    px: &PixelThread,
+    svc: Service<'_>,
+) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut changed = false;
+    while let Ok(msg) = px.rx.try_recv() {
+        let ts = match msg {
+            ScanMsg::Pixels(obs) => agent.on_pixels(&obs, Instant::now()),
+            ScanMsg::Text(obs) => agent.on_ocr(&obs, Instant::now()),
+            ScanMsg::Moved(regions) => agent.on_moved(&regions, Instant::now()).1,
+        };
+        for t in ts {
+            changed = true;
+            handle(agent, overlay, Some(t), svc);
+        }
+    }
+    px.shared.set_strictness(agent.strictness());
+    px.shared.rescan.store(agent.wants_rescan(), Relaxed);
+    if let Ok(mut w) = px.shared.ocr_windows.lock() {
+        w.clear();
+        w.extend(agent.ocr_windows().iter().map(|w| w.0));
+    }
+    if let Ok(mut w) = px.shared.blur_watch.lock() {
+        *w = agent.blur_watch();
+    }
+    px.shared.blur_on.store(agent.has_words(), Relaxed);
+    if changed {
+        px.shared.reset.store(true, Relaxed);
+        px.shared
+            .covers_up
+            .store(!agent.covers().is_empty(), Relaxed);
     }
 }
