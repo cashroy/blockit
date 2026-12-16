@@ -145,6 +145,11 @@ fn trusted(s: &UnixStream) -> bool {
         )
 }
 
+/// A connection to the real service (the menu bar's requests).
+pub(crate) fn connect_service() -> Option<UnixStream> {
+    connect().filter(trusted)
+}
+
 fn connect() -> Option<UnixStream> {
     sock_paths()
         .into_iter()
@@ -188,7 +193,11 @@ fn link_thread(s: &Arc<Shared>) {
                 }
             }
         }
-        std::thread::sleep(if refused > 3 { RECONNECT * 15 } else { RECONNECT });
+        std::thread::sleep(if refused > 3 {
+            RECONNECT * 15
+        } else {
+            RECONNECT
+        });
     }
 }
 

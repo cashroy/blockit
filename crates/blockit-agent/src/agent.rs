@@ -518,6 +518,16 @@ impl<C: ContextSource> Agent<C> {
         }
     }
 
+    /// When the current pause ends (`None` = not paused). The Mac menu bar.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn paused_until(&mut self) -> Option<i64> {
+        if self.paused() {
+            self.paused_until_ms
+        } else {
+            None
+        }
+    }
+
     /// Paused right now. An expired pause is dropped here.
     pub fn paused(&mut self) -> bool {
         let Some(until) = self.paused_until_ms else {

@@ -10,6 +10,7 @@
 
 pub mod context;
 pub mod link;
+pub mod menubar;
 pub mod ocr;
 pub mod overlay;
 pub mod pixels;

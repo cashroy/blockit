@@ -13,6 +13,7 @@
 
 use crate::agent::{self, Agent, POLL, Transition};
 use crate::mac::link::Link;
+use crate::mac::menubar::{self, MenuBar};
 use crate::mac::overlay::{MacOverlay, front_pid};
 use crate::mac::pixels::{PixelThread, ScanMsg};
 use crate::mac::usage::Usage;
@@ -55,6 +56,11 @@ pub fn run<C: ContextSource>(
     let mut last_poll = Instant::now();
     let mut modes = Modes::default();
     let mut front = front_pid();
+    // The menu bar icon (S19b), when there is a service to talk to.
+    let mut bar = svc
+        .link
+        .and_then(|_| objc2::MainThreadMarker::new())
+        .map(MenuBar::new);
     let t = agent.on_change();
     handle(agent, overlay, t, svc);
     if let Some(px) = px {
@@ -84,8 +90,15 @@ pub fn run<C: ContextSource>(
         if let Some(px) = px {
             pixels(agent, overlay, px, svc);
         }
-        drain(agent, overlay);
+        drain(agent, overlay, bar.as_mut());
         service_msgs(agent, overlay, svc);
+        if let Some(b) = &mut bar {
+            b.tick(menubar::State {
+                paused_until_ms: agent.paused_until(),
+                service: svc.link.is_some_and(Link::connected),
+                phone_only: agent.config().protection.phone_pause_only,
+            });
+        }
         if last_usage.elapsed() >= USAGE_EVERY {
             last_usage = Instant::now();
             let u = usage.sample();
@@ -224,12 +237,20 @@ fn service_msgs<C: ContextSource>(
     }
 }
 
-fn drain<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut MacOverlay) {
+fn drain<C: ContextSource>(
+    agent: &mut Agent<C>,
+    overlay: &mut MacOverlay,
+    bar: Option<&mut MenuBar>,
+) {
+    let mut bar = bar;
     for ev in overlay.take_events() {
         crate::log_event(&ev);
         match ev {
             OverlayEvent::WindowGone(w) => agent.forget(w),
-            OverlayEvent::Struggling(_) => open_support_screen(),
+            OverlayEvent::Struggling(_) => match bar.as_deref_mut() {
+                Some(b) => b.struggling(true),
+                None => eprintln!("[{}] support screen: no service to ask", crate::now_ms()),
+            },
             OverlayEvent::Wrong(w) => {
                 // S17c: "Take a breath" first; `wrong_tick` acts after it.
                 if agent.press_wrong(w, Instant::now()) {
@@ -303,21 +324,6 @@ fn improve_sample<C: ContextSource>(
         score: hit.score.is_finite().then_some(hit.score),
         strictness: agent.strictness(),
         wrong,
-    }
-}
-
-/// The settings app's support screen, once there is a Mac settings app.
-fn open_support_screen() {
-    let app = "/Applications/block it.app";
-    if std::path::Path::new(app).exists() {
-        let _ = std::process::Command::new("/usr/bin/open")
-            .args(["-a", app, "--args", "--struggling"])
-            .spawn();
-    } else {
-        eprintln!(
-            "[{}] support screen: no Mac settings app yet",
-            crate::now_ms()
-        );
     }
 }
 

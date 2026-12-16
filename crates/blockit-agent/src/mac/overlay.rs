@@ -44,14 +44,14 @@ use std::time::Duration;
 
 /// Same tint as the Windows overlay (`#fff4f3`).
 const TINT: (f64, f64, f64) = (1.0, 0xf4 as f64 / 255.0, 0xf3 as f64 / 255.0);
-const RED: (f64, f64, f64) = (0xe1 as f64 / 255.0, 0x06 as f64 / 255.0, 0.0);
-const INK: (f64, f64, f64) = (
+pub(crate) const RED: (f64, f64, f64) = (0xe1 as f64 / 255.0, 0x06 as f64 / 255.0, 0.0);
+pub(crate) const INK: (f64, f64, f64) = (
     0x0b as f64 / 255.0,
     0x0b as f64 / 255.0,
     0x0b as f64 / 255.0,
 );
 /// Body text on the card (Windows `soft`).
-const SOFT: (f64, f64, f64) = (
+pub(crate) const SOFT: (f64, f64, f64) = (
     0x3a as f64 / 255.0,
     0x3a as f64 / 255.0,
     0x3a as f64 / 255.0,
@@ -61,7 +61,7 @@ const SOFT: (f64, f64, f64) = (
 /// hide its card. (Set the level after `setFloatingPanel`, which resets it
 /// to `NSFloatingWindowLevel`: that was the S19 "blank white card".)
 pub(crate) const LEVEL: isize = 101; // NSPopUpMenuWindowLevel
-const CARD_LEVEL: isize = LEVEL + 1;
+pub(crate) const CARD_LEVEL: isize = LEVEL + 1;
 const CARD_W: f64 = 420.0;
 const PAD: f64 = 28.0;
 /// Virtual key code for W (ANSI layout position; Cmd+W uses the position).
@@ -72,7 +72,7 @@ const ACT_CLOSE: isize = 0;
 const ACT_WRONG: isize = 1;
 const ACT_STRUGGLING: isize = 2;
 
-fn rgb(c: (f64, f64, f64)) -> Retained<NSColor> {
+pub(crate) fn rgb(c: (f64, f64, f64)) -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(c.0, c.1, c.2, 1.0)
 }
 
@@ -145,6 +145,28 @@ fn window_info(id: WindowId) -> Option<(Rect, i32, bool)> {
         h: num(b, "Height")?,
     };
     Some((r.outer(), pid, onscreen))
+}
+
+/// The "block it." wordmark: ink letters, red dot (as on Windows).
+pub(crate) fn wordmark(size: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
+    let s = NSMutableAttributedString::initWithString(
+        NSMutableAttributedString::alloc(),
+        &NSString::from_str("block it."),
+    );
+    // SAFETY: extern static from AppKit.
+    let font = NSFont::systemFontOfSize_weight(size, unsafe { NSFontWeightBlack });
+    let (ink, red) = (rgb(INK), rgb(RED));
+    // SAFETY: AppKit attribute keys with values of the documented
+    // types (NSFont, NSColor); ranges are inside the 9-char string.
+    unsafe {
+        s.addAttribute_value_range(NSFontAttributeName, &font, NSRange::new(0, 9));
+        s.addAttribute_value_range(NSForegroundColorAttributeName, &ink, NSRange::new(0, 8));
+        s.addAttribute_value_range(NSForegroundColorAttributeName, &red, NSRange::new(8, 1));
+    }
+    let l = NSTextField::labelWithAttributedString(&s, mtm);
+    l.setSelectable(false);
+    l.setDrawsBackground(false);
+    l
 }
 
 /// Height of the main display in points (Quartz ↔ Cocoa flip).
@@ -294,23 +316,7 @@ impl MacOverlay {
 
     /// The "block it." wordmark: ink letters, red dot (as on Windows).
     fn brand(&self) -> Retained<NSTextField> {
-        let s = NSMutableAttributedString::initWithString(
-            NSMutableAttributedString::alloc(),
-            &NSString::from_str("block it."),
-        );
-        let font = NSFont::systemFontOfSize_weight(22.0, unsafe { NSFontWeightBlack });
-        let (ink, red) = (rgb(INK), rgb(RED));
-        // SAFETY: AppKit attribute keys with values of the documented
-        // types (NSFont, NSColor); ranges are inside the 9-char string.
-        unsafe {
-            s.addAttribute_value_range(NSFontAttributeName, &font, NSRange::new(0, 9));
-            s.addAttribute_value_range(NSForegroundColorAttributeName, &ink, NSRange::new(0, 8));
-            s.addAttribute_value_range(NSForegroundColorAttributeName, &red, NSRange::new(8, 1));
-        }
-        let l = NSTextField::labelWithAttributedString(&s, self.mtm);
-        l.setSelectable(false);
-        l.setDrawsBackground(false);
-        l
+        wordmark(22.0, self.mtm)
     }
 
     fn button(&self, title: &str, tag: isize, primary: bool) -> Retained<NSButton> {
