@@ -310,7 +310,7 @@ pub fn windows_z() -> Vec<Win> {
         ) else {
             continue;
         };
-        if layer != 0.0 || pid as i64 == own || num(&d, "kCGWindowAlpha").unwrap_or(1.0) <= 0.0 {
+        if pid as i64 == own || num(&d, "kCGWindowAlpha").unwrap_or(1.0) <= 0.0 {
             continue;
         }
         let Some(b) = d
@@ -330,14 +330,18 @@ pub fn windows_z() -> Vec<Win> {
         if w < 1.0 || h < 1.0 {
             continue;
         }
+        let rect = Rect {
+            x: x.round() as i32,
+            y: y.round() as i32,
+            w: w.round() as u32,
+            h: h.round() as u32,
+        };
+        if !crate::mac::context::is_app_window(layer, rect) {
+            continue;
+        }
         out.push(Win {
             id: WindowId(id as u64),
-            rect: Rect {
-                x: x.round() as i32,
-                y: y.round() as i32,
-                w: w.round() as u32,
-                h: h.round() as u32,
-            },
+            rect,
             pid: pid as i32,
         });
     }

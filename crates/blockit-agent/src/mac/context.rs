@@ -11,9 +11,7 @@
 //! found once (bounded walk) and kept, so a URL read is one AX call.
 
 use blockit_capture::quartz::RectF;
-use blockit_core::platform::{
-    ContextSource, ForegroundInfo, PlatformResult, Rect, WindowId,
-};
+use blockit_core::platform::{ContextSource, ForegroundInfo, PlatformResult, Rect, WindowId};
 use blockit_detect::context::is_browser;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::NSWorkspace;
@@ -102,9 +100,8 @@ fn attr(el: &Cf, name: &str) -> Option<Cf> {
     let mut out: CFTypeRef = std::ptr::null();
     // SAFETY: valid element and key; `out` gets one owned reference on
     // success (AXError 0).
-    let e = unsafe {
-        AXUIElementCopyAttributeValue(el.0, (&*key as *const NSString).cast(), &mut out)
-    };
+    let e =
+        unsafe { AXUIElementCopyAttributeValue(el.0, (&*key as *const NSString).cast(), &mut out) };
     if e != 0 {
         return None;
     }
@@ -128,8 +125,7 @@ fn children(el: &Cf) -> Vec<Cf> {
     (0..n)
         .filter_map(|i| {
             let v = unsafe { CFArrayGetValueAtIndex(arr.0, i) };
-            (!v.is_null() && unsafe { CFGetTypeID(v) } == et)
-                .then(|| Cf(unsafe { CFRetain(v) }))
+            (!v.is_null() && unsafe { CFGetTypeID(v) } == et).then(|| Cf(unsafe { CFRetain(v) }))
         })
         .collect()
 }
@@ -172,7 +168,16 @@ fn url_of(web: &Cf) -> Option<String> {
     v.is(st).then(|| cf_string(v.0))
 }
 
-/// The top normal window of `pid`: (id, bounds in Quartz points).
+/// Is a window at `layer` with bounds `r` an app's window? Normal windows
+/// are layer 0. Some full-screen games (Minecraft via LWJGL, for one) draw
+/// into one display-sized window at a raised level (25) instead; it counts
+/// while it covers a whole display and sits below our covers. The menu
+/// bar, Dock and other system UI at raised levels never cover a display.
+pub(crate) fn is_app_window(layer: f64, r: Rect) -> bool {
+    layer == 0.0 || (layer > 0.0 && layer < crate::mac::overlay::LEVEL as f64 && covers_display(r))
+}
+
+/// The top app window of `pid`: (id, bounds in Quartz points).
 fn top_window(pid: i32) -> Option<(WindowId, Rect)> {
     let arr = CGWindowListCopyWindowInfo(
         CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
@@ -188,9 +193,10 @@ fn top_window(pid: i32) -> Option<(WindowId, Rect)> {
             .map(|n| n.doubleValue())
     };
     arr.iter().find_map(|d| {
-        if num(&d, "kCGWindowOwnerPID")? as i32 != pid || num(&d, "kCGWindowLayer")? != 0.0 {
+        if num(&d, "kCGWindowOwnerPID")? as i32 != pid {
             return None;
         }
+        let layer = num(&d, "kCGWindowLayer")?;
         let id = num(&d, "kCGWindowNumber")? as u64;
         let b = d
             .objectForKey(&NSString::from_str("kCGWindowBounds"))?
@@ -206,12 +212,13 @@ fn top_window(pid: i32) -> Option<(WindowId, Rect)> {
             h: num(b, "Height")?,
         };
         // Tiny helper windows (tooltips, status items) are not "the window".
-        (r.w >= 64.0 && r.h >= 64.0).then(|| (WindowId(id), r.outer()))
+        let r = r.outer();
+        (r.w >= 64 && r.h >= 64 && is_app_window(layer, r)).then_some((WindowId(id), r))
     })
 }
 
 /// Does `r` cover a whole display?
-fn covers_display(r: Rect) -> bool {
+pub(crate) fn covers_display(r: Rect) -> bool {
     let mut ids: [CGDirectDisplayID; 16] = [0; 16];
     let mut n = 0u32;
     // SAFETY: valid buffers of the given size.
@@ -322,7 +329,11 @@ impl MacContext {
             w.window != window || (w.el.is_none() && w.looked.elapsed() >= Duration::from_secs(5))
         });
         if !stale
-            && let Some(u) = self.web.as_ref().and_then(|w| w.el.as_ref()).and_then(url_of)
+            && let Some(u) = self
+                .web
+                .as_ref()
+                .and_then(|w| w.el.as_ref())
+                .and_then(url_of)
         {
             return Some(u);
         }

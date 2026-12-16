@@ -19,6 +19,7 @@ use crate::mac::usage::Usage;
 use blockit_core::event::{Action, BlockEvent, Category};
 use blockit_core::ipc::{AGENT_EXIT_RESTART, AGENT_EXIT_SHUTDOWN, AgentToService, ServiceToAgent};
 use blockit_core::platform::{ContextSource, Overlay, OverlayEvent, WindowId};
+use blockit_detect::context::is_browser;
 use std::time::{Duration, Instant};
 
 /// How often to look for a new front app.
@@ -336,6 +337,58 @@ fn exe_path(pid: u32) -> Option<String> {
     url.path().map(|p| p.to_string())
 }
 
+/// Folders of Mac game runtimes the store list in [`crate::game`] can't
+/// see: Minecraft runs as a plain `java` from its launcher's folder
+/// (lowercase, `\` separators as [`game::norm_path`] makes them).
+const MAC_GAME_DIRS: &[&str] = &[
+    r"\library\application support\minecraft\runtime\",
+    r"\library\application support\prismlauncher\",
+    r"\library\application support\multimc\",
+    r"\multimc.app\",
+    r"\library\application support\atlauncher\",
+    r"\library\application support\com.modrinth.theseus\",
+    r"\curseforge\minecraft\",
+];
+
+/// Is the app in front a game? The shared store-folder rules, Mac
+/// launcher folders, or the app declaring itself one (Info.plist
+/// `LSApplicationCategoryType` `public.app-category.*-games`, the same
+/// signal macOS's own Game Mode uses).
+fn is_mac_game(pid: u32, user: &[String]) -> bool {
+    use crate::game;
+    let Some(path) = exe_path(pid) else {
+        return false;
+    };
+    if game::is_game(&path, &[], user) {
+        return true;
+    }
+    let exe = path.rsplit('/').next().unwrap_or(&path);
+    if is_browser(exe) {
+        return false;
+    }
+    let p = game::norm_path(&path);
+    MAC_GAME_DIRS.iter().any(|d| p.contains(d)) || declares_game(pid)
+}
+
+fn declares_game(pid: u32) -> bool {
+    let Some(app) =
+        objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid as i32)
+    else {
+        return false;
+    };
+    let Some(url) = app.bundleURL() else {
+        return false;
+    };
+    let Some(bundle) = objc2_foundation::NSBundle::bundleWithURL(&url) else {
+        return false;
+    };
+    let key = objc2_foundation::NSString::from_str("LSApplicationCategoryType");
+    bundle
+        .objectForInfoDictionaryKey(&key)
+        .and_then(|v| v.downcast::<objc2_foundation::NSString>().ok())
+        .is_some_and(|c| c.to_string().ends_with("-games"))
+}
+
 /// Game and battery modes from the latest foreground reading, plus what
 /// the scan thread needs to know about our covers.
 fn update_modes<C: ContextSource>(
@@ -353,7 +406,7 @@ fn update_modes<C: ContextSource>(
             match modes.game_pid {
                 Some((pid, g)) if pid == fg.pid => g,
                 _ => {
-                    let g = exe_path(fg.pid).is_some_and(|p| game::is_game(&p, &[], &perf.games));
+                    let g = is_mac_game(fg.pid, &perf.games);
                     modes.game_pid = Some((fg.pid, g));
                     g
                 }

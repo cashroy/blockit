@@ -60,7 +60,7 @@ const SOFT: (f64, f64, f64) = (
 /// blur boxes sit here; card panels one level higher so a veil can never
 /// hide its card. (Set the level after `setFloatingPanel`, which resets it
 /// to `NSFloatingWindowLevel`: that was the S19 "blank white card".)
-const LEVEL: isize = 101; // NSPopUpMenuWindowLevel
+pub(crate) const LEVEL: isize = 101; // NSPopUpMenuWindowLevel
 const CARD_LEVEL: isize = LEVEL + 1;
 const CARD_W: f64 = 420.0;
 const PAD: f64 = 28.0;
