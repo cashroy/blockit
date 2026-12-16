@@ -27,6 +27,66 @@ use std::time::{Duration, Instant};
 const FRONT_EVERY: Duration = Duration::from_millis(150);
 const USAGE_EVERY: Duration = Duration::from_secs(60);
 const BATTERY_EVERY: Duration = Duration::from_secs(30);
+/// S19b (Windows S16b): re-locate a browser's words once its window has
+/// been still this long after a change (a scroll)...
+const RELOCATE_AFTER: Duration = Duration::from_millis(300);
+/// ...but at least this often while it keeps changing.
+const RELOCATE_MAX_WAIT: Duration = Duration::from_secs(2);
+
+/// A pending browser word re-locate: (due, first asked).
+type Relocate = Option<(Instant, Instant)>;
+
+fn schedule_relocate(r: &mut Relocate, now: Instant) {
+    let since = r.map_or(now, |(_, s)| s);
+    if r.is_some() && now.duration_since(since) >= RELOCATE_MAX_WAIT {
+        return; // keep the due time: it fires soon
+    }
+    *r = Some((now + RELOCATE_AFTER, since));
+}
+
+/// Word and picture boxes: locate when due, redraw when they changed,
+/// and tell the scan thread what to watch.
+fn sync_words<C: ContextSource>(
+    agent: &mut Agent<C>,
+    overlay: &mut MacOverlay,
+    px: Option<&PixelThread>,
+    relocate: &mut Relocate,
+    verbose: bool,
+) {
+    let now = Instant::now();
+    if agent.take_locate_due() {
+        agent.locate_words(false);
+    } else if relocate.is_some_and(|(due, _)| now >= due) {
+        *relocate = None;
+        agent.locate_words(false);
+    } else if agent.take_confirm_due(now) {
+        agent.locate_words(true);
+    }
+    if agent.take_words_dirty() {
+        let covers = agent.covers();
+        if verbose {
+            // Counts only: never the words.
+            let n = covers
+                .iter()
+                .filter(|c| matches!(c, blockit_core::platform::Cover::Blur(_)))
+                .count();
+            eprintln!("[{}] [blur] {n} boxes", crate::now_ms());
+        }
+        if let Err(e) = overlay.show(&covers) {
+            eprintln!("blockit-agent: overlay: {e}");
+        }
+    }
+    if let Some(px) = px {
+        use std::sync::atomic::Ordering::Relaxed;
+        if let Ok(mut w) = px.shared.blur_watch.lock() {
+            *w = agent.blur_watch();
+        }
+        px.shared.blur_on.store(agent.has_words(), Relaxed);
+        px.shared
+            .covers_up
+            .store(!agent.covers().is_empty(), Relaxed);
+    }
+}
 
 /// The service side, if any (standalone runs have none).
 #[derive(Debug, Clone, Copy)]
@@ -56,6 +116,7 @@ pub fn run<C: ContextSource>(
     let mut last_poll = Instant::now();
     let mut modes = Modes::default();
     let mut front = front_pid();
+    let mut relocate: Relocate = None;
     // The menu bar icon (S19b), when there is a service to talk to.
     let mut bar = svc
         .link
@@ -88,8 +149,9 @@ pub fn run<C: ContextSource>(
             }
         }
         if let Some(px) = px {
-            pixels(agent, overlay, px, svc);
+            pixels(agent, overlay, px, svc, &mut relocate);
         }
+        sync_words(agent, overlay, px, &mut relocate, verbose);
         drain(agent, overlay, bar.as_mut());
         service_msgs(agent, overlay, svc);
         if let Some(b) = &mut bar {
@@ -456,6 +518,7 @@ fn pixels<C: ContextSource>(
     overlay: &mut MacOverlay,
     px: &PixelThread,
     svc: Service<'_>,
+    relocate: &mut Relocate,
 ) {
     use std::sync::atomic::Ordering::Relaxed;
     let mut changed = false;
@@ -463,7 +526,19 @@ fn pixels<C: ContextSource>(
         let ts = match msg {
             ScanMsg::Pixels(obs) => agent.on_pixels(&obs, Instant::now()),
             ScanMsg::Text(obs) => agent.on_ocr(&obs, Instant::now()),
-            ScanMsg::Moved(regions) => agent.on_moved(&regions, Instant::now()).1,
+            ScanMsg::Moved(regions) => {
+                // S16e: a blurred picture that keeps changing (a video)
+                // blocks its window; a change in the front browser means
+                // its words moved: find them again once it is still.
+                let now = Instant::now();
+                let (_, blocks) = agent.on_moved(&regions, now);
+                if let Some(w) = agent.browser_watch()
+                    && regions.iter().any(|r| crate::words::intersects(*r, w))
+                {
+                    schedule_relocate(relocate, now);
+                }
+                blocks
+            }
         };
         for t in ts {
             changed = true;
@@ -476,10 +551,6 @@ fn pixels<C: ContextSource>(
         w.clear();
         w.extend(agent.ocr_windows().iter().map(|w| w.0));
     }
-    if let Ok(mut w) = px.shared.blur_watch.lock() {
-        *w = agent.blur_watch();
-    }
-    px.shared.blur_on.store(agent.has_words(), Relaxed);
     if changed {
         px.shared.reset.store(true, Relaxed);
         px.shared

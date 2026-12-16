@@ -496,6 +496,7 @@ fn main() {
         link: link.as_ref(),
         managed,
     };
+    agent.set_words_on(px.is_some());
     mac::watcher::run(&mut agent, &mut overlay, svc, px.as_ref(), verbose);
 }
 
