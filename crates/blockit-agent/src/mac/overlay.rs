@@ -27,7 +27,7 @@ use objc2_app_kit::{
     NSApplicationActivationPolicy, NSBackingStoreType, NSButton, NSColor, NSEventMask, NSFont,
     NSFontAttributeName, NSFontWeightBlack, NSFontWeightBold, NSFontWeightRegular,
     NSForegroundColorAttributeName, NSPanel, NSRunningApplication, NSTextField, NSView, NSWindow,
-    NSWindowCollectionBehavior, NSWindowSharingType, NSWindowStyleMask,
+    NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowSharingType, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CFArray, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
@@ -216,6 +216,18 @@ fn flush(w: &NSWindow) {
 /// Where a window is now (Quartz points), who owns it, and whether it is
 /// on screen (not minimised, hidden or on another Space), from the window
 /// server. `None` = the window is gone.
+/// Corner radius of a normal window: macOS 26 and later round windows
+/// far more (up to 26 pt with a toolbar, as browsers have) than before
+/// (10 pt). Full-screen windows have square corners. Erring large leaves
+/// a sliver of the window's corner uncovered rather than tint outside it.
+fn window_radius(bounds: Rect) -> f64 {
+    if crate::mac::context::covers_display(bounds) {
+        return 0.0;
+    }
+    let v = objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
+    if v.majorVersion >= 26 { 26.0 } else { 10.0 }
+}
+
 /// The topmost normal window of another app under the centre of `r`,
 /// with its pid: the window a blur box sits on.
 fn window_under(r: Rect, me: i32) -> Option<(WindowId, i32)> {
@@ -332,6 +344,20 @@ struct Card {
     shown: bool,
     /// The visible parts of the target window: what the veil covers.
     pieces: Vec<Rect>,
+    /// Level while the target's app is in front (above the window).
+    level: isize,
+    /// Another app is in front: veil and card sit in the normal window
+    /// stack just above the target, so other apps' windows cover them
+    /// with their own shapes and shadows.
+    low: bool,
+}
+
+/// Whether a cover over a window of `pid` at `layer` goes in the normal
+/// window stack (another app is in front and the window isn't raised).
+/// With the window's own app in front, its windows would rise above a
+/// cover in the stack, so the cover floats instead.
+fn sits_low(pid: i32, layer: f64) -> bool {
+    layer == 0.0 && front_pid() != Some(pid)
 }
 
 /// One blur box: cut, like a card veil, to the parts of the window under
@@ -346,6 +372,8 @@ struct Blur {
     owner: Option<(WindowId, i32)>,
     /// The visible parts of `rect`, as last painted.
     pieces: Vec<Rect>,
+    /// In the window stack just above `owner` (see [`Card::low`]).
+    low: bool,
 }
 
 /// AppKit overlay. See the module docs.
@@ -661,6 +689,12 @@ impl MacOverlay {
         c.veil.setFrame_display(f, true);
         if let Some(v) = c.veil.contentView() {
             v.setFrame(CGRect::new(CGPoint::new(0.0, 0.0), f.size));
+            // Follow the window's rounded corners (the pieces are clipped
+            // to the content view).
+            if let Some(layer) = v.layer() {
+                layer.setCornerRadius(window_radius(c.bounds));
+                layer.setMasksToBounds(true);
+            }
         }
         self.paint(&c.veil, c.bounds, &c.pieces, TINT);
         let x = f.origin.x + ((f.size.width - c.size.width) / 2.0).max(0.0);
@@ -678,10 +712,20 @@ impl MacOverlay {
         let card_clear = subtract(c.bounds, &c.pieces)
             .iter()
             .all(|r| !crate::words::intersects(*r, card));
-        if c.shown && card_clear {
+        if c.shown && c.low {
+            c.veil.setLevel(0);
+            c.panel.setLevel(0);
+            c.veil
+                .orderWindow_relativeTo(NSWindowOrderingMode::Above, c.window.0 as isize);
+            c.panel
+                .orderWindow_relativeTo(NSWindowOrderingMode::Above, c.veil.windowNumber());
+        } else if c.shown && card_clear {
+            c.veil.setLevel(c.level);
+            c.panel.setLevel(c.level + 1);
             c.veil.orderFrontRegardless();
             c.panel.orderFrontRegardless();
         } else if c.shown {
+            c.veil.setLevel(c.level);
             c.veil.orderFrontRegardless();
             c.panel.orderOut(None);
         } else {
@@ -710,8 +754,16 @@ impl MacOverlay {
             let Some(r) = self.blurs[i].rect else {
                 continue;
             };
+            let low = self.blurs[i]
+                .owner
+                .is_some_and(|(_, pid)| sits_low(pid, 0.0));
             let pieces = match self.blurs[i].owner {
                 None => vec![r],
+                // In the stack above its window: windows over it cover it.
+                Some((id, _)) if low => match window_info(id) {
+                    Some((_, _, true, _)) => vec![r],
+                    _ => Vec::new(),
+                },
                 Some((id, pid)) => {
                     let found = cache.iter().find(|(w, _)| *w == id).map(|(_, v)| v.clone());
                     let v = found.unwrap_or_else(|| {
@@ -726,7 +778,7 @@ impl MacOverlay {
                 }
             };
             let b = &self.blurs[i];
-            if !force && pieces == b.pieces {
+            if !force && pieces == b.pieces && low == b.low {
                 continue;
             }
             if pieces.is_empty() {
@@ -738,10 +790,21 @@ impl MacOverlay {
                     v.setFrame(CGRect::new(CGPoint::new(0.0, 0.0), f.size));
                 }
                 self.paint(&b.win, r, &pieces, self.blur_rgb);
-                b.win.orderFrontRegardless();
+                match b.owner {
+                    Some((id, _)) if low => {
+                        b.win.setLevel(0);
+                        b.win
+                            .orderWindow_relativeTo(NSWindowOrderingMode::Above, id.0 as isize);
+                    }
+                    _ => {
+                        b.win.setLevel(VEIL_LEVEL + 1);
+                        b.win.orderFrontRegardless();
+                    }
+                }
                 flush(&b.win);
             }
             self.blurs[i].pieces = pieces;
+            self.blurs[i].low = low;
         }
     }
 
@@ -826,7 +889,12 @@ impl MacOverlay {
         for c in &self.cards {
             ws(
                 &c.veil,
-                format!("card {} veil ({} pieces)", c.slot, c.pieces.len()),
+                format!(
+                    "card {} veil ({} pieces, low={})",
+                    c.slot,
+                    c.pieces.len(),
+                    c.low
+                ),
                 &mut out,
             );
             ws(&c.panel, format!("card {} panel", c.slot), &mut out);
@@ -881,6 +949,7 @@ impl Overlay for MacOverlay {
                 rect: None,
                 owner: None,
                 pieces: Vec::new(),
+                low: false,
             });
         }
         let me = std::process::id() as i32;
@@ -933,7 +1002,12 @@ impl Overlay for MacOverlay {
                 let veil = self.veil(bounds, TINT, level, true);
                 let (panel, size) = self.panel(slot, text);
                 panel.setLevel(level + 1);
-                let pieces = subtract(bounds, &occluders(window, std::process::id() as i32, pid));
+                let low = sits_low(pid, layer);
+                let pieces = if low {
+                    vec![bounds]
+                } else {
+                    subtract(bounds, &occluders(window, std::process::id() as i32, pid))
+                };
                 let c = Card {
                     slot,
                     window,
@@ -946,6 +1020,8 @@ impl Overlay for MacOverlay {
                     size,
                     shown: onscreen,
                     pieces,
+                    level,
+                    low,
                 };
                 self.place(&c);
                 self.cards.push(c);
@@ -963,16 +1039,20 @@ impl Overlay for MacOverlay {
         let me = std::process::id() as i32;
         for (i, c) in self.cards.iter_mut().enumerate() {
             match window_info(c.window) {
-                Some((b, _, on, _)) => {
-                    let pieces = if on {
-                        subtract(b, &occluders(c.window, me, c.pid))
-                    } else {
+                Some((b, _, on, layer)) => {
+                    let low = sits_low(c.pid, layer);
+                    let pieces = if !on {
                         Vec::new()
+                    } else if low {
+                        vec![b]
+                    } else {
+                        subtract(b, &occluders(c.window, me, c.pid))
                     };
-                    if b != c.bounds || on != c.shown || pieces != c.pieces {
+                    if b != c.bounds || on != c.shown || pieces != c.pieces || low != c.low {
                         c.bounds = b;
                         c.shown = on;
                         c.pieces = pieces;
+                        c.low = low;
                         moved.push(i);
                     }
                 }
