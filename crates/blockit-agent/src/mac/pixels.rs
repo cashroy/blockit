@@ -535,6 +535,7 @@ impl<'a> Scan<'a> {
         let mut next_game_check: Option<Instant> = None;
         let mut capture_failing = scanner.is_none();
         loop {
+            let _pool = crate::mac::LoopPool::push();
             if !self.shared.modes_ready.load(Ordering::Acquire) {
                 std::thread::sleep(GAME_TICK);
                 continue;

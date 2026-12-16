@@ -61,6 +61,7 @@ pub fn run<C: ContextSource>(
         update_modes(agent, overlay, px, &mut modes);
     }
     loop {
+        let _pool = crate::mac::LoopPool::push();
         overlay.wait(FRONT_EVERY);
         let now_front = front_pid();
         if now_front != front {
