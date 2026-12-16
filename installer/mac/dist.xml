@@ -3,7 +3,7 @@
     <title>block it.</title>
     <organization>uk.cashroy</organization>
     <domains enable_localSystem="true" enable_anywhere="false" enable_currentUserHome="false"/>
-    <options customize="never" require-scripts="true" rootVolumeOnly="true" hostArchitectures="arm64"/>
+    <options customize="never" require-scripts="true" rootVolumeOnly="true" hostArchitectures="@ARCHS@"/>
     <volume-check>
         <allowed-os-versions><os-version min="14.0"/></allowed-os-versions>
     </volume-check>

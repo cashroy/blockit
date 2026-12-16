@@ -42,7 +42,9 @@ pkgbuild --root "$root" --scripts "$work/scripts" \
 mkdir -p "$work/resources"
 cp "$here/resources/"* "$work/resources/"
 cp "$here/../../LICENSE" "$work/resources/license.txt"
-sed "s/@VERSION@/$version/" "$here/dist.xml" > "$work/dist.xml"
+# Only the CPUs the binaries are built for (CI: universal; local: arm64).
+archs=$(lipo -archs "$bins/blockit-agent" | tr ' ' ',')
+sed -e "s/@VERSION@/$version/" -e "s/@ARCHS@/$archs/" "$here/dist.xml" > "$work/dist.xml"
 productbuild --distribution "$work/dist.xml" --resources "$work/resources" \
     --package-path "$work" "$out/blockit-$version.pkg"
 rm -rf "$work"
