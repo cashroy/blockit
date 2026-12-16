@@ -6,7 +6,9 @@
 # .onnx files from tools/models/setup.py): they go to bin/models/, where
 # the agent looks first, as in the Windows installer. Without them the
 # package still builds and the agent runs without pixel scanning.
-# Unsigned: signing and notarising need a paid Apple Developer account.
+# Not notarised: that needs a paid Apple Developer account. The binaries
+# are ad-hoc signed with a fixed designated requirement (below) so macOS
+# keeps Screen Recording and Accessibility across updates.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 bins=$1
@@ -33,6 +35,17 @@ cp "$here/uk.cashroy.blockit.service.plist" "$root/Library/LaunchDaemons/"
 cp "$here/uk.cashroy.blockit.agent.plist" "$root/Library/LaunchAgents/"
 cp "$here/scripts/preinstall" "$here/scripts/postinstall" "$work/scripts/"
 chmod 755 "$app/bin/blockit-service" "$app/bin/blockit-agent" "$app/uninstall.sh" "$work/scripts/"*
+# Ad-hoc signatures default to "designated => cdhash …", which changes on
+# every build, so macOS forgot the user's Screen Recording and Accessibility
+# grants after each update. A fixed requirement keeps them. Anyone can
+# ad-hoc sign with this identifier, but only root can write these paths, and
+# the grant is for that path. A Developer ID would replace this.
+for b in blockit-service blockit-agent; do
+    id="uk.cashroy.blockit.${b#blockit-}"
+    codesign --force --sign - --identifier "$id" \
+        --requirements "=designated => identifier \"$id\"" "$app/bin/$b"
+    codesign --verify --strict "$app/bin/$b"
+done
 plutil -lint "$root/Library/LaunchDaemons/"*.plist "$root/Library/LaunchAgents/"*.plist
 mkdir -p "$out"
 pkgbuild --root "$root" --scripts "$work/scripts" \
