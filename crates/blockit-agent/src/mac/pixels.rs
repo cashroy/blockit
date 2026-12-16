@@ -307,6 +307,13 @@ pub struct Win {
 /// On-screen normal windows of other apps, front to back.
 pub fn windows_z() -> Vec<Win> {
     let own = std::process::id() as i64;
+    // A raised full-screen window counts only for the app in front (a
+    // game). The Dock keeps an invisible full-screen window at layer 20
+    // on top of everything: counted, every picture hit was its window,
+    // and the card covered the whole screen above the Dock.
+    let front = objc2_app_kit::NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .map(|a| a.processIdentifier() as i64);
     let Some(arr) = CGWindowListCopyWindowInfo(
         CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
         0,
@@ -357,7 +364,9 @@ pub fn windows_z() -> Vec<Win> {
             w: w.round() as u32,
             h: h.round() as u32,
         };
-        if !crate::mac::context::is_app_window(layer, rect) {
+        if !crate::mac::context::is_app_window(layer, rect)
+            || (layer != 0.0 && front != Some(pid as i64))
+        {
             continue;
         }
         out.push(Win {
