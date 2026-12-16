@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>block it.</title>
+    <organization>uk.cashroy</organization>
+    <domains enable_localSystem="true" enable_anywhere="false" enable_currentUserHome="false"/>
+    <options customize="never" require-scripts="true" rootVolumeOnly="true" hostArchitectures="arm64"/>
+    <volume-check>
+        <allowed-os-versions><os-version min="14.0"/></allowed-os-versions>
+    </volume-check>
+    <background file="background.png" mime-type="image/png" alignment="bottomleft" scaling="none"/>
+    <background-darkAqua file="background-dark.png" mime-type="image/png" alignment="bottomleft" scaling="none"/>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <license file="license.txt" mime-type="text/plain"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <choices-outline><line choice="default"><line choice="uk.cashroy.blockit"/></line></choices-outline>
+    <choice id="default"/>
+    <choice id="uk.cashroy.blockit" visible="false"><pkg-ref id="uk.cashroy.blockit"/></choice>
+    <pkg-ref id="uk.cashroy.blockit" version="@VERSION@" onConclusion="none">blockit-component.pkg</pkg-ref>
+</installer-gui-script>

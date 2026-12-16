@@ -37,6 +37,13 @@ plutil -lint "$root/Library/LaunchDaemons/"*.plist "$root/Library/LaunchAgents/"
 mkdir -p "$out"
 pkgbuild --root "$root" --scripts "$work/scripts" \
     --identifier uk.cashroy.blockit --version "$version" \
-    --install-location / "$out/blockit-$version.pkg"
+    --install-location / "$work/blockit-component.pkg"
+# The Installer window: welcome, licence, finish page, corner mark.
+mkdir -p "$work/resources"
+cp "$here/resources/"* "$work/resources/"
+cp "$here/../../LICENSE" "$work/resources/license.txt"
+sed "s/@VERSION@/$version/" "$here/dist.xml" > "$work/dist.xml"
+productbuild --distribution "$work/dist.xml" --resources "$work/resources" \
+    --package-path "$work" "$out/blockit-$version.pkg"
 rm -rf "$work"
 echo "built $out/blockit-$version.pkg"
