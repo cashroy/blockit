@@ -544,13 +544,18 @@ impl ContextSource for MacContext {
         if pid == self.me {
             return Ok(out);
         }
+        let browser = is_browser(&exe_name(&front));
         let Some(win) = self.app(pid).as_ref().and_then(focused_window) else {
             return Ok(out);
         };
-        // Depth-first, document order; text roles only.
-        let mut stack: Vec<(Cf, usize)> = vec![(win, 0)];
+        // Depth-first, document order; text roles only. In a browser, text
+        // outside the page counts only from fields (what was typed in the
+        // address bar): the suggestion list under it repeats the typed word
+        // in every row, which read as a heavily explicit page and blocked
+        // the window. Those rows still get word boxes (`visible_words`).
+        let mut stack: Vec<(Cf, usize, bool)> = vec![(win, 0, !browser)];
         let mut seen = 0;
-        while let Some((el, depth)) = stack.pop() {
+        while let Some((el, depth, page)) = stack.pop() {
             seen += 1;
             if seen > TEXT_NODES || out.chars().count() >= max_chars {
                 break;
@@ -566,14 +571,16 @@ impl ContextSource for MacContext {
                 "AXImage" => attr_string(&el, "AXDescription"),
                 _ => None,
             };
-            if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
+            let page = page || role == "AXWebArea";
+            let field = matches!(role.as_str(), "AXTextField" | "AXTextArea" | "AXComboBox");
+            if let Some(t) = text.filter(|t| !t.trim().is_empty() && (page || field)) {
                 out.push_str(t.trim());
                 out.push('\n');
             }
             if depth < TEXT_DEPTH && role != "AXStaticText" {
                 let mut kids = children(&el);
                 kids.reverse();
-                stack.extend(kids.into_iter().map(|k| (k, depth + 1)));
+                stack.extend(kids.into_iter().map(|k| (k, depth + 1, page)));
             }
         }
         if out.chars().count() > max_chars {

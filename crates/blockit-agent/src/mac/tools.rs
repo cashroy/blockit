@@ -256,7 +256,10 @@ pub fn demo(exclude: bool, secs: u32, text: blockit_core::platform::CardText) {
         }
         let now = ov.describe();
         if now != last {
-            for line in now.iter().filter(|l| l.starts_with("card")) {
+            for line in now
+                .iter()
+                .filter(|l| l.starts_with("card") && !l.starts_with("  "))
+            {
                 println!("{line}");
             }
             last = now;

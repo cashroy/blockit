@@ -216,6 +216,43 @@ fn flush(w: &NSWindow) {
 /// Where a window is now (Quartz points), who owns it, and whether it is
 /// on screen (not minimised, hidden or on another Space), from the window
 /// server. `None` = the window is gone.
+/// The topmost normal window of another app under the centre of `r`,
+/// with its pid: the window a blur box sits on.
+fn window_under(r: Rect, me: i32) -> Option<(WindowId, i32)> {
+    let arr = CGWindowListCopyWindowInfo(
+        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
+        0,
+    )?;
+    // SAFETY: CFArray of CFDictionary, toll-free bridged.
+    let arr: &NSArray<NSDictionary<NSString, AnyObject>> =
+        unsafe { &*((&*arr) as *const CFArray).cast() };
+    let num = |d: &NSDictionary<NSString, AnyObject>, k: &str| -> Option<f64> {
+        d.objectForKey(&NSString::from_str(k))?
+            .downcast::<NSNumber>()
+            .ok()
+            .map(|n| n.doubleValue())
+    };
+    let (cx, cy) = (r.x as f64 + r.w as f64 / 2.0, r.y as f64 + r.h as f64 / 2.0);
+    // Front to back.
+    arr.iter().find_map(|d| {
+        let pid = num(&d, "kCGWindowOwnerPID")? as i32;
+        if pid == me || num(&d, "kCGWindowLayer")? != 0.0 {
+            return None;
+        }
+        let b = d
+            .objectForKey(&NSString::from_str("kCGWindowBounds"))?
+            .downcast::<NSDictionary>()
+            .ok()?;
+        // SAFETY: the bounds dictionary maps NSString keys to NSNumbers.
+        let b: &NSDictionary<NSString, AnyObject> =
+            unsafe { &*((&*b) as *const NSDictionary).cast() };
+        let (x, y) = (num(b, "X")?, num(b, "Y")?);
+        let (w, h) = (num(b, "Width")?, num(b, "Height")?);
+        let inside = cx >= x && cx < x + w && cy >= y && cy < y + h;
+        inside.then(|| Some((WindowId(num(&d, "kCGWindowNumber")? as u64), pid)))?
+    })
+}
+
 fn window_info(id: WindowId) -> Option<(Rect, i32, bool, f64)> {
     let arr = CGWindowListCopyWindowInfo(CGWindowListOption::OptionIncludingWindow, id.0 as u32)?;
     // SAFETY: CFArray of CFDictionary, toll-free bridged.
@@ -297,13 +334,27 @@ struct Card {
     pieces: Vec<Rect>,
 }
 
+/// One blur box: cut, like a card veil, to the parts of the window under
+/// it that no other app's window covers.
+#[derive(Debug)]
+struct Blur {
+    win: Retained<NSWindow>,
+    /// The box (Quartz); `None` = not in use (hidden).
+    rect: Option<Rect>,
+    /// The window it sits on (topmost normal window of another app under
+    /// its centre when shown), with that window's pid.
+    owner: Option<(WindowId, i32)>,
+    /// The visible parts of `rect`, as last painted.
+    pieces: Vec<Rect>,
+}
+
 /// AppKit overlay. See the module docs.
 #[derive(Debug)]
 pub struct MacOverlay {
     mtm: MainThreadMarker,
     app: Retained<NSApplication>,
     sharing: NSWindowSharingType,
-    blurs: Vec<Retained<NSWindow>>,
+    blurs: Vec<Blur>,
     /// Blur box colour: ink (S16e); `--capture-check` uses the tint, a
     /// colour no page is likely to have, to find the box in a capture.
     blur_rgb: (f64, f64, f64),
@@ -408,14 +459,14 @@ impl MacOverlay {
     }
 
     /// Fill a masked veil over `bounds` with `pieces` (Quartz rects).
-    fn paint(&self, veil: &NSWindow, bounds: Rect, pieces: &[Rect]) {
+    fn paint(&self, veil: &NSWindow, bounds: Rect, pieces: &[Rect], rgb_: (f64, f64, f64)) {
         let Some(content) = veil.contentView() else {
             return;
         };
         for v in content.subviews().iter() {
             v.removeFromSuperview();
         }
-        let color = rgb(TINT).CGColor();
+        let color = rgb(rgb_).CGColor();
         let bottom = bounds.y as f64 + bounds.h as f64;
         for p in pieces {
             // Quartz (top-left, global) to the veil's own view (bottom-left).
@@ -611,7 +662,7 @@ impl MacOverlay {
         if let Some(v) = c.veil.contentView() {
             v.setFrame(CGRect::new(CGPoint::new(0.0, 0.0), f.size));
         }
-        self.paint(&c.veil, c.bounds, &c.pieces);
+        self.paint(&c.veil, c.bounds, &c.pieces, TINT);
         let x = f.origin.x + ((f.size.width - c.size.width) / 2.0).max(0.0);
         let y = f.origin.y + ((f.size.height - c.size.height) / 2.0).max(0.0);
         c.panel
@@ -642,8 +693,56 @@ impl MacOverlay {
     }
 
     /// A block card is up.
+    /// Something is on screen that must follow the windows under it (a
+    /// card or a blur box): refresh often.
     pub fn has_cards(&self) -> bool {
-        !self.cards.is_empty()
+        !self.cards.is_empty() || self.blurs.iter().any(|b| b.rect.is_some())
+    }
+
+    /// Re-cut the blur boxes to what of their windows is visible; hide
+    /// the ones whose window is gone or covered. `force`: repaint all.
+    fn place_blurs(&mut self, force: bool) {
+        let me = std::process::id() as i32;
+        // Per owner window: on screen, and the windows over it.
+        type Seen = Option<(bool, Vec<Rect>)>;
+        let mut cache: Vec<(WindowId, Seen)> = Vec::new();
+        for i in 0..self.blurs.len() {
+            let Some(r) = self.blurs[i].rect else {
+                continue;
+            };
+            let pieces = match self.blurs[i].owner {
+                None => vec![r],
+                Some((id, pid)) => {
+                    let found = cache.iter().find(|(w, _)| *w == id).map(|(_, v)| v.clone());
+                    let v = found.unwrap_or_else(|| {
+                        let v = window_info(id).map(|(_, _, on, _)| (on, occluders(id, me, pid)));
+                        cache.push((id, v.clone()));
+                        v
+                    });
+                    match v {
+                        Some((true, holes)) => subtract(r, &holes),
+                        _ => Vec::new(),
+                    }
+                }
+            };
+            let b = &self.blurs[i];
+            if !force && pieces == b.pieces {
+                continue;
+            }
+            if pieces.is_empty() {
+                b.win.orderOut(None);
+            } else {
+                let f = ns_rect(r);
+                b.win.setFrame_display(f, true);
+                if let Some(v) = b.win.contentView() {
+                    v.setFrame(CGRect::new(CGPoint::new(0.0, 0.0), f.size));
+                }
+                self.paint(&b.win, r, &pieces, self.blur_rgb);
+                b.win.orderFrontRegardless();
+                flush(&b.win);
+            }
+            self.blurs[i].pieces = pieces;
+        }
     }
 
     /// Sleep up to `d` on the main thread while still answering AppKit
@@ -718,10 +817,18 @@ impl MacOverlay {
             ));
         };
         for (i, b) in self.blurs.iter().enumerate() {
-            ws(b, format!("blur {i}"), &mut out);
+            ws(
+                &b.win,
+                format!("blur {i} ({} pieces)", b.pieces.len()),
+                &mut out,
+            );
         }
         for c in &self.cards {
-            ws(&c.veil, format!("card {} veil", c.slot), &mut out);
+            ws(
+                &c.veil,
+                format!("card {} veil ({} pieces)", c.slot, c.pieces.len()),
+                &mut out,
+            );
             ws(&c.panel, format!("card {} panel", c.slot), &mut out);
             if let Some(v) = c.panel.contentView() {
                 for sv in v.subviews().iter() {
@@ -768,28 +875,31 @@ impl Overlay for MacOverlay {
         // Reuse blur windows; extra ones are hidden.
         while self.blurs.len() < blurs.len() {
             // S16e: blur boxes are ink (the tint vanished on white pages).
-            let w = self.veil(
-                blurs[self.blurs.len()],
-                self.blur_rgb,
-                VEIL_LEVEL + 1,
-                false,
-            );
-            self.blurs.push(w);
+            let win = self.veil(blurs[self.blurs.len()], self.blur_rgb, VEIL_LEVEL + 1, true);
+            self.blurs.push(Blur {
+                win,
+                rect: None,
+                owner: None,
+                pieces: Vec::new(),
+            });
         }
-        for (i, w) in self.blurs.iter().enumerate() {
+        let me = std::process::id() as i32;
+        for (i, b) in self.blurs.iter_mut().enumerate() {
             match blurs.get(i) {
                 Some(r) => {
-                    let f = ns_rect(*r);
-                    w.setFrame_display(f, true);
-                    if let Some(v) = w.contentView() {
-                        v.setFrame(CGRect::new(CGPoint::new(0.0, 0.0), f.size));
+                    if b.rect != Some(*r) {
+                        b.owner = window_under(*r, me);
                     }
-                    w.orderFrontRegardless();
-                    flush(w);
+                    b.rect = Some(*r);
                 }
-                None => w.orderOut(None),
+                None => {
+                    b.rect = None;
+                    b.pieces.clear();
+                    b.win.orderOut(None);
+                }
             }
         }
+        self.place_blurs(true);
 
         // Cards are rebuilt only when the set or the words change.
         let want: Vec<(WindowId, bool, &CardText)> = covers
@@ -872,6 +982,7 @@ impl Overlay for MacOverlay {
         for i in moved {
             self.place(&self.cards[i]);
         }
+        self.place_blurs(false);
         if !gone.is_empty() {
             for id in &gone {
                 self.events.push(OverlayEvent::WindowGone(*id));
@@ -929,8 +1040,8 @@ impl Overlay for MacOverlay {
 impl Drop for MacOverlay {
     fn drop(&mut self) {
         self.drop_cards();
-        for w in self.blurs.drain(..) {
-            w.close();
+        for b in self.blurs.drain(..) {
+            b.win.close();
         }
     }
 }

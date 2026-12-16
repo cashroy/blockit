@@ -345,7 +345,10 @@ fn drain<C: ContextSource>(
                     redraw(agent, overlay);
                 }
             }
-            OverlayEvent::Closed(_) => out = true,
+            OverlayEvent::Closed(w) => {
+                agent.press_out(w, Instant::now());
+                out = true;
+            }
         }
     }
     out
