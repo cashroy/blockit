@@ -82,7 +82,7 @@ pub fn run<C: ContextSource>(
         if let Some(px) = px {
             pixels(agent, overlay, px, svc);
         }
-        drain(agent, overlay, svc);
+        drain(agent, overlay);
         service_msgs(agent, overlay, svc);
         if last_usage.elapsed() >= USAGE_EVERY {
             last_usage = Instant::now();
@@ -222,7 +222,7 @@ fn service_msgs<C: ContextSource>(
     }
 }
 
-fn drain<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut MacOverlay, svc: Service<'_>) {
+fn drain<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut MacOverlay) {
     for ev in overlay.take_events() {
         crate::log_event(&ev);
         match ev {
@@ -320,22 +320,12 @@ fn open_support_screen() {
 }
 
 /// Mode state kept by the loop between polls.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Modes {
     battery_at: Option<Instant>,
     on_battery: bool,
     /// (pid, is a game) for the last fullscreen app looked up.
     game_pid: Option<(u32, bool)>,
-}
-
-impl Default for Modes {
-    fn default() -> Self {
-        Self {
-            battery_at: None,
-            on_battery: false,
-            game_pid: None,
-        }
-    }
 }
 
 /// The executable's full path (game folders are matched on it).
