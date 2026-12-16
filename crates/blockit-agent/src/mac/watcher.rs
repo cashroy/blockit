@@ -25,6 +25,13 @@ use std::time::{Duration, Instant};
 
 /// How often to look for a new front app.
 const FRONT_EVERY: Duration = Duration::from_millis(150);
+/// While a card is up: follow its window and what other apps put over
+/// it this often, so switching apps uncovers them almost at once.
+const CARD_EVERY: Duration = Duration::from_millis(50);
+/// After "Get me out": look at the window again this soon (the tab has
+/// closed or the app hidden), then just past the context clear hold
+/// (two clean reads, 1 s after the last hit).
+const OUT_RECHECK: [Duration; 2] = [Duration::from_millis(250), Duration::from_millis(1100)];
 const USAGE_EVERY: Duration = Duration::from_secs(60);
 const BATTERY_EVERY: Duration = Duration::from_secs(30);
 /// S19b (Windows S16b): re-locate a browser's words once its window has
@@ -117,6 +124,7 @@ pub fn run<C: ContextSource>(
     let mut modes = Modes::default();
     let mut front = front_pid();
     let mut relocate: Relocate = None;
+    let mut rechecks: Vec<Instant> = Vec::new();
     // The menu bar icon (S19b), when there is a service to talk to.
     let mut bar = svc
         .link
@@ -129,7 +137,21 @@ pub fn run<C: ContextSource>(
     }
     loop {
         let _pool = crate::mac::LoopPool::push();
-        overlay.wait(FRONT_EVERY);
+        overlay.wait(if overlay.has_cards() {
+            CARD_EVERY
+        } else {
+            FRONT_EVERY
+        });
+        if overlay.has_cards()
+            && let Err(e) = overlay.refresh()
+        {
+            eprintln!("blockit-agent: overlay: {e}");
+        }
+        if rechecks.first().is_some_and(|t| Instant::now() >= *t) {
+            rechecks.remove(0);
+            let t = agent.on_change();
+            handle(agent, overlay, t, svc);
+        }
         let now_front = front_pid();
         if now_front != front {
             front = now_front;
@@ -152,7 +174,10 @@ pub fn run<C: ContextSource>(
             pixels(agent, overlay, px, svc, &mut relocate);
         }
         sync_words(agent, overlay, px, &mut relocate, verbose);
-        drain(agent, overlay, bar.as_mut());
+        if drain(agent, overlay, bar.as_mut()) {
+            let now = Instant::now();
+            rechecks = OUT_RECHECK.iter().map(|d| now + *d).collect();
+        }
         service_msgs(agent, overlay, svc);
         if let Some(b) = &mut bar {
             b.tick(menubar::State {
@@ -303,8 +328,9 @@ fn drain<C: ContextSource>(
     agent: &mut Agent<C>,
     overlay: &mut MacOverlay,
     bar: Option<&mut MenuBar>,
-) {
+) -> bool {
     let mut bar = bar;
+    let mut out = false;
     for ev in overlay.take_events() {
         crate::log_event(&ev);
         match ev {
@@ -319,9 +345,10 @@ fn drain<C: ContextSource>(
                     redraw(agent, overlay);
                 }
             }
-            OverlayEvent::Closed(_) => {}
+            OverlayEvent::Closed(_) => out = true,
         }
     }
+    out
 }
 
 fn redraw<C: ContextSource>(agent: &Agent<C>, overlay: &mut MacOverlay) {

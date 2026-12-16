@@ -62,6 +62,105 @@ pub(crate) const SOFT: (f64, f64, f64) = (
 /// to `NSFloatingWindowLevel`: that was the S19 "blank white card".)
 pub(crate) const LEVEL: isize = 101; // NSPopUpMenuWindowLevel
 pub(crate) const CARD_LEVEL: isize = LEVEL + 1;
+/// Card veils and blur boxes: above normal app windows (level 0) but
+/// below the Dock (20), the app switcher and system UI, so those stay
+/// usable while something is covered. A raised target (a full-screen game
+/// at layer 25) gets a veil one level above it instead.
+const VEIL_LEVEL: isize = 18;
+/// Veil pieces kept before giving up and covering the whole window.
+const MAX_PIECES: usize = 48;
+
+/// `base` minus `holes`: the parts of a window no other window covers,
+/// as non-overlapping rectangles. Too many pieces = `[base]` (cover all).
+pub(crate) fn subtract(base: Rect, holes: &[Rect]) -> Vec<Rect> {
+    let mut pieces = vec![base];
+    for h in holes {
+        let mut next = Vec::with_capacity(pieces.len() + 4);
+        for p in pieces {
+            split(p, *h, &mut next);
+        }
+        if next.len() > MAX_PIECES {
+            return vec![base];
+        }
+        pieces = next;
+    }
+    pieces
+}
+
+/// Push the parts of `p` outside `h`.
+fn split(p: Rect, h: Rect, out: &mut Vec<Rect>) {
+    let (px1, py1) = (p.x as i64 + p.w as i64, p.y as i64 + p.h as i64);
+    let (hx1, hy1) = (h.x as i64 + h.w as i64, h.y as i64 + h.h as i64);
+    let (px, py, hx, hy) = (p.x as i64, p.y as i64, h.x as i64, h.y as i64);
+    if hx >= px1 || hx1 <= px || hy >= py1 || hy1 <= py {
+        out.push(p);
+        return;
+    }
+    let mut push = |x0: i64, y0: i64, x1: i64, y1: i64| {
+        if x1 > x0 && y1 > y0 {
+            out.push(Rect {
+                x: x0 as i32,
+                y: y0 as i32,
+                w: (x1 - x0) as u32,
+                h: (y1 - y0) as u32,
+            });
+        }
+    };
+    let (my0, my1) = (py.max(hy), py1.min(hy1));
+    push(px, py, px1, my0); // above the hole
+    push(px, my1, px1, py1); // below
+    push(px, my0, hx.max(px), my1); // left
+    push(hx1.min(px1), my0, px1, my1); // right
+}
+
+/// Normal windows of other apps stacked above window `id` (Quartz
+/// bounds): the parts of `id` they hide need no veil. Our own windows,
+/// the target app's own (its popups stay covered), invisible ones and
+/// system UI at raised levels don't count.
+fn occluders(id: WindowId, me: i32, pid: i32) -> Vec<Rect> {
+    let Some(arr) = CGWindowListCopyWindowInfo(
+        CGWindowListOption::OptionOnScreenAboveWindow | CGWindowListOption::ExcludeDesktopElements,
+        id.0 as u32,
+    ) else {
+        return Vec::new();
+    };
+    // SAFETY: CFArray of CFDictionary, toll-free bridged.
+    let arr: &NSArray<NSDictionary<NSString, AnyObject>> =
+        unsafe { &*((&*arr) as *const CFArray).cast() };
+    let num = |d: &NSDictionary<NSString, AnyObject>, k: &str| -> Option<f64> {
+        d.objectForKey(&NSString::from_str(k))?
+            .downcast::<NSNumber>()
+            .ok()
+            .map(|n| n.doubleValue())
+    };
+    arr.iter()
+        .filter_map(|d| {
+            let owner = num(&d, "kCGWindowOwnerPID")? as i32;
+            if owner == me || owner == pid || num(&d, "kCGWindowLayer")? != 0.0 {
+                return None;
+            }
+            if num(&d, "kCGWindowAlpha").unwrap_or(1.0) < 0.5 {
+                return None;
+            }
+            let b = d
+                .objectForKey(&NSString::from_str("kCGWindowBounds"))?
+                .downcast::<NSDictionary>()
+                .ok()?;
+            // SAFETY: the bounds dictionary maps NSString keys to NSNumbers.
+            let b: &NSDictionary<NSString, AnyObject> =
+                unsafe { &*((&*b) as *const NSDictionary).cast() };
+            Some(
+                RectF {
+                    x: num(b, "X")?,
+                    y: num(b, "Y")?,
+                    w: num(b, "Width")?,
+                    h: num(b, "Height")?,
+                }
+                .outer(),
+            )
+        })
+        .collect()
+}
 const CARD_W: f64 = 420.0;
 const PAD: f64 = 28.0;
 /// Virtual key code for W (ANSI layout position; Cmd+W uses the position).
@@ -117,7 +216,7 @@ fn flush(w: &NSWindow) {
 /// Where a window is now (Quartz points), who owns it, and whether it is
 /// on screen (not minimised, hidden or on another Space), from the window
 /// server. `None` = the window is gone.
-fn window_info(id: WindowId) -> Option<(Rect, i32, bool)> {
+fn window_info(id: WindowId) -> Option<(Rect, i32, bool, f64)> {
     let arr = CGWindowListCopyWindowInfo(CGWindowListOption::OptionIncludingWindow, id.0 as u32)?;
     // SAFETY: CFArray of CFDictionary, toll-free bridged.
     let arr: &NSArray<NSDictionary<NSString, AnyObject>> =
@@ -130,6 +229,7 @@ fn window_info(id: WindowId) -> Option<(Rect, i32, bool)> {
             .map(|n| n.doubleValue())
     };
     let pid = num(&info, "kCGWindowOwnerPID")? as i32;
+    let layer = num(&info, "kCGWindowLayer").unwrap_or(0.0);
     // Missing key = not on screen.
     let onscreen = num(&info, "kCGWindowIsOnscreen").is_some_and(|v| v != 0.0);
     let b = info
@@ -144,7 +244,7 @@ fn window_info(id: WindowId) -> Option<(Rect, i32, bool)> {
         w: num(b, "Width")?,
         h: num(b, "Height")?,
     };
-    Some((r.outer(), pid, onscreen))
+    Some((r.outer(), pid, onscreen, layer))
 }
 
 /// The "block it." wordmark: ink letters, red dot (as on Windows).
@@ -193,6 +293,8 @@ struct Card {
     size: CGSize,
     /// Ordered in (the target window is on screen).
     shown: bool,
+    /// The visible parts of the target window: what the veil covers.
+    pieces: Vec<Rect>,
 }
 
 /// AppKit overlay. See the module docs.
@@ -265,7 +367,15 @@ impl MacOverlay {
     /// also painted by a layer-backed content view, so it doesn't depend on
     /// the window frame redrawing its background later (S19: blur boxes
     /// stayed the tint after a later `setBackgroundColor(ink)`).
-    fn veil(&self, r: Rect, color: (f64, f64, f64)) -> Retained<NSWindow> {
+    /// `masked`: a card veil, painted only where [`Self::paint`] puts
+    /// pieces (the parts of its window no other app covers).
+    fn veil(
+        &self,
+        r: Rect,
+        color: (f64, f64, f64),
+        level: isize,
+        masked: bool,
+    ) -> Retained<NSWindow> {
         let frame = ns_rect(r);
         // SAFETY: plain init on the main thread.
         let w = unsafe {
@@ -277,19 +387,49 @@ impl MacOverlay {
                 true,
             )
         };
-        self.style(&w, true, LEVEL);
-        w.setOpaque(true);
-        w.setBackgroundColor(Some(&rgb(color)));
+        self.style(&w, true, level);
         let content = NSView::initWithFrame(
             NSView::alloc(self.mtm),
             CGRect::new(CGPoint::new(0.0, 0.0), frame.size),
         );
         content.setWantsLayer(true);
-        if let Some(layer) = content.layer() {
-            layer.setBackgroundColor(Some(&rgb(color).CGColor()));
+        if masked {
+            w.setOpaque(false);
+            w.setBackgroundColor(Some(&NSColor::clearColor()));
+        } else {
+            w.setOpaque(true);
+            w.setBackgroundColor(Some(&rgb(color)));
+            if let Some(layer) = content.layer() {
+                layer.setBackgroundColor(Some(&rgb(color).CGColor()));
+            }
         }
         w.setContentView(Some(&content));
         w
+    }
+
+    /// Fill a masked veil over `bounds` with `pieces` (Quartz rects).
+    fn paint(&self, veil: &NSWindow, bounds: Rect, pieces: &[Rect]) {
+        let Some(content) = veil.contentView() else {
+            return;
+        };
+        for v in content.subviews().iter() {
+            v.removeFromSuperview();
+        }
+        let color = rgb(TINT).CGColor();
+        let bottom = bounds.y as f64 + bounds.h as f64;
+        for p in pieces {
+            // Quartz (top-left, global) to the veil's own view (bottom-left).
+            let f = CGRect::new(
+                CGPoint::new((p.x - bounds.x) as f64, bottom - (p.y as f64 + p.h as f64)),
+                CGSize::new(p.w as f64, p.h as f64),
+            );
+            let v = NSView::initWithFrame(NSView::alloc(self.mtm), f);
+            v.setWantsLayer(true);
+            if let Some(layer) = v.layer() {
+                layer.setBackgroundColor(Some(&color));
+            }
+            content.addSubview(&v);
+        }
     }
 
     fn label(
@@ -471,19 +611,39 @@ impl MacOverlay {
         if let Some(v) = c.veil.contentView() {
             v.setFrame(CGRect::new(CGPoint::new(0.0, 0.0), f.size));
         }
+        self.paint(&c.veil, c.bounds, &c.pieces);
         let x = f.origin.x + ((f.size.width - c.size.width) / 2.0).max(0.0);
         let y = f.origin.y + ((f.size.height - c.size.height) / 2.0).max(0.0);
         c.panel
             .setFrame_display(CGRect::new(CGPoint::new(x, y), c.size), true);
-        if c.shown {
+        // The card shows only where nothing of another app is over it
+        // (it would float over that app's window otherwise).
+        let card = Rect {
+            x: c.bounds.x + ((c.bounds.w as f64 - c.size.width) / 2.0).max(0.0) as i32,
+            y: c.bounds.y + ((c.bounds.h as f64 - c.size.height) / 2.0).max(0.0) as i32,
+            w: c.size.width as u32,
+            h: c.size.height as u32,
+        };
+        let card_clear = subtract(c.bounds, &c.pieces)
+            .iter()
+            .all(|r| !crate::words::intersects(*r, card));
+        if c.shown && card_clear {
             c.veil.orderFrontRegardless();
             c.panel.orderFrontRegardless();
+        } else if c.shown {
+            c.veil.orderFrontRegardless();
+            c.panel.orderOut(None);
         } else {
             c.panel.orderOut(None);
             c.veil.orderOut(None);
         }
         flush(&c.veil);
         flush(&c.panel);
+    }
+
+    /// A block card is up.
+    pub fn has_cards(&self) -> bool {
+        !self.cards.is_empty()
     }
 
     /// Sleep up to `d` on the main thread while still answering AppKit
@@ -547,7 +707,7 @@ impl MacOverlay {
         let mut out = Vec::new();
         let ws = |w: &NSWindow, name: String, out: &mut Vec<String>| {
             let id = WindowId(w.windowNumber().max(0) as u64);
-            let srv = window_info(id).map_or("not in window list".into(), |(r, _, on)| {
+            let srv = window_info(id).map_or("not in window list".into(), |(r, _, on, _)| {
                 format!("server {}x{} at ({},{}) onscreen={on}", r.w, r.h, r.x, r.y)
             });
             out.push(format!(
@@ -608,7 +768,12 @@ impl Overlay for MacOverlay {
         // Reuse blur windows; extra ones are hidden.
         while self.blurs.len() < blurs.len() {
             // S16e: blur boxes are ink (the tint vanished on white pages).
-            let w = self.veil(blurs[self.blurs.len()], self.blur_rgb);
+            let w = self.veil(
+                blurs[self.blurs.len()],
+                self.blur_rgb,
+                VEIL_LEVEL + 1,
+                false,
+            );
             self.blurs.push(w);
         }
         for (i, w) in self.blurs.iter().enumerate() {
@@ -646,12 +811,19 @@ impl Overlay for MacOverlay {
         if !same {
             self.drop_cards();
             for (slot, (window, browser, text)) in want.into_iter().enumerate() {
-                let Some((bounds, pid, onscreen)) = window_info(window) else {
+                let Some((bounds, pid, onscreen, layer)) = window_info(window) else {
                     self.events.push(OverlayEvent::WindowGone(window));
                     continue;
                 };
-                let veil = self.veil(bounds, TINT);
+                let level = if layer > 0.0 {
+                    layer as isize + 1
+                } else {
+                    VEIL_LEVEL
+                };
+                let veil = self.veil(bounds, TINT, level, true);
                 let (panel, size) = self.panel(slot, text);
+                panel.setLevel(level + 1);
+                let pieces = subtract(bounds, &occluders(window, std::process::id() as i32, pid));
                 let c = Card {
                     slot,
                     window,
@@ -663,6 +835,7 @@ impl Overlay for MacOverlay {
                     panel,
                     size,
                     shown: onscreen,
+                    pieces,
                 };
                 self.place(&c);
                 self.cards.push(c);
@@ -677,12 +850,19 @@ impl Overlay for MacOverlay {
         // screen (minimised, app hidden, other Space), drop when it closes.
         let mut gone = Vec::new();
         let mut moved = Vec::new();
+        let me = std::process::id() as i32;
         for (i, c) in self.cards.iter_mut().enumerate() {
             match window_info(c.window) {
-                Some((b, _, on)) => {
-                    if b != c.bounds || on != c.shown {
+                Some((b, _, on, _)) => {
+                    let pieces = if on {
+                        subtract(b, &occluders(c.window, me, c.pid))
+                    } else {
+                        Vec::new()
+                    };
+                    if b != c.bounds || on != c.shown || pieces != c.pieces {
                         c.bounds = b;
                         c.shown = on;
+                        c.pieces = pieces;
                         moved.push(i);
                     }
                 }
@@ -764,4 +944,34 @@ unsafe extern "C" {
 pub fn accessibility_trusted() -> bool {
     // SAFETY: no arguments, no side effects.
     unsafe { AXIsProcessTrusted() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(x: i32, y: i32, w: u32, h: u32) -> Rect {
+        Rect { x, y, w, h }
+    }
+
+    fn area(v: &[Rect]) -> u64 {
+        v.iter().map(|r| r.w as u64 * r.h as u64).sum()
+    }
+
+    #[test]
+    fn subtract_leaves_the_visible_parts() {
+        let base = r(0, 0, 100, 100);
+        assert_eq!(subtract(base, &[]), vec![base]);
+        assert!(subtract(base, &[r(-10, -10, 200, 200)]).is_empty());
+        // A window over the middle: a frame of 4 pieces is left.
+        let left = subtract(base, &[r(25, 25, 50, 50)]);
+        assert_eq!(left.len(), 4);
+        assert_eq!(area(&left), 100 * 100 - 50 * 50);
+        // One over the right half, one outside.
+        let left = subtract(base, &[r(50, -5, 80, 200), r(300, 300, 10, 10)]);
+        assert_eq!(left, vec![r(0, 0, 50, 100)]);
+        // Overlapping holes never cover anything twice.
+        let left = subtract(base, &[r(0, 0, 60, 60), r(40, 40, 60, 60)]);
+        assert_eq!(area(&left), 100 * 100 - (60 * 60 * 2 - 20 * 20));
+    }
 }
