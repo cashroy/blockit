@@ -20,6 +20,8 @@
 # also counts shared system framework pages (AppKit alone is ~50 MB of
 # RSS that every app shares), so it is not the budget.
 # Run it twice: once on an idle desktop, once with a game (and OBS) running.
+# MEASURE_LOG=file keeps the agent modes' --verbose log (counts, block
+# categories and app names; never screen text), e.g. to count cards.
 set -eu
 secs=${1:-60}
 [ $# -gt 0 ] && shift
@@ -50,7 +52,11 @@ foot() {
 
 sample() { # name, then the command (stopped after SECS + 3)
     name=$1; shift
-    "$@" >/dev/null 2>&1 &
+    if [ -n "${MEASURE_LOG:-}" ]; then
+        "$@" >/dev/null 2>>"$MEASURE_LOG" &
+    else
+        "$@" >/dev/null 2>&1 &
+    fi
     pid=$!
     (sleep $((secs + 3)); kill "$pid" 2>/dev/null) &
     stopper=$!
@@ -69,7 +75,7 @@ sample() { # name, then the command (stopped after SECS + 3)
         sleep 1
     done
     { wait "$pid"; } 2>/dev/null || true
-    kill "$stopper" 2>/dev/null || true
+    pkill -P "$stopper" sleep 2>/dev/null || true # its sleep, so it exits quietly
     if [ "$n" -gt 0 ]; then
         avg=$(echo "$cpu / $n" | bc -l)
         printf '%-19s %3d s  CPU avg %5.2f%% (all %4.2f%%) max %6.2f%%  footprint avg %5.1f max %5.1f MB  RSS avg %5.1f max %5.1f MB\n' \
@@ -88,8 +94,8 @@ for m in $modes; do
     capture-bench) sample "$m" "$bin" --capture-bench "$secs" ;;
     ocr-bench) sample "$m" "$bin" --ocr-bench "$secs" ;;
     ocr-bench-accurate) sample "$m" "$bin" --ocr-bench "$secs" --accurate ;;
-    agent-idle) sample "$m" "$bin" --config "$cfg" --no-pixels ;;
-    agent) sample "$m" "$bin" --config "$cfg" --pixels ;;
+    agent-idle) sample "$m" "$bin" --config "$cfg" --no-pixels --verbose ;;
+    agent) sample "$m" "$bin" --config "$cfg" --pixels --verbose ;;
     *) echo "unknown mode: $m" ;;
     esac
 done

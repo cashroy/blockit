@@ -6,6 +6,7 @@ set -u
 DIR="/Library/Application Support/blockit"
 chown -R root:wheel "$DIR/bin" "$DIR/uninstall.sh"
 chmod 755 "$DIR/bin/blockit-service" "$DIR/bin/blockit-agent" "$DIR/uninstall.sh"
+[ -d "$DIR/bin/models" ] && chmod 755 "$DIR/bin/models" && chmod 644 "$DIR/bin/models/"*
 for p in /Library/LaunchDaemons/uk.cashroy.blockit.service.plist /Library/LaunchAgents/uk.cashroy.blockit.agent.plist; do
     chown root:wheel "$p"
     chmod 644 "$p"

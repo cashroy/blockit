@@ -1,6 +1,11 @@
 #!/bin/sh
 # Build the block it. installer for macOS: blockit-<version>.pkg.
 #   installer/mac/build-pkg.sh <dir with universal blockit-service + blockit-agent> <out dir>
+# Pixel scanning needs ONNX Runtime and the int8 models in models/
+# (libonnxruntime.dylib from Microsoft's onnxruntime-osx release, the
+# .onnx files from tools/models/setup.py): they go to bin/models/, where
+# the agent looks first, as in the Windows installer. Without them the
+# package still builds and the agent runs without pixel scanning.
 # Unsigned: signing and notarising need a paid Apple Developer account.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -13,10 +18,21 @@ app="$root/Library/Application Support/blockit"
 mkdir -p "$app/bin" "$root/Library/LaunchDaemons" "$root/Library/LaunchAgents" "$work/scripts"
 cp "$bins/blockit-service" "$bins/blockit-agent" "$app/bin/"
 cp "$here/uninstall.sh" "$app/"
+models="$here/../../models"
+if [ -f "$models/libonnxruntime.dylib" ] && [ -f "$models/nsfw_mobilenet_v2_140_224.int8.onnx" ]; then
+    mkdir -p "$app/bin/models"
+    for f in libonnxruntime.dylib nsfw_mobilenet_v2_140_224.int8.onnx nudenet_320n.int8.onnx \
+             nsfw_checker.int8.onnx MODELS.md; do
+        if [ -f "$models/$f" ]; then cp "$models/$f" "$app/bin/models/"; fi
+    done
+    chmod 644 "$app/bin/models/"*
+else
+    echo "note: no ONNX Runtime or classifier in models/: packaging without pixel scanning" >&2
+fi
 cp "$here/uk.cashroy.blockit.service.plist" "$root/Library/LaunchDaemons/"
 cp "$here/uk.cashroy.blockit.agent.plist" "$root/Library/LaunchAgents/"
 cp "$here/scripts/preinstall" "$here/scripts/postinstall" "$work/scripts/"
-chmod 755 "$app/bin/"* "$app/uninstall.sh" "$work/scripts/"*
+chmod 755 "$app/bin/blockit-service" "$app/bin/blockit-agent" "$app/uninstall.sh" "$work/scripts/"*
 plutil -lint "$root/Library/LaunchDaemons/"*.plist "$root/Library/LaunchAgents/"*.plist
 mkdir -p "$out"
 pkgbuild --root "$root" --scripts "$work/scripts" \
