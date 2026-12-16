@@ -149,6 +149,7 @@ pub fn capture_check() -> bool {
                 return false;
             }
         };
+        ov.use_check_tint();
         if let Err(e) = ov.show(&[Cover::Blur(area)]) {
             eprintln!("overlay: {e}");
             return false;
@@ -241,12 +242,24 @@ pub fn demo(exclude: bool, secs: u32, text: blockit_core::platform::CardText) {
     if let Err(e) = ov.show(&covers) {
         eprintln!("blockit-agent: overlay: {e}");
     }
+    pump(&mut ov, Duration::from_millis(300));
+    for line in ov.describe() {
+        println!("{line}");
+    }
     let end = Instant::now() + Duration::from_secs(secs as u64);
     let mut usage = Usage::new();
+    let mut last = ov.describe();
     while Instant::now() < end {
         let _ = ov.refresh();
         for ev in ov.take_events() {
             crate::log_event(&ev);
+        }
+        let now = ov.describe();
+        if now != last {
+            for line in now.iter().filter(|l| l.starts_with("card")) {
+                println!("{line}");
+            }
+            last = now;
         }
         std::thread::sleep(Duration::from_millis(50));
     }

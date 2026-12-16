@@ -19,19 +19,26 @@ use blockit_core::platform::{
 };
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{
+    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
+};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSButton, NSColor,
-    NSEventMask, NSFont, NSFontWeightBlack, NSFontWeightRegular, NSPanel, NSRunningApplication,
-    NSTextField, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowSharingType,
-    NSWindowStyleMask,
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSApplication,
+    NSApplicationActivationPolicy, NSBackingStoreType, NSButton, NSColor, NSEventMask, NSFont,
+    NSFontAttributeName, NSFontWeightBlack, NSFontWeightBold, NSFontWeightRegular,
+    NSForegroundColorAttributeName, NSPanel, NSRunningApplication, NSTextField, NSView, NSWindow,
+    NSWindowCollectionBehavior, NSWindowSharingType, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CFArray, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGDisplayBounds, CGEvent, CGEventFlags, CGMainDisplayID, CGWindowListCopyWindowInfo,
     CGWindowListOption,
 };
-use objc2_foundation::{NSArray, NSDate, NSDefaultRunLoopMode, NSDictionary, NSNumber, NSString};
+use objc2_foundation::{
+    NSArray, NSDate, NSDefaultRunLoopMode, NSDictionary, NSMutableAttributedString, NSNumber,
+    NSRange, NSString,
+};
+use objc2_quartz_core::CATransaction;
 use std::cell::RefCell;
 use std::time::Duration;
 
@@ -43,8 +50,18 @@ const INK: (f64, f64, f64) = (
     0x0b as f64 / 255.0,
     0x0b as f64 / 255.0,
 );
-/// Above normal and floating windows, below the screen saver.
+/// Body text on the card (Windows `soft`).
+const SOFT: (f64, f64, f64) = (
+    0x3a as f64 / 255.0,
+    0x3a as f64 / 255.0,
+    0x3a as f64 / 255.0,
+);
+/// Above normal and floating windows, below the screen saver. Veils and
+/// blur boxes sit here; card panels one level higher so a veil can never
+/// hide its card. (Set the level after `setFloatingPanel`, which resets it
+/// to `NSFloatingWindowLevel`: that was the S19 "blank white card".)
 const LEVEL: isize = 101; // NSPopUpMenuWindowLevel
+const CARD_LEVEL: isize = LEVEL + 1;
 const CARD_W: f64 = 420.0;
 const PAD: f64 = 28.0;
 /// Virtual key code for W (ANSI layout position; Cmd+W uses the position).
@@ -89,9 +106,18 @@ impl Target {
     }
 }
 
-/// Where a window is now (Quartz points) and who owns it, from the window
+/// Commit pending drawing now. We pump events by hand (no `NSApp.run`),
+/// so don't wait for the run loop's display cycle to push window contents
+/// and Core Animation layers to the window server.
+fn flush(w: &NSWindow) {
+    w.displayIfNeeded();
+    CATransaction::flush();
+}
+
+/// Where a window is now (Quartz points), who owns it, and whether it is
+/// on screen (not minimised, hidden or on another Space), from the window
 /// server. `None` = the window is gone.
-fn window_info(id: WindowId) -> Option<(Rect, i32)> {
+fn window_info(id: WindowId) -> Option<(Rect, i32, bool)> {
     let arr = CGWindowListCopyWindowInfo(CGWindowListOption::OptionIncludingWindow, id.0 as u32)?;
     // SAFETY: CFArray of CFDictionary, toll-free bridged.
     let arr: &NSArray<NSDictionary<NSString, AnyObject>> =
@@ -104,6 +130,8 @@ fn window_info(id: WindowId) -> Option<(Rect, i32)> {
             .map(|n| n.doubleValue())
     };
     let pid = num(&info, "kCGWindowOwnerPID")? as i32;
+    // Missing key = not on screen.
+    let onscreen = num(&info, "kCGWindowIsOnscreen").is_some_and(|v| v != 0.0);
     let b = info
         .objectForKey(&NSString::from_str("kCGWindowBounds"))?
         .downcast::<NSDictionary>()
@@ -116,7 +144,7 @@ fn window_info(id: WindowId) -> Option<(Rect, i32)> {
         w: num(b, "Width")?,
         h: num(b, "Height")?,
     };
-    Some((r.outer(), pid))
+    Some((r.outer(), pid, onscreen))
 }
 
 /// Height of the main display in points (Quartz ↔ Cocoa flip).
@@ -131,6 +159,8 @@ fn ns_rect(r: Rect) -> CGRect {
 
 #[derive(Debug)]
 struct Card {
+    /// Button tag slot (stable while the card lives).
+    slot: usize,
     window: WindowId,
     browser: bool,
     text: CardText,
@@ -139,6 +169,8 @@ struct Card {
     veil: Retained<NSWindow>,
     panel: Retained<NSPanel>,
     size: CGSize,
+    /// Ordered in (the target window is on screen).
+    shown: bool,
 }
 
 /// AppKit overlay. See the module docs.
@@ -148,6 +180,9 @@ pub struct MacOverlay {
     app: Retained<NSApplication>,
     sharing: NSWindowSharingType,
     blurs: Vec<Retained<NSWindow>>,
+    /// Blur box colour: ink (S16e); `--capture-check` uses the tint, a
+    /// colour no page is likely to have, to find the box in a capture.
+    blur_rgb: (f64, f64, f64),
     cards: Vec<Card>,
     target: Retained<Target>,
     events: Vec<OverlayEvent>,
@@ -172,16 +207,22 @@ impl MacOverlay {
                 NSWindowSharingType::ReadOnly
             },
             blurs: Vec::new(),
+            blur_rgb: INK,
             cards: Vec::new(),
             target: Target::new(mtm),
             events: Vec::new(),
         })
     }
 
-    fn style(&self, w: &NSWindow, click_through: bool) {
+    /// `--capture-check`: draw blur boxes in the tint instead of ink.
+    pub fn use_check_tint(&mut self) {
+        self.blur_rgb = TINT;
+    }
+
+    fn style(&self, w: &NSWindow, click_through: bool, level: isize) {
         w.setSharingType(self.sharing);
         w.setIgnoresMouseEvents(click_through);
-        w.setLevel(LEVEL);
+        w.setLevel(level);
         w.setCollectionBehavior(
             NSWindowCollectionBehavior::CanJoinAllSpaces
                 | NSWindowCollectionBehavior::FullScreenAuxiliary
@@ -189,24 +230,43 @@ impl MacOverlay {
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
         w.setHasShadow(false);
+        // Light look whatever the system setting is: the card is white.
+        // SAFETY: extern static from AppKit.
+        let aqua = NSAppearance::appearanceNamed(unsafe { NSAppearanceNameAqua });
+        w.setAppearance(aqua.as_deref());
         // SAFETY: we keep our own Retained; AppKit must not free on close.
         unsafe { w.setReleasedWhenClosed(false) };
     }
 
-    fn veil(&self, r: Rect) -> Retained<NSWindow> {
+    /// A click-through window filled with `color`: card veils and blur
+    /// boxes. The colour is set before the window is first drawn and is
+    /// also painted by a layer-backed content view, so it doesn't depend on
+    /// the window frame redrawing its background later (S19: blur boxes
+    /// stayed the tint after a later `setBackgroundColor(ink)`).
+    fn veil(&self, r: Rect, color: (f64, f64, f64)) -> Retained<NSWindow> {
+        let frame = ns_rect(r);
         // SAFETY: plain init on the main thread.
         let w = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
                 NSWindow::alloc(self.mtm),
-                ns_rect(r),
+                frame,
                 NSWindowStyleMask::Borderless,
                 NSBackingStoreType::Buffered,
-                false,
+                true,
             )
         };
-        self.style(&w, true);
+        self.style(&w, true, LEVEL);
         w.setOpaque(true);
-        w.setBackgroundColor(Some(&rgb(TINT)));
+        w.setBackgroundColor(Some(&rgb(color)));
+        let content = NSView::initWithFrame(
+            NSView::alloc(self.mtm),
+            CGRect::new(CGPoint::new(0.0, 0.0), frame.size),
+        );
+        content.setWantsLayer(true);
+        if let Some(layer) = content.layer() {
+            layer.setBackgroundColor(Some(&rgb(color).CGColor()));
+        }
+        w.setContentView(Some(&content));
         w
     }
 
@@ -226,7 +286,30 @@ impl MacOverlay {
         };
         l.setFont(Some(&NSFont::systemFontOfSize_weight(size, weight)));
         l.setTextColor(Some(&rgb(color)));
+        l.setSelectable(false);
+        l.setDrawsBackground(false);
         l.setPreferredMaxLayoutWidth(CARD_W - 2.0 * PAD);
+        l
+    }
+
+    /// The "block it." wordmark: ink letters, red dot (as on Windows).
+    fn brand(&self) -> Retained<NSTextField> {
+        let s = NSMutableAttributedString::initWithString(
+            NSMutableAttributedString::alloc(),
+            &NSString::from_str("block it."),
+        );
+        let font = NSFont::systemFontOfSize_weight(22.0, unsafe { NSFontWeightBlack });
+        let (ink, red) = (rgb(INK), rgb(RED));
+        // SAFETY: AppKit attribute keys with values of the documented
+        // types (NSFont, NSColor); ranges are inside the 9-char string.
+        unsafe {
+            s.addAttribute_value_range(NSFontAttributeName, &font, NSRange::new(0, 9));
+            s.addAttribute_value_range(NSForegroundColorAttributeName, &ink, NSRange::new(0, 8));
+            s.addAttribute_value_range(NSForegroundColorAttributeName, &red, NSRange::new(8, 1));
+        }
+        let l = NSTextField::labelWithAttributedString(&s, self.mtm);
+        l.setSelectable(false);
+        l.setDrawsBackground(false);
         l
     }
 
@@ -241,6 +324,10 @@ impl MacOverlay {
             )
         };
         b.setTag(tag);
+        // Mouse only: a key press must never trigger a card button (S19
+        // real-Mac run: a "This is wrong" fired while the owner was typing
+        // in another app). Return still works on "Get me out" below.
+        b.setRefusesFirstResponder(true);
         if primary {
             b.setBezelColor(Some(&rgb(RED)));
             b.setKeyEquivalent(&NSString::from_str("\r"));
@@ -251,21 +338,23 @@ impl MacOverlay {
     /// Build the card panel for slot `slot`; returns it and its size.
     fn panel(&self, slot: usize, text: &CardText) -> (Retained<NSPanel>, CGSize) {
         let tag = |a: isize| (slot as isize) << 2 | a;
-        let mut views: Vec<Retained<NSView>> = Vec::new();
-        views.push(Retained::into_super(Retained::into_super(self.label(
-            &text.heading,
-            26.0,
-            true,
-            INK,
-        ))));
-        views.push(Retained::into_super(Retained::into_super(
-            self.label(&text.body, 14.0, false, INK),
-        )));
+        let up = |l: Retained<NSTextField>| -> Retained<NSView> {
+            Retained::into_super(Retained::into_super(l))
+        };
+        let eyebrow = self.label("BLOCKED", 12.0, false, RED);
+        // SAFETY: extern static from AppKit.
+        eyebrow.setFont(Some(&NSFont::systemFontOfSize_weight(12.0, unsafe {
+            NSFontWeightBold
+        })));
+        let mut views: Vec<Retained<NSView>> = vec![
+            up(self.brand()),
+            up(eyebrow),
+            up(self.label(&text.heading, 26.0, true, INK)),
+            up(self.label(&text.body, 14.0, false, SOFT)),
+        ];
         if let Some(q) = &text.quote {
             let s = format!("\u{201c}{}\u{201d} \u{2014} {}", q.text, q.attribution);
-            views.push(Retained::into_super(Retained::into_super(
-                self.label(&s, 13.0, false, INK),
-            )));
+            views.push(up(self.label(&s, 13.0, false, SOFT)));
         }
         let mut buttons: Vec<Retained<NSButton>> =
             vec![self.button(&text.close_label, tag(ACT_CLOSE), true)];
@@ -275,37 +364,53 @@ impl MacOverlay {
         if text.show_struggling {
             buttons.push(self.button("I'm struggling", tag(ACT_STRUGGLING), false));
         }
-        let hint = text.hint.as_ref().map(|h| self.label(h, 11.0, false, INK));
+        let hint = text.hint.as_ref().map(|h| self.label(h, 11.0, false, SOFT));
 
         // Lay out top to bottom (Cocoa y grows upward, so compute heights
         // first and place from the top).
         let inner = CARD_W - 2.0 * PAD;
         let gap = 12.0;
-        let mut heights: Vec<f64> = views.iter().map(|v| v.fittingSize().height).collect();
+        let mut heights: Vec<f64> = views
+            .iter()
+            .map(|v| v.fittingSize().height.ceil())
+            .collect();
         let btn_h = buttons
             .iter()
             .map(|b| b.fittingSize().height)
             .fold(0.0, f64::max);
-        let hint_h = hint.as_ref().map_or(0.0, |h| h.fittingSize().height);
+        // Buttons wrap onto a second row when they don't fit across.
+        let widths: Vec<f64> = buttons
+            .iter()
+            .map(|b| b.fittingSize().width.max(96.0))
+            .collect();
+        let mut rows = 1;
+        let mut x = 0.0;
+        for w in &widths {
+            if x > 0.0 && x + w > inner {
+                rows += 1;
+                x = 0.0;
+            }
+            x += w + 8.0;
+        }
+        let btn_block = rows as f64 * btn_h + (rows - 1) as f64 * 8.0;
+        let hint_h = hint.as_ref().map_or(0.0, |h| h.fittingSize().height.ceil());
         let total = PAD
             + heights.iter().sum::<f64>()
             + gap * heights.len() as f64
-            + btn_h
+            + btn_block
             + if hint.is_some() { gap + hint_h } else { 0.0 }
             + PAD;
         let size = CGSize::new(CARD_W, total.ceil());
 
-        let panel = {
-            NSPanel::initWithContentRect_styleMask_backing_defer(
-                NSPanel::alloc(self.mtm),
-                CGRect::new(CGPoint::new(0.0, 0.0), size),
-                NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
-                NSBackingStoreType::Buffered,
-                false,
-            )
-        };
-        self.style(&panel, false);
-        panel.setFloatingPanel(true);
+        let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
+            NSPanel::alloc(self.mtm),
+            CGRect::new(CGPoint::new(0.0, 0.0), size),
+            NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
+            NSBackingStoreType::Buffered,
+            true,
+        );
+        panel.setFloatingPanel(true); // resets the level: style() comes after
+        self.style(&panel, false, CARD_LEVEL);
         panel.setBecomesKeyOnlyIfNeeded(true);
         panel.setHidesOnDeactivate(false);
         panel.setOpaque(false);
@@ -319,6 +424,7 @@ impl MacOverlay {
         if let Some(layer) = content.layer() {
             layer.setBackgroundColor(Some(&NSColor::whiteColor().CGColor()));
             layer.setCornerRadius(20.0);
+            layer.setMasksToBounds(true);
             layer.setBorderWidth(1.5);
             layer.setBorderColor(Some(&rgb(INK).CGColor()));
         }
@@ -331,8 +437,11 @@ impl MacOverlay {
         }
         y -= btn_h;
         let mut x = PAD;
-        for b in &buttons {
-            let w = b.fittingSize().width.max(96.0);
+        for (b, w) in buttons.iter().zip(widths) {
+            if x > PAD && x - PAD + w > inner {
+                x = PAD;
+                y -= btn_h + 8.0;
+            }
             b.setFrame(CGRect::new(CGPoint::new(x, y), CGSize::new(w, btn_h)));
             content.addSubview(b);
             x += w + 8.0;
@@ -349,13 +458,26 @@ impl MacOverlay {
         (panel, size)
     }
 
+    /// Move a card's veil and panel over its window (centred), ordered in.
     fn place(&self, c: &Card) {
-        c.veil.setFrame_display(ns_rect(c.bounds), true);
         let f = ns_rect(c.bounds);
+        c.veil.setFrame_display(f, true);
+        if let Some(v) = c.veil.contentView() {
+            v.setFrame(CGRect::new(CGPoint::new(0.0, 0.0), f.size));
+        }
         let x = f.origin.x + ((f.size.width - c.size.width) / 2.0).max(0.0);
         let y = f.origin.y + ((f.size.height - c.size.height) / 2.0).max(0.0);
         c.panel
             .setFrame_display(CGRect::new(CGPoint::new(x, y), c.size), true);
+        if c.shown {
+            c.veil.orderFrontRegardless();
+            c.panel.orderFrontRegardless();
+        } else {
+            c.panel.orderOut(None);
+            c.veil.orderOut(None);
+        }
+        flush(&c.veil);
+        flush(&c.panel);
     }
 
     /// Sleep up to `d` on the main thread while still answering AppKit
@@ -395,7 +517,7 @@ impl MacOverlay {
         let pressed: Vec<isize> = self.target.ivars().pressed.borrow_mut().drain(..).collect();
         for tag in pressed {
             let (slot, act) = ((tag >> 2) as usize, tag & 3);
-            let Some(c) = self.cards.get(slot) else {
+            let Some(c) = self.cards.iter().find(|c| c.slot == slot) else {
                 continue;
             };
             let id = c.window;
@@ -410,6 +532,46 @@ impl MacOverlay {
                 _ => {}
             }
         }
+    }
+
+    /// Our own windows as the window server sees them (level, Quartz
+    /// bounds, alpha, on screen) plus each card's subviews: geometry only,
+    /// no pixels. For `--demo` checks.
+    pub fn describe(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let ws = |w: &NSWindow, name: String, out: &mut Vec<String>| {
+            let id = WindowId(w.windowNumber().max(0) as u64);
+            let srv = window_info(id).map_or("not in window list".into(), |(r, _, on)| {
+                format!("server {}x{} at ({},{}) onscreen={on}", r.w, r.h, r.x, r.y)
+            });
+            out.push(format!(
+                "{name}: level {} visible={} alpha {:.2}; {srv}",
+                w.level(),
+                w.isVisible(),
+                w.alphaValue()
+            ));
+        };
+        for (i, b) in self.blurs.iter().enumerate() {
+            ws(b, format!("blur {i}"), &mut out);
+        }
+        for c in &self.cards {
+            ws(&c.veil, format!("card {} veil", c.slot), &mut out);
+            ws(&c.panel, format!("card {} panel", c.slot), &mut out);
+            if let Some(v) = c.panel.contentView() {
+                for sv in v.subviews().iter() {
+                    let f = sv.frame();
+                    out.push(format!(
+                        "  {} {:.0}x{:.0} at ({:.0},{:.0})",
+                        sv.class().name().to_str().unwrap_or("?"),
+                        f.size.width,
+                        f.size.height,
+                        f.origin.x,
+                        f.origin.y
+                    ));
+                }
+            }
+        }
+        out
     }
 
     fn drop_cards(&mut self) {
@@ -439,16 +601,20 @@ impl Overlay for MacOverlay {
             .collect();
         // Reuse blur windows; extra ones are hidden.
         while self.blurs.len() < blurs.len() {
-            let w = self.veil(blurs[self.blurs.len()]);
             // S16e: blur boxes are ink (the tint vanished on white pages).
-            w.setBackgroundColor(Some(&rgb(INK)));
+            let w = self.veil(blurs[self.blurs.len()], self.blur_rgb);
             self.blurs.push(w);
         }
         for (i, w) in self.blurs.iter().enumerate() {
             match blurs.get(i) {
                 Some(r) => {
-                    w.setFrame_display(ns_rect(*r), true);
+                    let f = ns_rect(*r);
+                    w.setFrame_display(f, true);
+                    if let Some(v) = w.contentView() {
+                        v.setFrame(CGRect::new(CGPoint::new(0.0, 0.0), f.size));
+                    }
                     w.orderFrontRegardless();
+                    flush(w);
                 }
                 None => w.orderOut(None),
             }
@@ -474,13 +640,14 @@ impl Overlay for MacOverlay {
         if !same {
             self.drop_cards();
             for (slot, (window, browser, text)) in want.into_iter().enumerate() {
-                let Some((bounds, pid)) = window_info(window) else {
+                let Some((bounds, pid, onscreen)) = window_info(window) else {
                     self.events.push(OverlayEvent::WindowGone(window));
                     continue;
                 };
-                let veil = self.veil(bounds);
+                let veil = self.veil(bounds, TINT);
                 let (panel, size) = self.panel(slot, text);
                 let c = Card {
+                    slot,
                     window,
                     browser,
                     text: text.clone(),
@@ -489,10 +656,9 @@ impl Overlay for MacOverlay {
                     veil,
                     panel,
                     size,
+                    shown: onscreen,
                 };
                 self.place(&c);
-                c.veil.orderFrontRegardless();
-                c.panel.orderFrontRegardless();
                 self.cards.push(c);
             }
         }
@@ -501,25 +667,34 @@ impl Overlay for MacOverlay {
     }
 
     fn refresh(&mut self) -> PlatformResult<()> {
+        // Follow each target window: move with it, hide while it is off
+        // screen (minimised, app hidden, other Space), drop when it closes.
         let mut gone = Vec::new();
-        for c in &mut self.cards {
+        let mut moved = Vec::new();
+        for (i, c) in self.cards.iter_mut().enumerate() {
             match window_info(c.window) {
-                Some((b, _)) if b != c.bounds => {
-                    c.bounds = b;
-                    gone.push(None);
+                Some((b, _, on)) => {
+                    if b != c.bounds || on != c.shown {
+                        c.bounds = b;
+                        c.shown = on;
+                        moved.push(i);
+                    }
                 }
-                Some(_) => {}
-                None => gone.push(Some(c.window)),
+                None => gone.push(c.window),
             }
         }
-        if gone.iter().any(Option::is_some) {
-            let keep: Vec<WindowId> = gone.iter().flatten().copied().collect();
-            for id in &keep {
+        for i in moved {
+            self.place(&self.cards[i]);
+        }
+        if !gone.is_empty() {
+            for id in &gone {
                 self.events.push(OverlayEvent::WindowGone(*id));
             }
             let mut rest = Vec::new();
             for c in self.cards.drain(..) {
-                if keep.contains(&c.window) {
+                if gone.contains(&c.window) {
+                    c.panel.orderOut(None);
+                    c.veil.orderOut(None);
                     c.panel.close();
                     c.veil.close();
                 } else {
@@ -527,9 +702,6 @@ impl Overlay for MacOverlay {
                 }
             }
             self.cards = rest;
-        }
-        for c in &self.cards {
-            self.place(c);
         }
         self.pump();
         Ok(())
