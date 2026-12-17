@@ -33,6 +33,8 @@ const CARD_EVERY: Duration = Duration::from_millis(50);
 /// (two clean reads, 1 s after the last hit).
 const OUT_RECHECK: [Duration; 2] = [Duration::from_millis(250), Duration::from_millis(1100)];
 const USAGE_EVERY: Duration = Duration::from_secs(60);
+/// S24: how often to look at Screen Recording and Accessibility.
+const PERMS_EVERY: Duration = Duration::from_secs(3);
 const BATTERY_EVERY: Duration = Duration::from_secs(30);
 /// S19b (Windows S16b): re-locate a browser's words once its window has
 /// been still this long after a change (a scroll)...
@@ -120,6 +122,8 @@ pub fn run<C: ContextSource>(
 ) -> ! {
     let mut usage = Usage::new();
     let mut last_usage = Instant::now();
+    let mut last_perms = Instant::now() - PERMS_EVERY;
+    let mut perms_sent = None;
     let mut last_poll = Instant::now();
     let mut modes = Modes::default();
     let mut front = front_pid();
@@ -185,6 +189,10 @@ pub fn run<C: ContextSource>(
                 service: svc.link.is_some_and(Link::connected),
                 phone_only: agent.config().protection.phone_pause_only,
             });
+        }
+        if last_perms.elapsed() >= PERMS_EVERY {
+            last_perms = Instant::now();
+            perms_sent = send_permissions(svc, perms_sent);
         }
         if last_usage.elapsed() >= USAGE_EVERY {
             last_usage = Instant::now();
@@ -362,6 +370,25 @@ fn redraw<C: ContextSource>(agent: &Agent<C>, overlay: &mut MacOverlay) {
 
 /// S17c: once a poll. Counts the "Take a breath" waits down and acts on the
 /// finished ones; a new local day resets the daily uses.
+/// S24: tell the service (for the app's setup) when Screen Recording or
+/// Accessibility changes, and again after each reconnect.
+fn send_permissions(
+    svc: Service<'_>,
+    sent: Option<blockit_core::ipc::Permissions>,
+) -> Option<blockit_core::ipc::Permissions> {
+    if !svc.link.is_some_and(Link::connected) {
+        return None;
+    }
+    let now = blockit_core::ipc::Permissions {
+        screen: blockit_capture::mac::screen_access(),
+        accessibility: crate::mac::overlay::accessibility_trusted(),
+    };
+    if sent != Some(now) {
+        svc.send(AgentToService::Permissions(now));
+    }
+    Some(now)
+}
+
 fn wrong_tick<C: ContextSource>(agent: &mut Agent<C>, overlay: &mut MacOverlay, svc: Service<'_>) {
     let new_day = agent.roll_day(blockit_core::clock::local_day());
     let waiting = agent.has_waits();

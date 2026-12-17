@@ -3,8 +3,13 @@
 # It asks the service first: in the menu bar, block it. › Settings…, type
 # your password under "Remove block it." and press Allow removal (with no
 # password set, no approval is needed), then run this within 10 minutes.
+# The app's Remove button runs it the same way (S24); with --keep-stats the
+# counts (stats.json, recall.json) stay for a later install.
 set -u
 DIR="/Library/Application Support/blockit"
+APP="/Applications/block it.app"
+KEEP=0
+[ "${1:-}" = "--keep-stats" ] && KEEP=1
 if [ "$(id -u)" -ne 0 ]; then
     echo "Run it with sudo." >&2
     exit 1
@@ -34,6 +39,21 @@ while pgrep -x blockit-service >/dev/null || pgrep -x blockit-agent >/dev/null; 
 done
 rm -f /Library/LaunchAgents/uk.cashroy.blockit.agent.plist \
       /Library/LaunchDaemons/uk.cashroy.blockit.service.plist
-rm -rf "$DIR"
+# The settings app (S24): it may be the one that asked, so stop it too.
+pkill -x blockit 2>/dev/null || true
+rm -rf "$APP"
+if [ "$KEEP" -eq 1 ] && [ -d "$DIR/data" ]; then
+    keep=$(mktemp -d /tmp/blockit-keep.XXXXXX)
+    for f in stats.json recall.json; do
+        [ -f "$DIR/data/$f" ] && mv "$DIR/data/$f" "$keep/"
+    done
+    rm -rf "$DIR"
+    mkdir -p "$DIR/data"
+    chmod 700 "$DIR/data"
+    mv "$keep"/* "$DIR/data/" 2>/dev/null || true
+    rmdir "$keep"
+else
+    rm -rf "$DIR"
+fi
 pkgutil --forget uk.cashroy.blockit >/dev/null 2>&1 || true
 echo "block it. is removed."

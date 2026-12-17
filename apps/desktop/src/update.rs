@@ -12,9 +12,14 @@
 //! uninstall gate), and [`update_install`] checks the file again and starts
 //! it with `msiexec` (Windows asks for an administrator's OK). Nothing is
 //! installed without the password. The folder is emptied at the next start.
+//!
+//! macOS (S24): the newest `vX.Y.Z-mac` release's `blockit-X.Y.Z.pkg`, kept
+//! in `~/Library/Application Support/blockit/update/`, checked the same
+//! way and opened in Installer (which asks for an administrator; the
+//! package's preinstall asks the service's gate, so it stops without the
+//! approval). Nothing installs silently.
 
 use blockit_cloud::update::{self, Platform, Release};
-use blockit_cloud::winhttp::WinHttp;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -36,8 +41,14 @@ static FOUND: Mutex<Option<(Release, Option<PathBuf>)>> = Mutex::new(None);
 static DONE: AtomicU64 = AtomicU64::new(0);
 static TOTAL: AtomicU64 = AtomicU64::new(0);
 
+const PLATFORM: Platform = if cfg!(target_os = "macos") {
+    Platform::Mac
+} else {
+    Platform::Windows
+};
+
 fn dir() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("blockit").join("update"))
+    crate::os::user_dir().map(|d| d.join("update"))
 }
 
 /// At start: delete an installer left from an earlier update (in use only
@@ -53,8 +64,8 @@ pub fn clear_leftovers() {
 #[tauri::command]
 pub async fn update_check() -> Option<Update> {
     tauri::async_runtime::spawn_blocking(|| {
-        let http = WinHttp::with_timeout(8_000).ok()?;
-        let rel = update::check(&http, blockit_core::VERSION, Platform::Windows).ok()??;
+        let http = crate::os::http_with_timeout(8_000).ok()?;
+        let rel = update::check(&http, blockit_core::VERSION, PLATFORM).ok()??;
         let out = Update {
             version: rel.version.clone(),
             current: blockit_core::VERSION,
@@ -109,13 +120,14 @@ pub fn update_progress() -> (u64, u64) {
 /// bar and no Files in Use stop (see `run_uninstaller`).
 #[tauri::command]
 pub fn update_install(app: tauri::AppHandle) -> Result<(), String> {
-    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED};
-    use windows::Win32::UI::Shell::{
-        SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    use windows::core::{HSTRING, PCWSTR};
+    let path = checked_download()?;
+    start_installer(&path)?;
+    app.exit(0);
+    Ok(())
+}
 
+/// The downloaded installer, checked again right before it runs.
+fn checked_download() -> Result<PathBuf, String> {
     let (rel, path) = FOUND
         .lock()
         .unwrap_or_else(|p| p.into_inner())
@@ -129,6 +141,35 @@ pub fn update_install(app: tauri::AppHandle) -> Result<(), String> {
         let _ = std::fs::remove_file(&path);
         return Err("The downloaded file changed, so it was deleted. Press Update again.".into());
     }
+    Ok(path)
+}
+
+/// macOS: open the .pkg in Installer (it asks for an administrator).
+#[cfg(target_os = "macos")]
+fn start_installer(path: &std::path::Path) -> Result<(), String> {
+    let ok = std::process::Command::new("/usr/bin/open")
+        .arg("-b")
+        .arg("com.apple.installer")
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if ok {
+        Ok(())
+    } else {
+        Err("Couldn't open Installer.".into())
+    }
+}
+
+#[cfg(windows)]
+fn start_installer(path: &std::path::Path) -> Result<(), String> {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED};
+    use windows::Win32::UI::Shell::{
+        SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{HSTRING, PCWSTR};
+
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
     let system32 = std::path::Path::new(&root).join("System32");
     let msiexec = HSTRING::from(system32.join("msiexec.exe").as_os_str());
@@ -159,25 +200,15 @@ pub fn update_install(app: tauri::AppHandle) -> Result<(), String> {
         // SAFETY: the handle came from ShellExecuteExW and is closed once.
         let _ = unsafe { CloseHandle(info.hProcess) };
     }
-    app.exit(0);
     Ok(())
 }
 
 /// Opens the release page from [`update_check`] in the web browser.
 #[tauri::command]
 pub fn update_open(url: String) -> Result<(), String> {
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    use windows::core::HSTRING;
     // Only our own release pages are ever opened here.
     if !url.starts_with(update::RELEASES_PAGE) || url.contains(['"', ' ', '\\']) {
         return Err("unexpected address".into());
     }
-    let (verb, file) = (HSTRING::from("open"), HSTRING::from(url));
-    // SAFETY: valid strings that outlive the call.
-    let r = unsafe { ShellExecuteW(None, &verb, &file, None, None, SW_SHOWNORMAL) };
-    if (r.0 as isize) <= 32 {
-        return Err("Couldn't open the web browser.".into());
-    }
-    Ok(())
+    crate::os::open_url(&url)
 }

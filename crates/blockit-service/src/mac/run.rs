@@ -78,6 +78,8 @@ struct Agent {
     id: u64,
     conn: Arc<Conn>,
     usage_logged: Option<Instant>,
+    /// S24: what the agent last said about its permissions.
+    permissions: Option<blockit_core::ipc::Permissions>,
 }
 
 impl Ctx {
@@ -451,6 +453,7 @@ fn serve_agent(
                     id,
                     conn: conn.clone(),
                     usage_logged: None,
+                    permissions: None,
                 },
             );
             Ok((id, st.config.without_secrets(), st.paused(), wrong_used(&st)))
@@ -584,6 +587,18 @@ fn handle(ctx: &Ctx, uid: u32, conn: &Conn, m: AgentToService) {
             drop(st);
             let _ = conn.send(&used);
         }
+        AgentToService::Permissions(p) => {
+            if let Some(a) = st.agents.get_mut(&uid)
+                && a.permissions != Some(p)
+            {
+                slog!(
+                    "agent (user {uid}): screen recording {}, accessibility {}",
+                    if p.screen { "on" } else { "off" },
+                    if p.accessibility { "on" } else { "off" }
+                );
+                a.permissions = Some(p);
+            }
+        }
         // Not on macOS yet: sharing samples (cloud) and dev frames.
         AgentToService::Improve(_)
         | AgentToService::DevFrame { .. }
@@ -619,7 +634,7 @@ fn serve_ui(ctx: &Ctx, conn: &Conn, reader: &mut UnixStream, who: Peer, protocol
     let mut ui = UiConn::new(Instant::now());
     if conn.send(&welcome) {
         while let Ok(req) = read_frame::<_, UiToService>(reader) {
-            let r = ui_request(ctx, &mut ui, req);
+            let r = ui_request(ctx, &mut ui, who.uid, req);
             if !conn.send(&r) {
                 break;
             }
@@ -629,7 +644,8 @@ fn serve_ui(ctx: &Ctx, conn: &Conn, reader: &mut UnixStream, who: Peer, protocol
     slog!("settings app disconnected (pid {})", who.pid);
 }
 
-fn ui_request(ctx: &Ctx, conn: &mut UiConn, req: UiToService) -> ServiceToUi {
+/// `uid`: the app's user (whose agent's permissions the status carries).
+fn ui_request(ctx: &Ctx, conn: &mut UiConn, uid: u32, req: UiToService) -> ServiceToUi {
     let (day, minute) = local_clock();
     let mut guard = ctx.lock();
     let st = &mut *guard;
@@ -703,6 +719,9 @@ fn ui_request(ctx: &Ctx, conn: &mut UiConn, req: UiToService) -> ServiceToUi {
             to_agents.push(ServiceToAgent::Resume);
         }
         None => {}
+    }
+    if let ServiceToUi::Status(s) = &mut reply {
+        s.permissions = st.agents.get(&uid).and_then(|a| a.permissions);
     }
     let conns = st.agent_conns();
     drop(guard);

@@ -757,6 +757,7 @@ pub fn render_png(dir: &std::path::Path) -> std::io::Result<()> {
         paired: false,
         agents_connected: 1,
         pause_phone_only: false,
+        permissions: None,
     };
     let stats = StatsView {
         streak_days: 12,
@@ -866,6 +867,7 @@ pub fn hold(secs: u64) {
             paired: false,
             agents_connected: 1,
             pause_phone_only: false,
+            permissions: None,
         }),
         stats: Some(StatsView::default()),
         ..Model::default()
@@ -1048,6 +1050,7 @@ mod tests {
             paired: false,
             agents_connected: 1,
             pause_phone_only: false,
+            permissions: None,
         }
     }
 

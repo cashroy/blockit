@@ -1,22 +1,16 @@
-//! S16d Storage page, the part kept under this Windows account (the service
+//! S16d Storage page, the part kept under this user account (the service
 //! sizes its own stores): the screen checker's log and the app window's
 //! browser data. Worked out only while the page is open.
+//!
+//! macOS (S24): the agent logs to launchd (no file of ours), so the log
+//! row reads 0; the window's data is WKWebView's folders.
 
 use blockit_core::storage::{self, AGENT_LOG_CAP, StoreId, StoreItem};
 use std::path::PathBuf;
 
-fn local() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-}
-
-/// `%LOCALAPPDATA%\blockit` (agent logs).
+/// `%LOCALAPPDATA%\blockit` (agent logs) on Windows.
 fn agent_dir() -> Option<PathBuf> {
-    local().map(|d| d.join("blockit"))
-}
-
-/// The app window's WebView data (Tauri identifier folder).
-pub fn webview_dir() -> Option<PathBuf> {
-    local().map(|d| d.join("app.blockit.settings"))
+    crate::os::user_dir()
 }
 
 /// Marker: clear the WebView data the next time the app opens (it's in
@@ -27,10 +21,17 @@ fn clear_marker() -> Option<PathBuf> {
 
 /// Called first thing in `main`, before the window (and WebView) start.
 pub fn clear_pending() {
-    if let (Some(m), Some(w)) = (clear_marker(), webview_dir())
+    if let Some(m) = clear_marker()
         && m.exists()
     {
-        let _ = std::fs::remove_dir_all(w.join("EBWebView"));
+        for w in crate::os::webview_dirs() {
+            // Windows: WebView2's folder; macOS: WKWebView's whole folders.
+            if cfg!(windows) {
+                let _ = std::fs::remove_dir_all(w.join("EBWebView"));
+            } else {
+                let _ = std::fs::remove_dir_all(w);
+            }
+        }
         let _ = std::fs::remove_file(m);
     }
 }
@@ -49,7 +50,10 @@ pub fn local_storage() -> Vec<LocalItem> {
         .map(|d| vec![d.join("agent.log"), d.join("agent.old.log")])
         .unwrap_or_default();
     let (b, n) = storage::files_usage(&logs);
-    let cache = webview_dir().map_or((0, 0), |d| storage::dir_usage(&d));
+    let cache = crate::os::webview_dirs()
+        .iter()
+        .map(|d| storage::dir_usage(d))
+        .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
     let pending = clear_marker().is_some_and(|m| m.exists());
     vec![
         LocalItem {

@@ -1239,6 +1239,8 @@ fn handle(ctx: &Ctx, session: u32, pipe: &Pipe, m: AgentToService) {
             drop(st);
             let _ = pipe.send(&used, SEND_TIMEOUT_MS);
         }
+        // macOS only.
+        AgentToService::Permissions(_) => {}
         AgentToService::Improve(s) => {
             let imp = st.config.improve;
             drop(st);
