@@ -14,6 +14,8 @@ export const PROJECT = {
 };
 const HEARTBEAT_MS = 5 * 60_000;
 const PAIRING_CHECKIN_MS = 30_000;
+/** S26: while an unblock request waits, check in this often (no live socket here). */
+const ASKING_MS = 10 * 60_000;
 
 let deps = null;
 let running = null;
@@ -146,6 +148,12 @@ export async function view() {
   };
 }
 
+/** Send queued events now (before the extension removes itself). */
+export async function flush() {
+  const c = await creds();
+  if (c?.on && c.device_id) await upload(c);
+}
+
 /** Something to tell partners: check in soon. */
 export function kick() {
   creds().then((c) => {
@@ -172,10 +180,11 @@ async function step(force) {
     c.problem = null;
     c.last_checkin_ms = now;
     c.partners = (k.partners ?? []).map((p) => ({ name: p.display_name, role: p.role }));
-    const pairing = (c.pairing_until ?? 0) > now;
+    const pairing = (c.pairing_until ?? 0) > now || (c.asking_until ?? 0) > now;
     c.next_checkin = now + (pairing ? PAIRING_CHECKIN_MS : HEARTBEAT_MS);
     await saveCreds(c);
     await upload(c);
+    await withdraw(c);
     if (k.pending > 0 || force || now > (c.next_poll ?? 0)) await poll(c);
   } catch (e) {
     c.problem = String(e.message ?? e);
@@ -207,6 +216,50 @@ async function upload(c) {
   }
   const left = ((await chrome.storage.local.get('queue')).queue ?? []).slice(queue.length);
   await chrome.storage.local.set({ queue: left });
+}
+
+/**
+ * S26: send an unblock request ("Ask a parent" on the card). The row holds
+ * the app ("Chrome"), the site's host and the category: never the URL, a
+ * title or page text. Returns the request id.
+ */
+export async function ask({ category, domain }) {
+  const c = await creds();
+  if (!c?.on || !c.device_id) throw new Error('Online features are off.');
+  if (!(c.partners ?? []).length) throw new Error('No partner is paired yet.');
+  const host = /^[a-z0-9.-]{1,253}$/.test(domain ?? '') ? domain : null;
+  const rows = await http('/rest/v1/unblock_requests?select=id', {
+    token: await token(c),
+    body: { device_id: c.device_id, app_name: 'Chrome', domain: host, category },
+    prefer: 'return=representation',
+  });
+  const id = rows?.[0]?.id;
+  if (!id) throw new Error('No request id came back.');
+  c.sent = [...(c.sent ?? []), id].slice(-100);
+  c.asking_until = Date.now() + ASKING_MS;
+  c.next_checkin = 0;
+  await saveCreds(c);
+  return id;
+}
+
+/**
+ * S25 shape: withdraw sent requests whose card went (let off, closed, moved
+ * on, or the browser restarted), so the partner's phone stops offering an
+ * approval nobody waits for.
+ */
+async function withdraw(c) {
+  const sent = c.sent ?? [];
+  if (!sent.length) return;
+  const keep = (await deps.waiting()).filter((id) => sent.includes(id));
+  if (keep.length === sent.length) return;
+  try {
+    await rpc(c, 'device_withdraw_unblocks', { p_keep: keep });
+  } catch (e) {
+    // Refused (e.g. a server without S25): don't retry forever.
+    if (!(e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 429)) throw e;
+  }
+  c.sent = keep;
+  await saveCreds(c);
 }
 
 async function poll(c) {
@@ -266,6 +319,22 @@ async function apply(a) {
       if (!a.domain) return 'apps are not used on a Chromebook';
       if (!s.allow.includes(a.domain)) s.allow.push(a.domain);
       break;
+    case 'reset_password':
+      // A temporary password from the partner (Argon2id, checked by the engine).
+      s.password_hash = a.hash;
+      await logEvent({ kind: 'password_reset' });
+      break;
+    case 'uninstall_token':
+      // One use, until it expires: "Remove block it." in the popup takes it.
+      await chrome.storage.local.set({ uninstall_token: { hash: a.hash, expires_at_ms: a.expires_at_ms } });
+      return null;
+    case 'approve_unblock':
+      // Lets off only the card that asked, if it still waits; else nothing.
+      await deps.answer(a.request_id, true, Math.min(Math.max(a.minutes, 1), 240));
+      return null;
+    case 'deny_unblock':
+      await deps.answer(a.request_id, false, 0);
+      return null;
     default:
       return 'not on Chromebook yet';
   }

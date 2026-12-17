@@ -5,14 +5,13 @@
 //
 // classifier (every planned crop) → detector (only when the classifier is
 // unsure) → checker (only on a crop that would count) → vote per tab.
+//
+// The models run in a worker (models.js) that stops MODELS_IDLE_MS after the
+// last crop, which gives ORT's ~80 MB back within seconds. The state that
+// must outlive it (change gate, vote, clean-crop cache) stays here, in the
+// small Rust engine.
 
 import { Engine } from './engine.js';
-import * as ort from './ort/ort.wasm.min.mjs';
-
-ort.env.wasm.numThreads = 1;
-ort.env.wasm.proxy = false;
-ort.env.wasm.wasmPaths = chrome.runtime.getURL('ort/');
-ort.env.logLevel = 'error';
 
 /** Frames are scanned at most this wide (CSS px of a laptop screen). */
 const MAX_W = 1024; // the PC's first mip level <= 1024 wide (win.rs)
@@ -22,38 +21,69 @@ const CACHE_TTL_MS = 30_000;
 /** Crops per scan; the rest wait for the next idle tick (plan.rs). */
 const LATER_PER_TICK = 8;
 
-const MODELS = {
-  classifier: 'models/nsfw_mobilenet_v2_140_224.int8.onnx',
-  detector: 'models/nudenet_320n.int8.onnx',
-  checker: 'models/nsfw_checker.int8.onnx',
-};
+/** Stop the model worker this long after its last crop (S26). A restart
+ * costs ~0.2 s plus the first run, and scrolling scans about once a second. */
+const MODELS_IDLE_MS = 5_000;
 
 let E = null;
-const sessions = {};
 const cache = new Map(); // fingerprint → time
 let lastKey = null;
 let later = [];
-const perf = { scans: 0, crops: 0, cached: 0, det: 0, chk: 0, ms: 0, maxMs: 0, decodeMs: 0 };
+const perf = { scans: 0, crops: 0, cached: 0, det: 0, chk: 0, ms: 0, maxMs: 0, decodeMs: 0, starts: 0 };
 
 async function engine() {
   if (!E) E = await Engine.load(await (await fetch('blockit.wasm')).arrayBuffer());
   return E;
 }
 
-async function session(name) {
-  sessions[name] ??= ort.InferenceSession.create(chrome.runtime.getURL(MODELS[name]), {
-    executionProviders: ['wasm'],
-    graphOptimizationLevel: 'all',
-    enableCpuMemArena: false,
-    enableMemPattern: false,
-  });
-  return sessions[name];
+// ------------------------------------------------------------ model worker
+
+let worker = null;
+let loaded = new Set();
+let idle = null;
+let nextId = 0;
+const waiting = new Map();
+
+function stopModels() {
+  clearTimeout(idle);
+  idle = null;
+  worker?.terminate();
+  worker = null;
+  loaded = new Set();
+  for (const w of waiting.values()) w.no(new Error('models stopped'));
+  waiting.clear();
 }
 
+function models() {
+  if (worker) return worker;
+  perf.starts++;
+  worker = new Worker('models.js', { type: 'module' });
+  worker.onmessage = ({ data: r }) => {
+    const w = waiting.get(r.id);
+    waiting.delete(r.id);
+    if (r.error) w?.no(new Error(r.error));
+    else w?.ok(r.out);
+  };
+  worker.onerror = (e) => {
+    e.preventDefault?.();
+    stopModels();
+  };
+  return worker;
+}
+
+/** One model run in the worker. `data` is ours (Engine.tensor copies). */
 async function run(name, data, dims) {
-  const s = await session(name);
-  const out = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', data, dims) });
-  return out[s.outputNames[0]].data;
+  clearTimeout(idle);
+  const w = models();
+  loaded.add(name);
+  const id = ++nextId;
+  const out = new Promise((ok, no) => waiting.set(id, { ok, no }));
+  w.postMessage({ id, name, data, dims, base: chrome.runtime.getURL('') }, [data.buffer]);
+  try {
+    return await out;
+  } finally {
+    if (!waiting.size) idle = setTimeout(stopModels, MODELS_IDLE_MS);
+  }
 }
 
 const RANK = { clean: 0, weak: 1, positive: 2 };
@@ -215,7 +245,7 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
     return true;
   }
   if (m.t === 'perf') {
-    reply({ ...perf, loaded: Object.keys(sessions), heap: performance.memory?.usedJSHeapSize });
+    reply({ ...perf, loaded: [...loaded], running: !!worker, heap: performance.memory?.usedJSHeapSize });
     return false;
   }
   return false;

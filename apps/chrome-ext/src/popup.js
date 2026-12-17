@@ -1,4 +1,4 @@
-// block it. popup: status, counts, settings, password and partners.
+// block it. popup: one sentence of state, then settings as label rows.
 const $ = (id) => document.getElementById(id);
 const send = (m) => chrome.runtime.sendMessage(m);
 const msg = (t = '') => ($('msg').textContent = t);
@@ -8,6 +8,17 @@ if (new URLSearchParams(location.search).get('welcome')) {
 }
 
 let st = null;
+
+const STRICT_WHY = {
+  relaxed: 'Fewer false blocks. Only clearly explicit content.',
+  standard: 'The default. Explicit images, video and text.',
+  strict: 'Also suggestive content. Best for children.',
+};
+const MODE_WHY = {
+  self: '"This is wrong" lets a page off at once.',
+  parent: '"This is wrong" needs the password or a partner\'s yes.',
+};
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 function sum(counts) {
   return ['explicit_image', 'explicit_text', 'adult_domain', 'suggestive'].reduce((n, k) => n + (counts?.[k] ?? 0), 0);
@@ -19,16 +30,24 @@ async function refresh() {
   const s = st.settings;
   const paused = s.paused_until > Date.now();
   $('state').textContent = paused
-    ? 'Paused till ' + new Date(s.paused_until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-    : 'Protected';
-  $('state').className = 'tag ' + (paused ? 'paused' : 'on');
+    ? 'Paused till ' + new Date(s.paused_until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.'
+    : 'Protection is on.';
   $('pause').hidden = paused;
   $('resume').hidden = !paused;
-  $('n-blocks').textContent = sum(st.today);
-  $('n-words').textContent = st.today.blurred_words ?? 0;
-  $('n-total').textContent = sum(st.total);
+  const today = sum(st.today);
+  const words = st.today.blurred_words ?? 0;
+  $('summary').textContent =
+    (today ? `${plural(today, 'block')} today, ` : 'Nothing blocked today, ') +
+    `${sum(st.total)} in all.` +
+    (words ? ` ${plural(words, 'word')} covered today.` : '');
   $('strictness').value = s.strictness;
+  $('strict-why').textContent = STRICT_WHY[s.strictness] ?? '';
   $('mode').value = s.mode;
+  $('mode-why').textContent = MODE_WHY[s.mode] ?? '';
+  $('rm-proof').hidden = !s.hasPassword;
+  $('rm-why').textContent = s.hasPassword
+    ? 'Needs the password, or an uninstall token from a partner. Your partners are told.'
+    : 'Your partners are told. Set a password so this needs it.';
   $('struggling').checked = s.struggling_notice;
   $('pw-wrap').hidden = !s.hasPassword;
   $('pw-old').hidden = !s.hasPassword;
@@ -99,6 +118,13 @@ $('offline').onclick = async () => {
   const r = await send({ t: 'online', on: false, password: $('pw').value });
   msg(r?.ok ? '' : r?.why);
   await refresh();
+};
+$('rm').onclick = async () => {
+  if (!confirm('Remove block it. from this Chromebook?')) return;
+  msg();
+  const r = await send({ t: 'remove', proof: $('rm-proof').value });
+  $('rm-proof').value = '';
+  if (r && !r.ok) msg(r.why);
 };
 $('pair').onclick = async () => {
   msg();

@@ -3,7 +3,7 @@
   "name": "block it.",
   "short_name": "block it.",
   "version": "0.1.8",
-  "description": "Free, on-device blocker for sexually explicit content. Nothing you see leaves this Chromebook: only counts.",
+  "description": "Free content blocker for explicit pictures, video and text. It runs on this Chromebook: only counts leave it.",
   "minimum_chrome_version": "116",
   "incognito": "spanning",
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },

@@ -1,32 +1,34 @@
-body { width: 360px; margin: 0; padding: 16px; font-size: 15px; line-height: 1.45; }
-body.page { width: auto; max-width: 420px; margin: 24px auto; }
-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+/* block it. popup: label rows and one sentence of state (docs/DESIGN.md). */
+body { width: 380px; margin: 0; padding: 20px; font-size: 15px; line-height: 1.45; }
+body.page { width: auto; max-width: 520px; margin: 32px auto; }
+header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 16px; }
 .logo { margin: 0; font-size: 24px; }
-.box { display: flex; flex-direction: column; gap: 10px; padding: 16px; margin-bottom: 12px; border: var(--border); border-radius: var(--radius-card); }
-.box p { margin: 0; }
-.eyebrow { font-size: 11px; }
+p { margin: 0; }
 .small { font-size: 13px; }
+.note { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.note .btn { align-self: flex-start; }
+.state { display: flex; flex-direction: column; gap: 8px; margin-bottom: 24px; }
+.state h1 { margin: 0; font-size: 30px; line-height: 1.05; font-weight: 900; letter-spacing: -0.035em; }
+.state .lead { font-size: 15px; color: var(--soft); font-variant-numeric: tabular-nums; }
 .row { display: flex; gap: 8px; align-items: center; }
-.row > input { flex: 1; min-width: 0; }
+/* The popup is narrower than theme.css's stacking point: keep small controls beside their label. */
+.lrow { grid-template-columns: minmax(0, 1fr) auto; padding: 14px 0; }
+.lrow.stack { grid-template-columns: 1fr; }
+.lrow.stack > .ctl { justify-content: flex-start; flex-wrap: nowrap; }
+.lrow .ctl > input[type=text], .lrow .ctl > input[type=password] { flex: 1; min-width: 0; }
 .btn.small { min-height: 40px; padding: 0 16px; font-size: 14px; }
-input[type=text], input[type=password], select { min-height: 40px; padding: 0 14px; font: inherit; border: 1.5px solid var(--ink); border-radius: var(--radius-pill); background: var(--paper); }
-label { display: flex; flex-direction: column; gap: 4px; font-weight: 700; font-size: 13px; }
-label.check { flex-direction: row; align-items: center; gap: 8px; font-weight: 600; }
-.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
-.stats b { display: block; font-size: 28px; font-weight: 900; letter-spacing: -0.03em; }
-.stats span { font-size: 12px; color: var(--soft); }
+input[type=text], input[type=password], select { min-height: 40px; padding: 0 14px; font: inherit; font-size: 14px; border: 1.5px solid var(--ink); border-radius: var(--radius-pill); background: var(--paper); }
+input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--ink); }
 .list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.list:empty { display: none; }
 .list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.list button { border: 0; background: none; color: var(--red); font: inherit; font-weight: 800; cursor: pointer; }
-.code { font-size: 30px; font-weight: 900; letter-spacing: .12em; text-align: center; color: var(--red); }
+.link { padding: 0 4px; border: 0; background: none; font: inherit; font-size: 14px; font-weight: 800; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; cursor: pointer; white-space: nowrap; }
+.code { margin: 8px 0; font-size: 34px; font-weight: 900; letter-spacing: .1em; font-variant-numeric: tabular-nums; }
 .msg:empty { display: none; }
-.msg { margin: 0 0 12px; font-weight: 700; color: var(--red-deep); }
-.tag.on { color: var(--ink); }
-.tag.paused { color: var(--red); }
-footer { text-align: center; }
-/* S21: update notice */
-.box.update { border-color: var(--red); border-width: 2px; }
+.msg { margin: 16px 0 0; font-weight: 700; color: var(--red-deep); }
+footer { margin-top: 20px; }
 .steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+#on-ui { display: flex; flex-direction: column; gap: 8px; }
 
-/* hidden must win over .box/.btn display (else the update and welcome boxes always show) */
+/* hidden must win over display rules (else the update and welcome notes always show) */
 [hidden] { display: none !important; }
