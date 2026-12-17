@@ -1056,7 +1056,6 @@ fn render_card(g: &Gfx, e: &mut Entry, dpi: u32, frame_w: i32) -> PlatformResult
     let inner = card_w - 2.0 * PAD;
 
     let brand = g.layout("block it.", 22.0, 900, inner, 1.0, -0.03)?;
-    let eyebrow = g.layout("BLOCKED", 13.0, 700, inner, 1.0, 0.14)?;
     let heading = g.layout(&e.text.heading, 34.0, 900, inner, 1.02, -0.035)?;
     let body = g.layout(&e.text.body, 17.0, 400, inner, 1.6, 0.0)?;
     let mut labels = vec![(
@@ -1104,7 +1103,6 @@ fn render_card(g: &Gfx, e: &mut Entry, dpi: u32, frame_w: i32) -> PlatformResult
     let mb = metrics(&brand);
     let mh = metrics(&heading);
     let mbody = metrics(&body);
-    let me = metrics(&eyebrow);
     // Buttons: in a row if they fit, else stacked.
     let widths: Vec<f32> = labels
         .iter()
@@ -1120,8 +1118,6 @@ fn render_card(g: &Gfx, e: &mut Entry, dpi: u32, frame_w: i32) -> PlatformResult
     let mut y = PAD;
     let y_brand = y;
     y += mb.height.max(22.0) + 18.0;
-    let y_eyebrow = y;
-    y += me.height + 12.0;
     let y_heading = y;
     y += mh.height + 10.0;
     let y_body = y;
@@ -1274,22 +1270,6 @@ fn render_card(g: &Gfx, e: &mut Entry, dpi: u32, frame_w: i32) -> PlatformResult
                 D2D1_DRAW_TEXT_OPTIONS_NONE,
             );
 
-            // Eyebrow: 28×2 red rule + red caps.
-            rt.FillRectangle(
-                &D2D_RECT_F {
-                    left: PAD,
-                    top: y_eyebrow + me.height / 2.0 - 1.0,
-                    right: PAD + 28.0,
-                    bottom: y_eyebrow + me.height / 2.0 + 1.0,
-                },
-                &red,
-            );
-            rt.DrawTextLayout(
-                v(PAD + 38.0, y_eyebrow),
-                &eyebrow,
-                &red,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
-            );
             rt.DrawTextLayout(
                 v(PAD, y_heading),
                 &heading,
