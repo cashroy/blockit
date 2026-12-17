@@ -11,6 +11,8 @@
 //! - "I'm struggling" (menu or block card) asks the service for a quote and
 //!   shows the support panel (counted like on Windows).
 //!
+//! - "Open block it." (S24) opens the app (`/Applications/block it.app`),
+//!   shown only when it's installed.
 //! - "Settings…" opens the settings window ([`super::settings`]): set or
 //!   change the password, allow an uninstall, see the counts.
 //! - Without the Accessibility permission, "Allow Accessibility…" shows how
@@ -56,6 +58,9 @@ const T_RESUME: isize = 4;
 const T_STRUGGLING: isize = 5;
 const T_SETTINGS: isize = 6;
 const T_AX: isize = 7;
+const T_APP: isize = 8;
+/// The block it. app the .pkg installs (S24).
+const APP_PATH: &str = "/Applications/block it.app";
 const T_AX_OPEN: isize = 30;
 /// How often trust is checked again while Accessibility is off.
 const AX_RECHECK: Duration = Duration::from_secs(5);
@@ -185,6 +190,9 @@ impl MenuBar {
         let status = menu_item(mtm, "Protecting", None, 0);
         status.setEnabled(false);
 
+        let app = menu_item(mtm, "Open block it.", Some(&target), T_APP);
+        app.setHidden(!std::path::Path::new(APP_PATH).exists());
+
         let pause = menu_item(mtm, "Pause", None, 0);
         let sub = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("Pause"));
         sub.setAutoenablesItems(false);
@@ -203,7 +211,7 @@ impl MenuBar {
             menu.addItem(i);
         }
         menu.addItem(&NSMenuItem::separatorItem(mtm));
-        for i in [&pause, &resume, &struggling] {
+        for i in [&app, &pause, &resume, &struggling] {
             menu.addItem(i);
         }
         menu.addItem(&NSMenuItem::separatorItem(mtm));
@@ -333,6 +341,7 @@ impl MenuBar {
             T_RESUME => self.start(Want::Resume, None),
             T_STRUGGLING => self.struggling(false),
             T_SETTINGS => self.settings.open(),
+            T_APP => open_app(),
             T_AX => {
                 self.ax_shown = true;
                 self.accessibility();
@@ -527,6 +536,20 @@ fn accessibility_parts() -> Parts<'static> {
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+}
+
+/// Open the block it. app (or bring it forward). `open` is reaped on a
+/// thread so it never lingers.
+fn open_app() {
+    match std::process::Command::new("/usr/bin/open")
+        .args(["-a", APP_PATH])
+        .spawn()
+    {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(e) => eprintln!("[{}] couldn't open the app: {e}", crate::now_ms()),
+    }
 }
 
 /// Ask macOS to list the agent under Accessibility (off), then open that
