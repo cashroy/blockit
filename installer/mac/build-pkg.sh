@@ -1,6 +1,8 @@
 #!/bin/sh
 # Build the block it. installer for macOS: blockit-<version>.pkg.
-#   installer/mac/build-pkg.sh <dir with universal blockit-service + blockit-agent> <out dir>
+#   installer/mac/build-pkg.sh <dir with universal blockit-service + blockit-agent [+ blockit]> <out dir>
+# With the app binary (`blockit`, S24) the package also installs
+# /Applications/block it.app: the settings app, opened from the menu bar.
 # Pixel scanning needs ONNX Runtime and the int8 models in models/
 # (libonnxruntime.dylib from Microsoft's onnxruntime-osx release, the
 # .onnx files from tools/models/setup.py): they go to bin/models/, where
@@ -31,6 +33,32 @@ if [ -f "$models/libonnxruntime.dylib" ] && [ -f "$models/nsfw_mobilenet_v2_140_
 else
     echo "note: no ONNX Runtime or classifier in models/: packaging without pixel scanning" >&2
 fi
+# The app (S24): block it.app/Contents/{Info.plist, MacOS/blockit,
+# Resources/icon.icns + bible-web.pack}. Its pages are built into the binary.
+if [ -f "$bins/blockit" ]; then
+    bundle="$root/Applications/block it.app"
+    mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+    cp "$bins/blockit" "$bundle/Contents/MacOS/blockit"
+    chmod 755 "$bundle/Contents/MacOS/blockit"
+    sed -e "s/@VERSION@/$version/" "$here/app-Info.plist" > "$bundle/Contents/Info.plist"
+    plutil -lint "$bundle/Contents/Info.plist"
+    cp "$here/../../data/bible/web.pack" "$bundle/Contents/Resources/bible-web.pack"
+    iconset="$work/icon.iconset"
+    mkdir -p "$iconset"
+    png="$here/../../apps/desktop/icons/icon.png"
+    for s in 16 32 128 256; do
+        sips -z $s $s "$png" --out "$iconset/icon_${s}x${s}.png" >/dev/null
+        sips -z $((s * 2)) $((s * 2)) "$png" --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
+    done
+    cp "$png" "$iconset/icon_512x512.png"
+    iconutil -c icns -o "$bundle/Contents/Resources/icon.icns" "$iconset"
+    # Same fixed designated requirement as the binaries below.
+    codesign --force --sign - --identifier app.blockit.settings \
+        --requirements "=designated => identifier \"app.blockit.settings\"" "$bundle"
+    codesign --verify --strict "$bundle"
+else
+    echo "note: no app binary (blockit) in $bins: packaging without block it.app" >&2
+fi
 cp "$here/uk.cashroy.blockit.service.plist" "$root/Library/LaunchDaemons/"
 cp "$here/uk.cashroy.blockit.agent.plist" "$root/Library/LaunchAgents/"
 cp "$here/scripts/preinstall" "$here/scripts/postinstall" "$work/scripts/"
@@ -48,7 +76,15 @@ for b in blockit-service blockit-agent; do
 done
 plutil -lint "$root/Library/LaunchDaemons/"*.plist "$root/Library/LaunchAgents/"*.plist
 mkdir -p "$out"
-pkgbuild --root "$root" --scripts "$work/scripts" \
+# Bundles install where they are: by default Installer "relocates" an app
+# to wherever a copy with the same id already is (a test build elsewhere).
+pkgbuild --analyze --root "$root" "$work/components.plist"
+i=0
+while plutil -extract "$i.RootRelativeBundlePath" raw "$work/components.plist" >/dev/null 2>&1; do
+    plutil -replace "$i.BundleIsRelocatable" -bool NO "$work/components.plist"
+    i=$((i + 1))
+done
+pkgbuild --root "$root" --scripts "$work/scripts" --component-plist "$work/components.plist" \
     --identifier uk.cashroy.blockit --version "$version" \
     --install-location / "$work/blockit-component.pkg"
 # The Installer window: welcome, licence, finish page, corner mark.

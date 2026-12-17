@@ -17,5 +17,11 @@ uid=$(stat -f %u /dev/console)
 if [ "$uid" != "0" ]; then
     launchctl bootstrap "gui/$uid" /Library/LaunchAgents/uk.cashroy.blockit.agent.plist 2>/dev/null \
         || launchctl kickstart -k "gui/$uid/uk.cashroy.blockit.agent"
+    # S24: open the app for its setup (password, permissions), or back to
+    # Home after an update. Not when installing from a script (no GUI).
+    APP="/Applications/block it.app"
+    if [ -d "$APP" ] && [ "${COMMAND_LINE_INSTALL:-}" != "1" ]; then
+        launchctl asuser "$uid" sudo -u "#$uid" /usr/bin/open -a "$APP" 2>/dev/null || true
+    fi
 fi
 exit 0

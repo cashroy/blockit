@@ -101,19 +101,38 @@ jobs:
           name: blockit-mac-test
           path: ${{ runner.temp }}/blockit-mac-test.zip
           retention-days: 30
-      # The installer (S19): universal service + agent in an unsigned .pkg.
+      # The installer (S19): universal service + agent in an unsigned .pkg,
+      # with the app (S24) as /Applications/block it.app.
       - name: Mac installer
         run: |
-          cargo build --release --locked -p blockit-service -p blockit-agent --target x86_64-apple-darwin
-          cargo build --release --locked -p blockit-service
+          cargo build --release --locked -p blockit-service -p blockit-agent -p blockit-app --target x86_64-apple-darwin
+          cargo build --release --locked -p blockit-service -p blockit-app
           bins="$RUNNER_TEMP/bins"
           mkdir -p "$bins"
-          for b in blockit-service blockit-agent; do
+          for b in blockit-service blockit-agent blockit; do
             lipo -create -output "$bins/$b" target/release/$b target/x86_64-apple-darwin/release/$b
             codesign --force --sign - "$bins/$b"
           done
           sh installer/mac/build-pkg.sh "$bins" "$RUNNER_TEMP/pkg"
           pkgutil --payload-files "$RUNNER_TEMP"/pkg/*.pkg
+          # The app is in the package, unrelocatable, signed with its fixed id.
+          pkgutil --expand "$RUNNER_TEMP"/pkg/*.pkg "$RUNNER_TEMP/expanded"
+          ! grep -q '<relocate' "$RUNNER_TEMP"/expanded/blockit-component.pkg/PackageInfo
+          pkgutil --payload-files "$RUNNER_TEMP"/pkg/*.pkg | grep -qx './Applications/block it.app/Contents/MacOS/blockit'
+          pkgutil --payload-files "$RUNNER_TEMP"/pkg/*.pkg | grep -qx './Applications/block it.app/Contents/Resources/bible-web.pack'
+      # The app's idle memory (S24): opened with no service, left 20 s on
+      # its first screen. Not a background part (it exits when closed), so
+      # a measurement, not a gate. The runner has a GUI session.
+      - name: app idle memory
+        continue-on-error: true
+        run: |
+          ./target/release/blockit &
+          pid=$!
+          sleep 20
+          ps -o rss=,%cpu= -p "$pid" | awk '{printf "app idle: %.1f MB RSS, %s%% CPU\n", $1/1024, $2}'
+          # WKWebView draws in its own WebKit processes (only ours run here).
+          ps -A -o rss=,command= | awk '/com.apple.WebKit/ && !/awk/ {t+=$1; n++} END {printf "WebKit helpers: %d, %.1f MB RSS\n", n, t/1024}'
+          kill "$pid"
       - uses: actions/upload-artifact@v4
         with:
           name: blockit-mac-pkg
