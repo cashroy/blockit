@@ -14,6 +14,7 @@ pub mod menubar;
 pub mod ocr;
 pub mod overlay;
 pub mod pixels;
+pub mod settings;
 pub mod tools;
 pub mod usage;
 pub mod watcher;

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Remove block it. from this Mac. Run: sudo "/Library/Application Support/blockit/uninstall.sh"
-# It asks the service first: open the block it. app and approve the
-# uninstall with your password (or have no password set), then run this
-# within the approval window.
+# It asks the service first: in the menu bar, block it. › Settings…, type
+# your password under "Remove block it." and press Allow removal (with no
+# password set, no approval is needed), then run this within 10 minutes.
 set -u
 DIR="/Library/Application Support/blockit"
 if [ "$(id -u)" -ne 0 ]; then
@@ -12,7 +12,7 @@ fi
 "$DIR/bin/blockit-service" pkg-gate
 code=$?
 if [ "$code" -ne 0 ]; then
-    echo "Uninstall not approved. Approve it in the block it. app first." >&2
+    echo "Removal not allowed yet. In the menu bar, open block it. > Settings..., type your password under \"Remove block it.\" and press Allow removal. Then run this again within 10 minutes." >&2
     exit "$code"
 fi
 for uid in $(ps -axo uid=,comm= | awk '/blockit-agent$/ {print $1}' | sort -u); do

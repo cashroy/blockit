@@ -11,10 +11,16 @@
 //! - "I'm struggling" (menu or block card) asks the service for a quote and
 //!   shows the support panel (counted like on Windows).
 //!
+//! - "Settings…" opens the settings window ([`super::settings`]): set or
+//!   change the password, allow an uninstall, see the counts.
+//! - Without the Accessibility permission, "Allow Accessibility…" shows how
+//!   to turn it on (and the panel opens by itself once per agent start).
+//!
 //! Requests run on a short-lived thread (blocking socket I/O), so the
 //! agent loop never waits on the service. Only one request at a time.
 
-use crate::mac::overlay::{CARD_LEVEL, INK, RED, SOFT, rgb, wordmark};
+use crate::mac::overlay::{CARD_LEVEL, INK, RED, SOFT, accessibility_trusted, rgb, wordmark};
+use crate::mac::settings::{self, Settings};
 use block2::RcBlock;
 use blockit_core::ipc::{
     PROTOCOL_VERSION, ServiceToUi, UiErrorCode, UiToService, read_frame, write_frame,
@@ -27,13 +33,14 @@ use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSApplication,
     NSBackingStoreType, NSBezierPath, NSButton, NSFont, NSFontWeightBlack, NSFontWeightRegular,
     NSImage, NSMenu, NSMenuItem, NSPanel, NSSecureTextField, NSStatusBar, NSStatusItem,
-    NSTextField, NSView, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSTextField, NSView, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::NSString;
+use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
 use std::cell::RefCell;
+use std::ffi::c_void;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const W: f64 = 380.0;
 const PAD: f64 = 24.0;
@@ -47,6 +54,13 @@ const PAUSES: [(isize, u32, &str); 3] = [
 ];
 const T_RESUME: isize = 4;
 const T_STRUGGLING: isize = 5;
+const T_SETTINGS: isize = 6;
+const T_AX: isize = 7;
+const T_AX_OPEN: isize = 30;
+/// How often trust is checked again while Accessibility is off.
+const AX_RECHECK: Duration = Duration::from_secs(5);
+const AX_SETTINGS_URL: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 const T_OK: isize = 10;
 const T_CANCEL: isize = 11;
 const T_ANOTHER: isize = 12;
@@ -80,7 +94,7 @@ impl Want {
     }
 }
 
-type Reply = Result<ServiceToUi, String>;
+pub(crate) type Reply = Result<ServiceToUi, String>;
 
 #[derive(Debug, Default)]
 pub struct TargetIvars {
@@ -110,7 +124,7 @@ define_class!(
 );
 
 impl MenuTarget {
-    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+    pub(crate) fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(TargetIvars::default());
         // SAFETY: NSObject's init.
         unsafe { msg_send![super(this), init] }
@@ -122,6 +136,7 @@ enum Kind {
     Password(Want),
     Support,
     Notice,
+    Accessibility,
 }
 
 #[derive(Debug)]
@@ -147,6 +162,13 @@ pub struct MenuBar {
     shown: Option<(State, String)>,
     job: Option<(Want, Receiver<Reply>)>,
     dialog: Option<Dialog>,
+    settings: Settings,
+    ax_item: Retained<NSMenuItem>,
+    /// Accessibility allowed, as of `ax_checked`.
+    trusted: bool,
+    ax_checked: Instant,
+    /// The how-to panel already opened by itself this run.
+    ax_shown: bool,
 }
 
 impl MenuBar {
@@ -172,12 +194,20 @@ impl MenuBar {
         pause.setSubmenu(Some(&sub));
         let resume = menu_item(mtm, "Resume now", Some(&target), T_RESUME);
         let struggling = menu_item(mtm, "I'm struggling", Some(&target), T_STRUGGLING);
+        let settings_item = menu_item(mtm, "Settings\u{2026}", Some(&target), T_SETTINGS);
+        let ax_item = menu_item(mtm, "Allow Accessibility\u{2026}", Some(&target), T_AX);
+        let trusted = accessibility_trusted();
+        ax_item.setHidden(trusted);
 
         for i in [&head, &status] {
             menu.addItem(i);
         }
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         for i in [&pause, &resume, &struggling] {
+            menu.addItem(i);
+        }
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        for i in [&settings_item, &ax_item] {
             menu.addItem(i);
         }
         item.setMenu(Some(&menu));
@@ -189,12 +219,17 @@ impl MenuBar {
             status,
             pause,
             resume,
-            target,
             dot: dot_image(false),
             ring: dot_image(true),
             shown: None,
             job: None,
             dialog: None,
+            settings: Settings::new(mtm, target.clone()),
+            ax_item,
+            trusted,
+            ax_checked: Instant::now(),
+            ax_shown: false,
+            target,
         };
         me.show(State {
             paused_until_ms: None,
@@ -225,6 +260,33 @@ impl MenuBar {
         }
         if self.dialog.as_ref().is_some_and(|d| !d.panel.isVisible()) {
             self.dialog = None;
+        }
+        self.settings.tick();
+        self.check_accessibility();
+    }
+
+    /// Recheck the Accessibility permission now and then while it's off;
+    /// the first time it's off, show how to allow it (once per run).
+    fn check_accessibility(&mut self) {
+        if self.trusted || self.ax_checked.elapsed() < AX_RECHECK {
+            return;
+        }
+        self.ax_checked = Instant::now();
+        self.trusted = accessibility_trusted();
+        self.ax_item.setHidden(self.trusted);
+        if self.trusted {
+            if matches!(
+                self.dialog,
+                Some(Dialog {
+                    kind: Kind::Accessibility,
+                    ..
+                })
+            ) {
+                self.close();
+            }
+        } else if !self.ax_shown && self.dialog.is_none() && !self.settings.is_open() {
+            self.ax_shown = true;
+            self.accessibility();
         }
     }
 
@@ -258,9 +320,23 @@ impl MenuBar {
             self.start(Want::Pause(m), None);
             return;
         }
+        if tag >= settings::T_SET {
+            if tag == T_AX_OPEN {
+                open_accessibility_settings();
+                self.close();
+            } else {
+                self.settings.pressed(tag);
+            }
+            return;
+        }
         match tag {
             T_RESUME => self.start(Want::Resume, None),
             T_STRUGGLING => self.struggling(false),
+            T_SETTINGS => self.settings.open(),
+            T_AX => {
+                self.ax_shown = true;
+                self.accessibility();
+            }
             T_ANOTHER => self.start(Want::NextQuote, None),
             T_CANCEL => self.close(),
             T_OK => {
@@ -387,6 +463,10 @@ impl MenuBar {
         self.open(Kind::Support, &parts);
     }
 
+    fn accessibility(&mut self) {
+        self.open(Kind::Accessibility, &accessibility_parts());
+    }
+
     fn notice(&mut self, msg: &str) {
         let parts = Parts {
             heading: "Couldn't do that",
@@ -402,7 +482,7 @@ impl MenuBar {
     /// Show a new panel in place of the open one (same top-left corner).
     fn open(&mut self, kind: Kind, parts: &Parts<'_>) {
         let old = self.dialog.take();
-        let d = self.build(kind, parts);
+        let d = build(self.mtm, &self.target, kind, parts);
         match &old {
             Some(o) => {
                 let f = o.panel.frame();
@@ -419,120 +499,167 @@ impl MenuBar {
         }
         self.dialog = Some(d);
     }
+}
 
-    fn build(&self, kind: Kind, p: &Parts<'_>) -> Dialog {
-        let mtm = self.mtm;
-        let inner = W - 2.0 * PAD;
-        let mut views: Vec<(Retained<NSView>, f64)> = Vec::new();
-        let mut push = |v: Retained<NSView>, h: Option<f64>| {
-            let h = h.unwrap_or_else(|| v.fittingSize().height.ceil());
-            views.push((v, h));
-        };
-        push(view(wordmark(18.0, mtm)), None);
-        push(view(label(mtm, p.body, 12.0, true, RED)), None);
-        push(view(label(mtm, p.heading, 22.0, true, INK)), None);
-        if let Some(q) = p.quote {
-            push(view(label(mtm, q, 15.0, false, INK)), None);
-        }
-        let field = p.field.then(|| {
-            let f = NSSecureTextField::initWithFrame(
-                NSSecureTextField::alloc(mtm),
-                CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(inner, 24.0)),
-            );
-            f.setPlaceholderString(Some(&NSString::from_str("Password")));
-            push(
-                Retained::into_super(Retained::into_super(Retained::into_super(f.clone()))),
-                Some(24.0),
-            );
-            f
-        });
-        let error = p.field.then(|| {
-            let e = label(mtm, " ", 12.0, false, RED);
-            push(view(e.clone()), None);
-            e
-        });
-        if let Some(h) = p.hint {
-            push(view(label(mtm, h, 12.0, false, SOFT)), None);
-        }
-
-        let buttons: Vec<Retained<NSButton>> = p
-            .buttons
-            .iter()
-            .map(|&(title, tag, primary)| {
-                // SAFETY: `target` is our MenuTarget, `button:` its action.
-                let b = unsafe {
-                    NSButton::buttonWithTitle_target_action(
-                        &NSString::from_str(title),
-                        Some(&self.target),
-                        Some(sel!(button:)),
-                        mtm,
-                    )
-                };
-                b.setTag(tag);
-                if primary {
-                    b.setBezelColor(Some(&rgb(RED)));
-                    b.setKeyEquivalent(&NSString::from_str("\r"));
-                } else if tag == T_CANCEL {
-                    b.setKeyEquivalent(&NSString::from_str("\u{1b}"));
-                }
-                b
-            })
-            .collect();
-        let btn_h = buttons
-            .iter()
-            .map(|b| b.fittingSize().height)
-            .fold(0.0, f64::max);
-
-        let total = PAD + views.iter().map(|v| v.1 + GAP).sum::<f64>() + GAP + btn_h + PAD;
-        let size = CGSize::new(W, total.ceil());
-        let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
-            NSPanel::alloc(mtm),
-            CGRect::new(CGPoint::new(0.0, 0.0), size),
-            NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
-            NSBackingStoreType::Buffered,
-            true,
-        );
-        panel.setTitle(&NSString::from_str("block it."));
-        // Above block cards, so the card's "I'm struggling" panel shows.
-        panel.setLevel(CARD_LEVEL + 1);
-        panel.setHidesOnDeactivate(false);
-        panel.setCollectionBehavior(
-            NSWindowCollectionBehavior::CanJoinAllSpaces
-                | NSWindowCollectionBehavior::FullScreenAuxiliary,
-        );
-        // SAFETY: extern static from AppKit.
-        let aqua = NSAppearance::appearanceNamed(unsafe { NSAppearanceNameAqua });
-        panel.setAppearance(aqua.as_deref());
-        // SAFETY: we keep our own Retained; AppKit must not free on close.
-        unsafe { panel.setReleasedWhenClosed(false) };
-
-        let content = NSView::initWithFrame(
-            NSView::alloc(mtm),
-            CGRect::new(CGPoint::new(0.0, 0.0), size),
-        );
-        let mut y = size.height - PAD;
-        for (v, h) in &views {
-            y -= h;
-            v.setFrame(CGRect::new(CGPoint::new(PAD, y), CGSize::new(inner, *h)));
-            content.addSubview(v);
-            y -= GAP;
-        }
-        let mut x = W - PAD;
-        for b in buttons.iter().rev() {
-            let w = b.fittingSize().width.max(88.0);
-            x -= w;
-            b.setFrame(CGRect::new(CGPoint::new(x, PAD), CGSize::new(w, btn_h)));
-            content.addSubview(b);
-            x -= 8.0;
-        }
-        panel.setContentView(Some(&content));
-        Dialog {
-            kind,
-            panel,
-            field,
-            error,
-        }
+/// The Accessibility how-to panel's text.
+fn accessibility_parts() -> Parts<'static> {
+    Parts {
+        heading: "Allow Accessibility",
+        body: "One more step",
+        quote: Some(
+            "block it. reads the page address and window text through Accessibility, \
+             so it can block a site by its name before anything shows. Until you allow \
+             it, only the screen check runs.",
+        ),
+        hint: Some(concat!(
+            "Open Settings, then turn on blockit-agent under Privacy & Security \u{203a} ",
+            "Accessibility. If it isn't listed, press +, then \u{2318}\u{21e7}G, and paste ",
+            "/Library/Application Support/blockit/bin/blockit-agent",
+        )),
+        field: false,
+        buttons: &[
+            ("Later", T_CANCEL, false),
+            ("Open Settings", T_AX_OPEN, true),
+        ],
     }
+}
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+}
+
+/// Ask macOS to list the agent under Accessibility (off), then open that
+/// page of System Settings.
+fn open_accessibility_settings() {
+    let key = NSString::from_str("AXTrustedCheckOptionPrompt");
+    let yes = NSNumber::numberWithBool(true);
+    let opts = NSDictionary::<NSString, NSNumber>::from_slices(&[&*key], &[&*yes]);
+    // SAFETY: a valid CFDictionary (toll-free bridged NSDictionary).
+    unsafe { AXIsProcessTrustedWithOptions(Retained::as_ptr(&opts).cast()) };
+    if let Some(url) = NSURL::URLWithString(&NSString::from_str(AX_SETTINGS_URL)) {
+        NSWorkspace::sharedWorkspace().openURL(&url);
+    }
+}
+
+/// Build a panel (also used offscreen by `--settings-png`).
+fn build(mtm: MainThreadMarker, target: &MenuTarget, kind: Kind, p: &Parts<'_>) -> Dialog {
+    let inner = W - 2.0 * PAD;
+    let mut views: Vec<(Retained<NSView>, f64)> = Vec::new();
+    let mut push = |v: Retained<NSView>, h: Option<f64>| {
+        let h = h.unwrap_or_else(|| v.fittingSize().height.ceil());
+        views.push((v, h));
+    };
+    push(view(wordmark(18.0, mtm)), None);
+    push(view(label(mtm, p.body, 12.0, true, RED)), None);
+    push(view(label(mtm, p.heading, 22.0, true, INK)), None);
+    if let Some(q) = p.quote {
+        push(view(label(mtm, q, 15.0, false, INK)), None);
+    }
+    let field = p.field.then(|| {
+        let f = NSSecureTextField::initWithFrame(
+            NSSecureTextField::alloc(mtm),
+            CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(inner, 24.0)),
+        );
+        f.setPlaceholderString(Some(&NSString::from_str("Password")));
+        push(
+            Retained::into_super(Retained::into_super(Retained::into_super(f.clone()))),
+            Some(24.0),
+        );
+        f
+    });
+    let error = p.field.then(|| {
+        let e = label(mtm, " ", 12.0, false, RED);
+        push(view(e.clone()), None);
+        e
+    });
+    if let Some(h) = p.hint {
+        push(view(label(mtm, h, 12.0, false, SOFT)), None);
+    }
+
+    let buttons: Vec<Retained<NSButton>> = p
+        .buttons
+        .iter()
+        .map(|&(title, tag, primary)| {
+            // SAFETY: `target` is our MenuTarget, `button:` its action.
+            let b = unsafe {
+                NSButton::buttonWithTitle_target_action(
+                    &NSString::from_str(title),
+                    Some(target),
+                    Some(sel!(button:)),
+                    mtm,
+                )
+            };
+            b.setTag(tag);
+            if primary {
+                b.setBezelColor(Some(&rgb(RED)));
+                b.setKeyEquivalent(&NSString::from_str("\r"));
+            } else if tag == T_CANCEL {
+                b.setKeyEquivalent(&NSString::from_str("\u{1b}"));
+            }
+            b
+        })
+        .collect();
+    let btn_h = buttons
+        .iter()
+        .map(|b| b.fittingSize().height)
+        .fold(0.0, f64::max);
+
+    let total = PAD + views.iter().map(|v| v.1 + GAP).sum::<f64>() + GAP + btn_h + PAD;
+    let size = CGSize::new(W, total.ceil());
+    let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
+        NSPanel::alloc(mtm),
+        CGRect::new(CGPoint::new(0.0, 0.0), size),
+        NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
+        NSBackingStoreType::Buffered,
+        true,
+    );
+    panel.setTitle(&NSString::from_str("block it."));
+    // Above block cards, so the card's "I'm struggling" panel shows.
+    panel.setLevel(CARD_LEVEL + 1);
+    panel.setHidesOnDeactivate(false);
+    panel.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary,
+    );
+    // SAFETY: extern static from AppKit.
+    let aqua = NSAppearance::appearanceNamed(unsafe { NSAppearanceNameAqua });
+    panel.setAppearance(aqua.as_deref());
+    // SAFETY: we keep our own Retained; AppKit must not free on close.
+    unsafe { panel.setReleasedWhenClosed(false) };
+
+    let content = NSView::initWithFrame(
+        NSView::alloc(mtm),
+        CGRect::new(CGPoint::new(0.0, 0.0), size),
+    );
+    let mut y = size.height - PAD;
+    for (v, h) in &views {
+        y -= h;
+        v.setFrame(CGRect::new(CGPoint::new(PAD, y), CGSize::new(inner, *h)));
+        content.addSubview(v);
+        y -= GAP;
+    }
+    let mut x = W - PAD;
+    for b in buttons.iter().rev() {
+        let w = b.fittingSize().width.max(88.0);
+        x -= w;
+        b.setFrame(CGRect::new(CGPoint::new(x, PAD), CGSize::new(w, btn_h)));
+        content.addSubview(b);
+        x -= 8.0;
+    }
+    panel.setContentView(Some(&content));
+    Dialog {
+        kind,
+        panel,
+        field,
+        error,
+    }
+}
+
+/// Dev: the Accessibility how-to panel's content view, for a PNG.
+pub(crate) fn accessibility_view(mtm: MainThreadMarker, target: &MenuTarget) -> Retained<NSView> {
+    let d = build(mtm, target, Kind::Accessibility, &accessibility_parts());
+    d.panel.contentView().expect("content view")
 }
 
 struct Parts<'a> {
@@ -545,7 +672,7 @@ struct Parts<'a> {
     buttons: &'a [(&'a str, isize, bool)],
 }
 
-fn view(l: Retained<NSTextField>) -> Retained<NSView> {
+pub(crate) fn view(l: Retained<NSTextField>) -> Retained<NSView> {
     Retained::into_super(Retained::into_super(l))
 }
 
@@ -555,6 +682,18 @@ fn label(
     size: f64,
     bold: bool,
     color: (f64, f64, f64),
+) -> Retained<NSTextField> {
+    label_in(mtm, text, size, bold, color, W - 2.0 * PAD)
+}
+
+/// A wrapping label, `width` wide at most.
+pub(crate) fn label_in(
+    mtm: MainThreadMarker,
+    text: &str,
+    size: f64,
+    bold: bool,
+    color: (f64, f64, f64),
+    width: f64,
 ) -> Retained<NSTextField> {
     let l = NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm);
     // SAFETY: extern statics from AppKit.
@@ -569,7 +708,7 @@ fn label(
     l.setTextColor(Some(&rgb(color)));
     l.setSelectable(false);
     l.setDrawsBackground(false);
-    l.setPreferredMaxLayoutWidth(W - 2.0 * PAD);
+    l.setPreferredMaxLayoutWidth(width);
     l
 }
 
@@ -628,11 +767,31 @@ fn dot_image(ring: bool) -> Retained<NSImage> {
     img
 }
 
-/// One request to the service, on the request thread.
+/// One request to the service, on the request thread (after the password,
+/// when one was typed).
 fn talk(want: Want, password: Option<String>) -> Reply {
-    const AWAY: &str = "block it.'s background service isn't reachable. Restart the Mac, \
-                        or reinstall block it. if this keeps happening.";
-    let mut s = crate::mac::link::connect_service().ok_or(AWAY)?;
+    let mut reqs = Vec::with_capacity(2);
+    if let Some(password) = password {
+        reqs.push(UiToService::Unlock { password });
+    }
+    reqs.push(want.request());
+    exchange(&reqs)?.pop().ok_or_else(|| AWAY.to_owned())
+}
+
+const AWAY: &str = "block it.'s background service isn't reachable. Restart the Mac, \
+                    or reinstall block it. if this keeps happening.";
+
+/// Requests to the service on one connection, in order, on a request
+/// thread. Stops after the first error reply (it's the last one returned).
+pub(crate) fn exchange(reqs: &[UiToService]) -> Result<Vec<ServiceToUi>, String> {
+    exchange_on(crate::mac::link::connect_service().ok_or(AWAY)?, reqs)
+}
+
+/// [`exchange`] on a connection already made.
+pub(crate) fn exchange_on(
+    mut s: std::os::unix::net::UnixStream,
+    reqs: &[UiToService],
+) -> Result<Vec<ServiceToUi>, String> {
     let _ = s.set_read_timeout(Some(IO_TIMEOUT));
     let _ = s.set_write_timeout(Some(IO_TIMEOUT));
     let hello = UiToService::Hello {
@@ -650,15 +809,15 @@ fn talk(want: Want, password: Option<String>) -> Reply {
         Ok(ServiceToUi::Error { message, .. }) => return Err(message),
         _ => return Err(AWAY.into()),
     }
-    let mut ask = |m: &UiToService| -> Reply {
+    let mut out = Vec::with_capacity(reqs.len());
+    for m in reqs {
         write_frame(&mut s, m).map_err(|_| AWAY.to_owned())?;
-        read_frame(&mut s).map_err(|_| AWAY.to_owned())
-    };
-    if let Some(password) = password {
-        match ask(&UiToService::Unlock { password })? {
-            ServiceToUi::Unlocked => {}
-            other => return Ok(other),
+        let r: ServiceToUi = read_frame(&mut s).map_err(|_| AWAY.to_owned())?;
+        let stop = matches!(r, ServiceToUi::Error { .. });
+        out.push(r);
+        if stop {
+            break;
         }
     }
-    ask(&want.request())
+    Ok(out)
 }

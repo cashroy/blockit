@@ -33,6 +33,13 @@
 //!                                               front + a blur box for SECS
 //!                                               (default 20); the flag lets
 //!                                               screenshots see the overlay
+//!   blockit-agent --settings-png [DIR]          macOS: draw the settings window and
+//!                                               the Accessibility panel offscreen
+//!                                               into PNGs (never the screen)
+//!   blockit-agent --settings-check              macOS: run the settings requests
+//!                                               against `blockit-service --console`
+//!   blockit-agent --settings-hold [SECS]        macOS: open the window off screen
+//!                                               between waits (memory check)
 //!   blockit-agent --capture-bench [SECS] [--interval MS] [--max-width PX]
 //!                                               run DXGI capture + change gate
 //!                                               for SECS (default 60), print
@@ -60,12 +67,12 @@
 
 mod agent;
 mod game;
+mod images;
 #[cfg(target_os = "macos")]
 mod mac;
 mod recall;
 #[cfg(windows)]
 mod win;
-mod images;
 mod words;
 
 use agent::Transition;
@@ -413,6 +420,22 @@ fn main() {
             .filter_map(|i| p.pick(&content, blockit_core::quotes::seed() ^ i))
             .find(|q| !content.verses || q.attribution.contains(':'));
         mac::tools::demo(flag("--show-in-capture").is_none(), after(i, 20) as u32, t);
+        return;
+    }
+    if let Some(i) = flag("--settings-hold") {
+        mac::settings::hold(after(i, 8));
+        return;
+    }
+    if flag("--settings-check").is_some() {
+        std::process::exit(if mac::settings::self_check() { 0 } else { 1 });
+    }
+    if let Some(i) = flag("--settings-png") {
+        // Our own windows drawn offscreen into PNGs (never the screen).
+        let dir = args.get(i + 1).map_or("settings-png", String::as_str);
+        if let Err(e) = mac::settings::render_png(std::path::Path::new(dir)) {
+            eprintln!("blockit-agent: {e}");
+            std::process::exit(1);
+        }
         return;
     }
     if flag("--version").is_some() {
