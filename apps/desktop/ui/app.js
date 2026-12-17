@@ -441,14 +441,28 @@ function seg(options, get, set) {
 
 const TOGGLE3 = [["off", "Off"], ["auto", "Auto"], ["on", "On"]];
 
+/** A label-column row: what it is, a one-line consequence, the control on the right. */
 function row(title, sub, control) {
-  return h("div", { class: "row" },
-    h("div", { class: "text" }, h("strong", {}, title), sub && h("span", {}, sub)),
-    control);
+  return h("div", { class: "lrow" },
+    h("div", { class: "what" }, h("b", {}, title), sub && h("span", {}, sub)),
+    h("div", { class: "ctl" }, control));
 }
 
+/** A section: a heading, then its parts. Runs of rows share one ink rule on top. */
 function panel(title, ...kids) {
-  return h("section", { class: "panel" }, title && h("h3", {}, title), ...kids);
+  const out = h("section", { class: "block" }, title && h("h3", {}, title));
+  let run = null;
+  for (const k of kids) {
+    if (!k) continue;
+    if (k instanceof Element && k.classList.contains("lrow")) {
+      if (!run) out.append((run = h("div", { class: "lrows" })));
+      run.append(k);
+    } else {
+      run = null;
+      out.append(k);
+    }
+  }
+  return out;
 }
 
 function head(title, sub) {
@@ -525,9 +539,9 @@ function subHead(title, sub) {
 
 /** A row that opens a sub-page, with a short summary of what's in it. */
 function linkRow(id, title, sub, value) {
-  return h("button", { class: "linkrow", type: "button", onclick: () => go(id) },
-    h("span", { class: "text" }, h("strong", {}, title), sub && h("span", {}, sub)),
-    h("span", { class: "go" }, value ? value + " " : "", "→"));
+  return h("button", { class: "lrow linkrow", type: "button", onclick: () => go(id) },
+    h("span", { class: "what" }, h("b", {}, title), sub && h("span", {}, sub)),
+    h("span", { class: "ctl go" }, value ? value + " " : "", "→"));
 }
 
 const STRICT = { relaxed: "Relaxed", standard: "Standard", strict: "Strict" };

@@ -31,16 +31,16 @@ input, textarea { user-select: text; }
 .page-head p { margin: 0; max-width: 640px; }
 .stack { display: flex; flex-direction: column; gap: 18px; max-width: 760px; }
 
-/* Settings panels: the card look without the link card's hover fill. */
+/* Sections: a heading, label-column rows (theme .lrows), no boxes. */
+.block { display: flex; flex-direction: column; gap: 14px; }
+.block + .block { margin-top: 18px; }
+.block h3 { font-size: var(--fs-h3); }
+.block p { margin: 0; }
+.block form { max-width: 420px; }
+.lrow > .what > span { font-size: 15px; }
+/* The update banner is the one boxed thing: it needs an answer. */
 .panel { display: flex; flex-direction: column; gap: 14px; padding: 24px 26px; border: var(--border); border-radius: var(--radius-card); background: var(--paper); }
-.panel h3 { display: flex; align-items: center; gap: 10px; }
 .panel p { margin: 0; }
-.panel.soon { border-style: dashed; }
-.row { display: flex; align-items: center; gap: 16px; justify-content: space-between; }
-.row + .row { padding-top: 14px; border-top: 1px solid var(--line); }
-.row .text { display: flex; flex-direction: column; gap: 2px; }
-.row .text strong { font-weight: 800; }
-.row .text span { color: var(--soft); font-size: 15px; line-height: 1.45; }
 .hint { margin: 0; font-size: 15px; color: var(--soft); line-height: 1.45; }
 .error { margin: 0; min-height: 1.4em; color: var(--red); font-weight: 700; font-size: 15px; }
 .tag.red { color: var(--red); }
@@ -84,7 +84,7 @@ select { padding-right: 12px; cursor: pointer; }
 .switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; z-index: 1; }
 .switch .track { position: absolute; inset: 0; border-radius: var(--radius-pill); border: var(--border); background: var(--paper); transition: background .3s var(--ease), border-color .3s var(--ease); }
 .switch .track::after { content: ""; position: absolute; top: 4px; left: 4px; width: 21px; height: 21px; border-radius: 50%; background: var(--ink); transition: transform .35s var(--ease), background .3s var(--ease); }
-.switch input:checked + .track { background: var(--red); border-color: var(--red); }
+.switch input:checked + .track { background: var(--ink); border-color: var(--ink); }
 .switch input:checked + .track::after { transform: translateX(24px); background: var(--paper); }
 .switch input:focus-visible + .track { outline: 3px solid var(--red); outline-offset: 3px; }
 
@@ -96,12 +96,12 @@ select { padding-right: 12px; cursor: pointer; }
 
 /* Big radio choices (mode, strictness) */
 .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
-.choice { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 18px 20px; border: var(--border); border-radius: var(--radius-card); cursor: pointer; transition: background .35s var(--ease), color .35s var(--ease), border-color .35s var(--ease), transform .35s var(--ease); }
-.choice:hover { transform: translateY(-3px); }
+.choice { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 18px 20px; border: var(--border); border-radius: var(--radius-card); cursor: pointer; transition: background .35s var(--ease), color .35s var(--ease), border-color .35s var(--ease); }
+.choice:hover { background: var(--tint); }
 .choice input { position: absolute; opacity: 0; pointer-events: none; }
 .choice strong { font-size: 20px; font-weight: 900; letter-spacing: -0.02em; }
 .choice span { font-size: 14px; line-height: 1.45; color: var(--soft); }
-.choice:has(input:checked) { background: var(--red); border-color: var(--red); color: var(--paper); }
+.choice:has(input:checked) { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .choice:has(input:checked) span { color: rgba(255, 255, 255, .88); }
 .choice:has(input:focus-visible) { outline: 3px solid var(--ink); outline-offset: 3px; }
 
@@ -120,7 +120,7 @@ select { padding-right: 12px; cursor: pointer; }
 .sched .top input[type="text"] { flex: 1; min-width: 140px; }
 .days { display: flex; flex-wrap: wrap; gap: 6px; }
 .days button { font: inherit; font-weight: 800; font-size: 13px; width: 48px; height: 36px; border-radius: var(--radius-pill); border: 1.5px solid var(--ink); background: var(--paper); color: var(--ink); cursor: pointer; transition: background .25s var(--ease), color .25s var(--ease); }
-.days button[aria-pressed="true"] { background: var(--red); border-color: var(--red); color: var(--paper); }
+.days button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .to { font-weight: 700; color: var(--soft); }
 
 /* Save bar */
@@ -227,16 +227,10 @@ h4 { margin: 6px 0 0; font-size: 15px; font-weight: 800; letter-spacing: .02em; 
 /* ---------- S16c: tabs + sub-pages ---------- */
 .back { align-self: flex-start; background: none; border: 0; padding: 4px 0; font: inherit; font-size: 15px; font-weight: 800; color: var(--red); cursor: pointer; }
 .back:hover { color: var(--ink); }
-.linkrow { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; padding: 14px 0; background: none; border: 0; border-radius: 0; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
-.panel > .linkrow:first-child { padding-top: 0; }
-.panel > .linkrow:last-child { padding-bottom: 0; }
-.linkrow + .linkrow, .panel > * + .linkrow { border-top: 1px solid var(--line); }
-.linkrow .text { display: flex; flex-direction: column; gap: 2px; }
-.linkrow .text strong { font-weight: 800; }
-.linkrow .text span { color: var(--soft); font-size: 15px; line-height: 1.45; }
-.linkrow .go { flex: none; font-weight: 800; color: var(--red); transition: transform .3s var(--ease); }
+.linkrow { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.linkrow .go { font-weight: 800; transition: transform .3s var(--ease); }
 .linkrow:hover .go { transform: translateX(4px); }
-.linkrow:hover strong { color: var(--red); }
+.linkrow:hover b { color: var(--red); }
 .bars.small { height: 56px; gap: 4px; }
 
 /* ---------- S16d storage: dev frame list ---------- */
