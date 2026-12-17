@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+/* Installer pages: design/theme.css colours, system font (the brand font
+   isn't bundled). Installer shows these in light and dark. */
+:root { --red: #e10600; --ink: #0b0b0b; --muted: #555; --line: #0b0b0b; }
+@media (prefers-color-scheme: dark) { :root { --ink: #f5f5f5; --muted: #b5b5b5; --line: #f5f5f5; } }
+body { font: 13px/1.55 -apple-system, system-ui, sans-serif; color: var(--ink); margin: 0 4px; }
+h1 { font-size: 24px; font-weight: 900; letter-spacing: -0.02em; margin: 2px 0 10px; }
+h2 { font-size: 13px; font-weight: 800; margin: 16px 0 4px; }
+p, li { margin: 0 0 8px; }
+ul, ol { padding-left: 18px; margin: 0 0 8px; }
+.dot { color: var(--red); }
+.lead { font-size: 14px; }
+.muted { color: var(--muted); }
+.card { border: 1.5px solid var(--line); border-radius: 14px; padding: 10px 14px; margin: 12px 0; }
+code { font: 11.5px ui-monospace, Menlo, monospace; word-break: break-all; }
+</style></head>
+<body>
+<h1>block it<span class="dot">.</span> is on.</h1>
+<p class="lead">Two permissions left. Without them it can't see the screen.</p>
+<ol>
+<li><strong>Screen &amp; System Audio Recording.</strong> When macOS asks, allow <strong>blockit-agent</strong>, or turn it on in System Settings › Privacy &amp; Security. block it<span class="dot">.</span> never records audio.</li>
+<li><strong>Accessibility.</strong> In the same place, turn on <strong>blockit-agent</strong> so it can read window titles and web addresses. Until then, the menu bar icon shows <strong>Allow Accessibility…</strong> with the steps.</li>
+</ol>
+<h2>Set a password</h2>
+<p class="muted">Click the red dot in the menu bar, then <strong>Settings…</strong>. Once a password is set, pausing and removing block it<span class="dot">.</span> need it.</p>
+<p class="muted">After an update, macOS may ask for Screen Recording once more.</p>
+<h2>Removing it</h2>
+<p class="muted">With a password set, first press <strong>Allow removal</strong> in Settings…, then within 10 minutes run in Terminal: <code>sudo "/Library/Application Support/blockit/uninstall.sh"</code></p>
+</body></html>

@@ -125,6 +125,8 @@ pub const POLL: Duration = Duration::from_millis(1000);
 pub const TEXT_SETTLE: Duration = Duration::from_millis(1500);
 /// Text rescan while the same window stays in front (scrolling, chat).
 pub const TEXT_RESCAN: Duration = Duration::from_secs(10);
+/// How long after "Get me out" a page change still counts as getting out.
+pub const GOT_OUT_FOR: Duration = Duration::from_secs(3);
 /// Cap on UI Automation text per read.
 pub const MAX_TEXT_CHARS: usize = 20_000;
 /// S16b: see `Agent::confirm_at`.
@@ -271,6 +273,9 @@ pub struct Agent<C> {
     text_hit: Option<Hit>,
     last_text: Option<Instant>,
     settle_at: Option<Instant>,
+    /// "Get me out" was pressed on this window (until when the press
+    /// counts): its next clean page clears the card at once.
+    got_out: Option<(WindowId, Instant)>,
     /// The foreground window plus every blocked window.
     windows: BTreeMap<WindowId, Tracked>,
     /// Pixel voters per window, with when the window was last scanned.
@@ -402,6 +407,7 @@ impl<C: ContextSource> Agent<C> {
             text_hit: None,
             last_text: None,
             settle_at: None,
+            got_out: None,
             windows: BTreeMap::new(),
             voters: BTreeMap::new(),
             stats: Stats::default(),
@@ -515,6 +521,16 @@ impl<C: ContextSource> Agent<C> {
             self.words.clear();
             self.clear_images();
             self.locate_due = false;
+        }
+    }
+
+    /// When the current pause ends (`None` = not paused). The Mac menu bar.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn paused_until(&mut self) -> Option<i64> {
+        if self.paused() {
+            self.paused_until_ms
+        } else {
+            None
         }
     }
 
@@ -950,6 +966,13 @@ impl<C: ContextSource> Agent<C> {
     }
 
     /// A covered window closed: drop its state.
+    /// "Get me out" on `window`'s card (the tab closes or the app hides).
+    /// The first look at it showing another page that is clean clears the
+    /// card at once instead of after the usual clean reads.
+    pub fn press_out(&mut self, window: WindowId, now: Instant) {
+        self.got_out = Some((window, now + GOT_OUT_FOR));
+    }
+
     pub fn forget(&mut self, window: WindowId) {
         self.passes.remove(&window);
         self.wrong.remove(&window);
@@ -1288,6 +1311,18 @@ impl<C: ContextSource> Agent<C> {
         if retitled && self.capture_visible && t.screen_blocked() {
             t.release_screen();
             released = true;
+        }
+        // Got out: the window shows another page and it is clean. Drop
+        // the block now (a fresh scan re-blocks if the screen is explicit).
+        let out = self
+            .got_out
+            .is_some_and(|(w, until)| w == window && now < until);
+        if out && retitled && hit.is_none() && t.blocked() {
+            self.got_out = None;
+            t.hyst = Hysteresis::new(HysteresisConfig::CONTEXT);
+            t.hit = None;
+            t.release_screen();
+            return Some(Transition::Cleared { window });
         }
         let was_blocked = t.hyst.is_blocked();
         let pixel_blocked = t.screen_blocked();
@@ -1680,6 +1715,32 @@ mod tests {
         // The covered window closes.
         a.forget(WindowId(1));
         assert!(a.covers().is_empty());
+    }
+
+    #[test]
+    fn get_me_out_clears_on_the_next_clean_page() {
+        let (mut a, ctx) = agent();
+        let t0 = Instant::now();
+        set(&ctx, "chrome.exe", "Pornhub", Some("pornhub.com"), "");
+        assert!(a.evaluate(t0).is_some());
+        // The tab closes; without "Get me out" a clean page needs more reads.
+        a.press_out(WindowId(1), t0 + 100 * MS);
+        set(&ctx, "chrome.exe", "Weather", Some("bbc.co.uk/weather"), "");
+        assert!(matches!(
+            a.evaluate(t0 + 350 * MS),
+            Some(Transition::Cleared { window: WindowId(1) })
+        ));
+        assert!(a.covers().is_empty());
+        // Still explicit after getting out (another explicit tab): stays.
+        set(&ctx, "chrome.exe", "Pornhub", Some("pornhub.com"), "");
+        assert!(a.evaluate(t0 + 2000 * MS).is_some());
+        a.press_out(WindowId(1), t0 + 2100 * MS);
+        set(&ctx, "chrome.exe", "xvideos", Some("xvideos.com"), "");
+        assert!(!matches!(
+            a.evaluate(t0 + 2300 * MS),
+            Some(Transition::Cleared { .. })
+        ));
+        assert!(!a.covers().is_empty());
     }
 
     #[test]

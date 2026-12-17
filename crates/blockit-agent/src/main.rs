@@ -33,6 +33,13 @@
 //!                                               front + a blur box for SECS
 //!                                               (default 20); the flag lets
 //!                                               screenshots see the overlay
+//!   blockit-agent --settings-png [DIR]          macOS: draw the settings window and
+//!                                               the Accessibility panel offscreen
+//!                                               into PNGs (never the screen)
+//!   blockit-agent --settings-check              macOS: run the settings requests
+//!                                               against `blockit-service --console`
+//!   blockit-agent --settings-hold [SECS]        macOS: open the window off screen
+//!                                               between waits (memory check)
 //!   blockit-agent --capture-bench [SECS] [--interval MS] [--max-width PX]
 //!                                               run DXGI capture + change gate
 //!                                               for SECS (default 60), print
@@ -50,19 +57,22 @@
 //! (ScreenCaptureKit), --ocr-file / --ocr-bench (Vision's fast recogniser,
 //! the default for the budget; --accurate = the accurate one) and --demo (AppKit overlay).
 //! S19: with no dev flag it runs the agent ([`mac::watcher`]); `--managed`
-//! when launchd starts it, `--config FILE` standalone, `--version`.
+//! when launchd starts it, `--config FILE` standalone, `--version`. Pixel
+//! scanning ([`mac::pixels`]) takes the same flags as on Windows
+//! (`--no-pixels`, `--pixels`, `--fp32`, `--eager-detector`, `--no-ocr`;
+//! no `--gpu`: CPU only on the Mac for now).
 
 // The mac build has only the dev modes so far (S19 wires the agent loop).
 #![cfg_attr(target_os = "macos", allow(dead_code))]
 
 mod agent;
 mod game;
+mod images;
 #[cfg(target_os = "macos")]
 mod mac;
 mod recall;
 #[cfg(windows)]
 mod win;
-mod images;
 mod words;
 
 use agent::Transition;
@@ -362,6 +372,7 @@ fn main() {
 #[cfg(target_os = "macos")]
 fn main() {
     use std::time::Duration;
+    mac::space_efficient_malloc();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |f: &str| args.iter().position(|a| a == f);
     let num = |f: &str, d: f64| {
@@ -409,6 +420,22 @@ fn main() {
             .filter_map(|i| p.pick(&content, blockit_core::quotes::seed() ^ i))
             .find(|q| !content.verses || q.attribution.contains(':'));
         mac::tools::demo(flag("--show-in-capture").is_none(), after(i, 20) as u32, t);
+        return;
+    }
+    if let Some(i) = flag("--settings-hold") {
+        mac::settings::hold(after(i, 8));
+        return;
+    }
+    if flag("--settings-check").is_some() {
+        std::process::exit(if mac::settings::self_check() { 0 } else { 1 });
+    }
+    if let Some(i) = flag("--settings-png") {
+        // Our own windows drawn offscreen into PNGs (never the screen).
+        let dir = args.get(i + 1).map_or("settings-png", String::as_str);
+        if let Err(e) = mac::settings::render_png(std::path::Path::new(dir)) {
+            eprintln!("blockit-agent: {e}");
+            std::process::exit(1);
+        }
         return;
     }
     if flag("--version").is_some() {
@@ -462,11 +489,39 @@ fn main() {
     let ctx = mac::context::MacContext::new();
     let checker = blockit_detect::ContextChecker::builtin();
     let mut agent = agent::Agent::new(ctx, checker, config, mac::usage::local_clock);
+    // Pixel scanning (classifier + Vision OCR), as on Windows:
+    // `performance.pixel_scan: false` or `--no-pixels` turns it off,
+    // `--pixels` forces it on for testing.
+    let pixels_on = flag("--pixels").is_some()
+        || (agent.config().performance.pixel_scan && flag("--no-pixels").is_none());
+    let px = if pixels_on {
+        let opts = mac::pixels::Options {
+            int8: flag("--fp32").is_none(),
+            eager_detector: flag("--eager-detector").is_some(),
+            ocr: agent.config().performance.ocr && flag("--no-ocr").is_none(),
+        };
+        match mac::pixels::start(opts, agent.strictness()) {
+            Ok(p) => {
+                p.shared
+                    .verbose
+                    .store(verbose, std::sync::atomic::Ordering::Relaxed);
+                Some(p)
+            }
+            Err(e) => {
+                // Context checks still protect; say why pixels are off.
+                eprintln!("blockit-agent: pixel scan off: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let svc = mac::watcher::Service {
         link: link.as_ref(),
         managed,
     };
-    mac::watcher::run(&mut agent, &mut overlay, svc, verbose);
+    agent.set_words_on(px.is_some());
+    mac::watcher::run(&mut agent, &mut overlay, svc, px.as_ref(), verbose);
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]

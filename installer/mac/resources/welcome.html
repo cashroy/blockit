@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+/* Installer pages: design/theme.css colours, system font (the brand font
+   isn't bundled). Installer shows these in light and dark. */
+:root { --red: #e10600; --ink: #0b0b0b; --muted: #555; --line: #0b0b0b; }
+@media (prefers-color-scheme: dark) { :root { --ink: #f5f5f5; --muted: #b5b5b5; --line: #f5f5f5; } }
+body { font: 13px/1.55 -apple-system, system-ui, sans-serif; color: var(--ink); margin: 0 4px; }
+h1 { font-size: 24px; font-weight: 900; letter-spacing: -0.02em; margin: 2px 0 10px; }
+h2 { font-size: 13px; font-weight: 800; margin: 16px 0 4px; }
+p, li { margin: 0 0 8px; }
+ul, ol { padding-left: 18px; margin: 0 0 8px; }
+.dot { color: var(--red); }
+.lead { font-size: 14px; }
+.muted { color: var(--muted); }
+.card { border: 1.5px solid var(--line); border-radius: 14px; padding: 10px 14px; margin: 12px 0; }
+code { font: 11.5px ui-monospace, Menlo, monospace; word-break: break-all; }
+</style></head>
+<body>
+<h1>Welcome to block it<span class="dot">.</span></h1>
+<p class="lead">block it<span class="dot">.</span> hides sexually explicit content in any app on this Mac. It works offline, and screenshots and screen text never leave your Mac.</p>
+<h2>What gets installed</h2>
+<ul>
+<li>A background service that keeps block it<span class="dot">.</span> running and guards its settings.</li>
+<li>A small helper that checks what's on screen, with its on-device models.</li>
+</ul>
+<h2>Built to stay out of the way</h2>
+<p>It's light on CPU and memory, steps back when you play a full-screen game, and its block card stays out of screen recordings.</p>
+<div class="card"><strong>After installing,</strong> macOS asks for Screen &amp; System Audio Recording and Accessibility. The next pages show you how. block it<span class="dot">.</span> never records audio.</div>
+</body></html>

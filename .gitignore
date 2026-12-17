@@ -16,6 +16,7 @@
 /tools/.venv-train/
 /tools/train/out/
 /models/*.dll
+/models/*.dylib
 /tools/models/downloads/
 # settings app: copies of design/ made by build.rs, Tauri's generated schemas
 /apps/desktop/ui/theme.css

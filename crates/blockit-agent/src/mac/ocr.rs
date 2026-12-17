@@ -13,12 +13,15 @@ use blockit_core::platform::{
     ImageView, Ocr, OcrLine, OcrWord, PixelFormat, PlatformError, PlatformResult, Rect,
 };
 use blockit_detect::text::{TermList, TextVerdict};
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
 use objc2::{AllocAnyThread, msg_send};
-use objc2_core_foundation::{CFData, CFRetained, CGPoint, CGRect, CGSize};
-use objc2_core_graphics::{
-    CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGContext, CGDataProvider, CGImage,
+use objc2_core_foundation::{CFDictionary, CFRetained, CFString, CGPoint, CGRect, CGSize};
+use objc2_core_graphics::{CGBitmapInfo, CGColorSpace, CGContext, CGImage};
+use objc2_core_video::{
+    CVPixelBuffer, CVPixelBufferCreate, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow,
+    CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
+    kCVPixelBufferIOSurfacePropertiesKey, kCVPixelFormatType_32BGRA,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSRange, NSString};
 use objc2_vision::{
@@ -45,65 +48,96 @@ unsafe extern "C" {
     ) -> *mut CGContext;
 }
 
-fn err(e: &NSError) -> PlatformError {
-    PlatformError::Other(format!("{} {}", e.domain(), e.code()))
-}
-
-/// A tight BGRA copy of an image (any [`PixelFormat`]) → CGImage.
-fn to_cgimage(img: &ImageView<'_>, buf: &mut Vec<u8>) -> PlatformResult<CFRetained<CGImage>> {
-    let (w, h) = (img.width as usize, img.height as usize);
+/// Copy an image (any [`PixelFormat`]) into an IOSurface-backed BGRA
+/// `CVPixelBuffer`, reusing `slot` while the size is the same.
+fn fill_pixel_buffer(
+    img: &ImageView<'_>,
+    slot: &mut Option<(u32, u32, CFRetained<CVPixelBuffer>)>,
+) -> PlatformResult<CFRetained<CVPixelBuffer>> {
+    let (w, h) = (img.width, img.height);
     if w == 0 || h == 0 {
         return Err(PlatformError::Other("empty image".into()));
     }
-    let stride = img.stride as usize;
-    buf.clear();
-    buf.reserve(w * h * 4);
-    for y in 0..h {
-        let row = img
-            .data
-            .get(y * stride..)
-            .ok_or_else(|| PlatformError::Other("short image".into()))?;
+    if !matches!(slot, Some((sw, sh, _)) if *sw == w && *sh == h) {
+        *slot = None;
+        // {kCVPixelBufferIOSurfacePropertiesKey: {}}: let Vision use our
+        // memory on the GPU/ANE instead of copying it into a new surface.
+        let empty: Retained<NSDictionary> = NSDictionary::new();
+        // SAFETY: CFString key, toll-free bridged to NSString.
+        let key: &NSString =
+            unsafe { &*((kCVPixelBufferIOSurfacePropertiesKey as *const CFString).cast()) };
+        let attrs: Retained<NSDictionary<NSString, AnyObject>> =
+            NSDictionary::from_slices(&[key], &[&*empty as &AnyObject]);
+        let mut out: *mut CVPixelBuffer = std::ptr::null_mut();
+        // SAFETY: valid size/format; attrs is a CFDictionary (bridged);
+        // `out` receives a +1 buffer on success.
+        let rc = unsafe {
+            CVPixelBufferCreate(
+                None,
+                w as usize,
+                h as usize,
+                kCVPixelFormatType_32BGRA,
+                Some(
+                    &*((&*attrs as *const NSDictionary<NSString, AnyObject>)
+                        .cast::<CFDictionary>()),
+                ),
+                std::ptr::NonNull::from(&mut out),
+            )
+        };
+        let pb = std::ptr::NonNull::new(out)
+            .filter(|_| rc == 0)
+            .ok_or_else(|| PlatformError::Other(format!("CVPixelBufferCreate {rc}")))?;
+        // SAFETY: +1 from a Create function.
+        *slot = Some((w, h, unsafe { CFRetained::from_raw(pb) }));
+    }
+    let pb = slot.as_ref().map(|s| s.2.clone()).expect("set above");
+    // SAFETY: locked while we write; base/bpr describe h rows of bpr bytes.
+    unsafe {
+        if CVPixelBufferLockBaseAddress(&pb, CVPixelBufferLockFlags(0)) != 0 {
+            return Err(PlatformError::Other("lock pixel buffer".into()));
+        }
+        let base = CVPixelBufferGetBaseAddress(&pb).cast::<u8>();
+        let bpr = CVPixelBufferGetBytesPerRow(&pb);
+        let dst = std::slice::from_raw_parts_mut(base, bpr * h as usize);
+        let res = copy_bgra(img, dst, bpr);
+        CVPixelBufferUnlockBaseAddress(&pb, CVPixelBufferLockFlags(0));
+        res?;
+    }
+    Ok(pb)
+}
+
+/// Rows of `img` → BGRA rows of `bpr` bytes in `dst`.
+fn copy_bgra(img: &ImageView<'_>, dst: &mut [u8], bpr: usize) -> PlatformResult<()> {
+    let (w, stride) = (img.width as usize, img.stride as usize);
+    let short = || PlatformError::Other("short image".into());
+    for (y, out) in dst
+        .chunks_exact_mut(bpr)
+        .enumerate()
+        .take(img.height as usize)
+    {
+        let row = img.data.get(y * stride..).ok_or_else(short)?;
+        let out = &mut out[..w * 4];
         match img.format {
-            PixelFormat::Bgra8 => buf.extend_from_slice(
-                row.get(..w * 4)
-                    .ok_or_else(|| PlatformError::Other("short image".into()))?,
-            ),
+            PixelFormat::Bgra8 => out.copy_from_slice(row.get(..w * 4).ok_or_else(short)?),
             PixelFormat::Rgb8 => {
-                for p in row.as_chunks::<3>().0.iter().take(w) {
-                    buf.extend_from_slice(&[p[2], p[1], p[0], 255]);
+                let px = row.get(..w * 3).ok_or_else(short)?.as_chunks::<3>().0;
+                for (o, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(px) {
+                    *o = [p[2], p[1], p[0], 255];
                 }
             }
             PixelFormat::Gray8 => {
-                for &g in row.iter().take(w) {
-                    buf.extend_from_slice(&[g, g, g, 255]);
+                let px = row.get(..w).ok_or_else(short)?;
+                for (o, &g) in out.as_chunks_mut::<4>().0.iter_mut().zip(px) {
+                    *o = [g, g, g, 255];
                 }
             }
         }
     }
-    if buf.len() != w * h * 4 {
-        return Err(PlatformError::Other("short image".into()));
-    }
-    let data = CFData::from_bytes(buf);
-    let provider = CGDataProvider::with_cf_data(Some(&data))
-        .ok_or_else(|| PlatformError::Other("data provider".into()))?;
-    let space = CGColorSpace::new_device_rgb();
-    // SAFETY: the provider holds w*h*4 bytes laid out as described.
-    unsafe {
-        CGImage::new(
-            w,
-            h,
-            8,
-            32,
-            w * 4,
-            space.as_deref(),
-            BGRX,
-            Some(&provider),
-            std::ptr::null(),
-            false,
-            CGColorRenderingIntent::RenderingIntentDefault,
-        )
-    }
-    .ok_or_else(|| PlatformError::Other("CGImage".into()))
+    Ok(())
+}
+
+fn err(e: &NSError) -> PlatformError {
+    PlatformError::Other(format!("{} {}", e.domain(), e.code()))
 }
 
 /// Draw a CGImage (any format) into a tight BGRA buffer, scaled by `scale`.
@@ -139,11 +173,9 @@ fn from_cgimage(img: &CGImage, scale: f64) -> Option<(Vec<u8>, u32, u32)> {
 #[derive(Debug)]
 pub struct VisionOcr {
     request: Retained<VNRecognizeTextRequest>,
-    /// Reused BGRA copy (tight stride).
-    buf: Vec<u8>,
-    /// Reused crop for [`VisionOcr::recognize_rect`].
-    crop: Vec<u8>,
     pub fast: bool,
+    /// Reused input buffer (see [`fill_pixel_buffer`]).
+    pixels: Option<(u32, u32, CFRetained<CVPixelBuffer>)>,
 }
 
 impl VisionOcr {
@@ -165,9 +197,8 @@ impl VisionOcr {
         };
         Ok(Self {
             request,
-            buf: Vec::new(),
-            crop: Vec::new(),
             fast,
+            pixels: None,
         })
     }
 
@@ -192,24 +223,20 @@ impl VisionOcr {
             PixelFormat::Rgb8 => 3,
             PixelFormat::Gray8 => 1,
         };
-        let mut crop = std::mem::take(&mut self.crop);
-        crop.clear();
-        for y in r.y as usize..(r.y as usize + r.h as usize) {
-            let s = y * img.stride as usize + r.x as usize * bpp;
-            if let Some(row) = img.data.get(s..s + r.w as usize * bpp) {
-                crop.extend_from_slice(row);
-            }
-        }
+        // A view into the frame (same stride): the rows go straight into
+        // the pixel buffer, no intermediate crop copy.
+        let start = r.y as usize * img.stride as usize + r.x as usize * bpp;
         let view = ImageView {
             width: r.w,
             height: r.h,
-            stride: r.w * bpp as u32,
+            stride: img.stride,
             format: img.format,
-            data: &crop,
+            data: img
+                .data
+                .get(start..)
+                .ok_or_else(|| PlatformError::Other("short image".into()))?,
         };
-        let res = self.recognize(view);
-        self.crop = crop;
-        let mut lines = res?;
+        let mut lines = self.recognize(view)?;
         let shift = |b: &mut Rect| {
             b.x += r.x;
             b.y += r.y;
@@ -223,19 +250,7 @@ impl VisionOcr {
         Ok(lines)
     }
 
-    fn run(&mut self, image: &CGImage, w: u32, h: u32) -> PlatformResult<Vec<OcrLine>> {
-        let opts: Retained<NSDictionary<VNImageOption, AnyObject>> = NSDictionary::new();
-        // SAFETY: valid image and options.
-        let handler = unsafe {
-            VNImageRequestHandler::initWithCGImage_options(
-                VNImageRequestHandler::alloc(),
-                image,
-                &opts,
-            )
-        };
-        let req: &VNRequest = &self.request;
-        let reqs = NSArray::from_slice(&[req]);
-        handler.performRequests_error(&reqs).map_err(|e| err(&e))?;
+    fn collect(&self, w: u32, h: u32) -> PlatformResult<Vec<OcrLine>> {
         let Some(results) = self.request.results() else {
             return Ok(Vec::new());
         };
@@ -289,12 +304,29 @@ fn word_box(text: &VNRecognizedText, loc: usize, len: usize) -> Option<RectF> {
 }
 
 impl Ocr for VisionOcr {
+    /// One Vision pass inside its own autorelease pool, on an
+    /// IOSurface-backed pixel buffer we own and reuse. S19 real Mac: with a
+    /// fresh CGImage per pass, Vision copied each image into a new shared
+    /// IOSurface that stayed mapped in our process (+3.5 MB per 1280x720
+    /// pass, never released: `measure.sh` RSS 88-95 MB avg and rising).
     fn recognize(&mut self, image: ImageView<'_>) -> PlatformResult<Vec<OcrLine>> {
-        let mut buf = std::mem::take(&mut self.buf);
-        let cg = to_cgimage(&image, &mut buf);
-        self.buf = buf;
-        let cg = cg?;
-        self.run(&cg, image.width, image.height)
+        autoreleasepool(|_| {
+            let pb = fill_pixel_buffer(&image, &mut self.pixels)?;
+            let opts: Retained<NSDictionary<VNImageOption, AnyObject>> = NSDictionary::new();
+            // SAFETY: valid pixel buffer and options.
+            let handler = unsafe {
+                VNImageRequestHandler::initWithCVPixelBuffer_options(
+                    VNImageRequestHandler::alloc(),
+                    &pb,
+                    &opts,
+                )
+            };
+            let req: &VNRequest = &self.request;
+            handler
+                .performRequests_error(&NSArray::from_slice(&[req]))
+                .map_err(|e| err(&e))?;
+            self.collect(image.width, image.height)
+        })
     }
 }
 
