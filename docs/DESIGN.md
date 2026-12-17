@@ -112,8 +112,8 @@ settings instead of icons; numbers instead of adjectives; and a person's voice.
 | A short signed note | A testimonial carousel or invented quotes |
 | Plain ink drawings on tint | Gradients, glows, glass, stock photos, emoji |
 
-## Plan: the desktop app and the dashboard (for a later milestone)
-Not done in S22. Do these in order; each is small enough to check on its own.
+## Plan: the desktop app and the dashboard (done in S23)
+Done in S23 on branch `app-restyle` (one commit per step; notes in HISTORY). Kept as the record of what each screen should be.
 Measure RAM before and after on the desktop app (budget in CLAUDE.md).
 
 ### Shared first
