@@ -238,10 +238,10 @@ function updatePanel() {
     "Update downloads it from block it.'s page on GitHub (github.com/cashroy/blockit) and checks it. " +
     "Then your password allows the update (the same as \"Allow an update\"), and Windows asks for an administrator's OK. Your settings and stats stay.");
   if (!update.can_install) {
-    return h("section", { class: "panel update-banner" }, title, intro, err,
+    return h("section", { class: "note update-banner" }, title, intro, err,
       h("div", { class: "btn-row" },
         h("button", { class: "btn primary", type: "button", onclick: page }, "Open the release page"),
-        h("button", { class: "btn ghost", type: "button", onclick: () => go("uninstall") }, "Allow an update")));
+        h("button", { class: "textlink", type: "button", onclick: () => go("uninstall") }, "Allow an update")));
   }
   const pw = h("input", { type: "password", autocomplete: "off" });
   async function install() {
@@ -266,13 +266,13 @@ function updatePanel() {
   const busy = upd.step === "downloading";
   const btn = h("button", { class: "btn primary", type: "button", disabled: busy, onclick: ready ? install : updateDownload },
     ready ? "Install the update" : busy ? `Downloading…` : "Update");
-  return h("section", { class: "panel update-banner" }, title, intro,
+  return h("section", { class: "note update-banner" }, title, intro,
     ready ? h("label", { class: "field" }, h("span", {}, "Downloaded and checked. Type your password to install it"), pw) : null,
     busy ? h("progress", { class: "update-progress", max: 100, value: upd.pct }) : null,
     err,
     h("div", { class: "btn-row" },
       btn,
-      h("button", { class: "btn ghost", type: "button", onclick: page }, "What's new")));
+      h("button", { class: "textlink", type: "button", onclick: page }, "What's new")));
 }
 
 async function refreshStatus(rerenderHome) {
@@ -686,7 +686,7 @@ function blocking() {
   const locks = [pr.safe_search, pr.family_dns, pr.disable_browser_doh, pr.block_incognito].filter(Boolean).length;
   const allowedN = draft.allowlist.apps.length + draft.allowlist.domains.length;
   return h("div", { class: "stack" },
-    head("What gets blocked", "Text, sites and the screen are all checked. This sets how cautious they are."),
+    head("What gets blocked", "Text, sites and the screen are all checked. This sets how cautious they are. It can still miss things, and sometimes covers something fine: that's what “This is wrong” is for."),
     panel("How strict",
       choices("strictness", [
         ["relaxed", "Relaxed", "Fewer false blocks. Only clearly explicit content."],
@@ -938,7 +938,7 @@ function partnerPanels(v) {
   };
   showCode();
   out.push(panel("Add someone",
-    h("p", { class: "muted" }, v.partners.length ? "You can have up to 5 people." : "No one yet. Show a code and give it to the person you trust."),
+    h("p", { class: "muted" }, (v.partners.length ? "You can have up to 5 people." : "No one yet. Show a code and give it to the person you trust.") + " Phones can't run block it. yet: they use the website on theirs to look after this PC."),
     codeBox, err,
     h("div", {}, h("button", { class: "btn primary", type: "button", onclick: async () => {
       err.textContent = "";
