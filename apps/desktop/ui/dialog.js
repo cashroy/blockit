@@ -11,7 +11,7 @@ function ask({ title, body, ok = "OK", cancel = "Cancel", danger = false }) {
     box.setAttribute("role", "alertdialog");
     box.setAttribute("aria-modal", "true");
     const h = document.createElement("h2");
-    h.append(title, Object.assign(document.createElement("span"), { className: "red", textContent: "." }));
+    h.append(title);
     h.id = "dialog-title";
     box.setAttribute("aria-labelledby", h.id);
     const p = document.createElement("p");

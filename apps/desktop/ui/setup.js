@@ -189,7 +189,7 @@ function setupConnect() {
   })();
 
   return h("section", { class: "setup-connect" },
-    h("h1", {}, "Set up block it", h("span", { class: "red" }, ".")),
+    h("h1", {}, "Set up block it"),
     h("div", { class: "setup-split" }, form, qrBox),
     h("button", { class: "textlink small", type: "button", onclick: selfMode }, "Use on my own (Self mode)"));
 }
@@ -240,8 +240,7 @@ function setupMode() {
     h("input", { type: "radio", name: "setup-mode", value, checked: setup.mode === value, onchange: () => { setup.mode = value; err.textContent = ""; } }),
     h("strong", {}, title), h("span", {}, sub));
   return h("section", { class: "setup-step" },
-    h("span", { class: "eyebrow" }, setup.partnerName ? `Paired with ${setup.partnerName}` : "Setup"),
-    h("h1", {}, "Who is this PC for", h("span", { class: "red" }, "?")),
+    h("h1", {}, "Who is this PC for?"),
     h("div", { class: "choices", role: "radiogroup", "aria-label": "Who it's for" },
       opt("self", "Myself", "I'm protecting myself, with an optional partner."),
       opt("parent", "My child", "Starts at Strict. The parent holds the password.")),
@@ -258,8 +257,7 @@ function setupVerses() {
     showSetup("password");
   };
   return h("section", { class: "setup-step" },
-    h("span", { class: "eyebrow" }, "Setup"),
-    h("h1", {}, "Show Bible verses", h("span", { class: "red" }, "?")),
+    h("h1", {}, "Show Bible verses?"),
     h("p", { class: "muted" }, "Short verses from the World English Bible, shown on the block card and the “I'm struggling” screen next to the quotes. You can change this later without the password."),
     err,
     h("div", { class: "btn-row" },
@@ -291,8 +289,7 @@ function setupPassword() {
     await openApp();
     toast("Password set. block it. is protecting this PC.");
   } },
-    h("span", { class: "eyebrow" }, "Last step"),
-    h("h1", {}, "Set a password", h("span", { class: "red" }, ".")),
+    h("h1", {}, "Set a password"),
     h("p", { class: "muted" }, setup.mode === "parent"
       ? "Needed to change settings, pause or uninstall. Keep it to yourself."
       : "Needed to change settings, pause or uninstall. A partner can reset it from their phone if you forget it."),

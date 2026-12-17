@@ -451,10 +451,9 @@ function panel(title, ...kids) {
   return h("section", { class: "panel" }, title && h("h3", {}, title), ...kids);
 }
 
-function head(eyebrow, title, sub) {
+function head(title, sub) {
   return h("header", { class: "page-head" },
-    h("span", { class: "eyebrow" }, eyebrow),
-    h("h1", {}, title, h("span", { class: "red" }, ".")),
+    h("h1", {}, title),
     sub && h("p", { class: "muted" }, sub));
 }
 
@@ -520,7 +519,7 @@ function subHead(title, sub) {
   const up = tabOf(page);
   return h("header", { class: "page-head" },
     h("button", { class: "back", type: "button", onclick: () => go(up) }, "← " + NAV.find(([id]) => id === up)[1]),
-    h("h1", {}, title, h("span", { class: "red" }, ".")),
+    h("h1", {}, title),
     sub && h("p", { class: "muted" }, sub));
 }
 
@@ -560,7 +559,7 @@ function home() {
 
   return h("div", { class: "stack" },
     h("section", { class: "hero " + kind },
-      h("h2", {}, h("span", { class: "live" }), title, h("span", { class: kind === "on" ? "red" : "" }, ".")),
+      h("h2", {}, h("span", { class: "live" }), title),
       h("p", {}, sub),
       h("div", { class: "facts" },
         h("span", { class: "tag" }, `${STRICT[s.effective_strictness] || "Standard"} now`),
@@ -593,7 +592,6 @@ function streakPanel() {
     box.replaceChildren(
       h("div", { class: "streak-top" },
         h("div", {},
-          h("span", { class: "eyebrow" }, "Streak"),
           h("p", { class: "streak-num" }, String(s.streak_days), h("span", {}, s.streak_days === 1 ? " day" : " days"))),
         h("button", { class: "btn ghost", type: "button", onclick: () => openSupport() }, "I'm struggling")),
       h("p", { class: "hint" }, `Best: ${plural(s.best_days, "day", "days")}. This week: ${plural(s.week.blocks, "block", "blocks")}` +
@@ -631,7 +629,6 @@ function numbers() {
       panel(null,
         h("div", { class: "streak-top" },
           h("div", {},
-            h("span", { class: "eyebrow" }, "Streak"),
             h("p", { class: "streak-num" }, String(s.streak_days), h("span", {}, s.streak_days === 1 ? " day" : " days"))),
           h("div", { class: "best" }, h("strong", {}, String(s.best_days)), h("span", {}, "best"))),
         h("p", { class: "hint" }, "Whole days since the last blocked adult site or explicit text. Image-only blocks don't end it (the image check still makes the odd mistake), and pauses or “I'm struggling” never do.")),
@@ -660,7 +657,7 @@ function blocking() {
   const locks = [pr.safe_search, pr.family_dns, pr.disable_browser_doh, pr.block_incognito].filter(Boolean).length;
   const allowedN = draft.allowlist.apps.length + draft.allowlist.domains.length;
   return h("div", { class: "stack" },
-    head("Blocking", "What gets blocked", "Text, sites and the screen are all checked. This sets how cautious they are."),
+    head("What gets blocked", "Text, sites and the screen are all checked. This sets how cautious they are."),
     panel("How strict",
       choices("strictness", [
         ["relaxed", "Relaxed", "Fewer false blocks. Only clearly explicit content."],
@@ -811,7 +808,7 @@ async function loadRemote() {
 
 function people() {
   const box = h("div", { class: "stack" },
-    head("People", "Your people", "A partner or parent you trust can see counts and alerts, and help from their phone."));
+    head("Your people", "A partner or parent you trust can see counts and alerts, and help from their phone."));
   const body = h("div", { class: "stack" }, panel(null, h("p", { class: "muted" }, "Checking…")));
   box.append(body, whatTheySee());
   const fill = async () => {
@@ -965,7 +962,7 @@ function card() {
   paintVerses();
 
   return h("div", { class: "stack" },
-    head("Block card", "Quotes and verses", "A short quote on every block card and on the “I'm struggling” screen."),
+    head("Quotes and verses", "A short quote on every block card and on the “I'm struggling” screen."),
     panel(null, h("p", { class: "muted" }, "block it. has a few hundred built-in quotes. When a partner adds quotes, half of the cards show one of theirs; your own get half of the rest. The last few are never repeated.")),
     panel("Your own quotes", ownList,
       h("label", { class: "field" }, h("span", {}, "Quote"), text), left,
@@ -1105,7 +1102,7 @@ function settings() {
     err,
     h("div", {}, h("button", { class: "btn primary", type: "submit" }, "Change password")));
   return h("div", { class: "stack" },
-    head("Settings", "Settings"),
+    head("Settings"),
     panel("Who it's for",
       choices("mode", [
         ["self", "Myself", "I'm protecting myself, with an optional partner."],

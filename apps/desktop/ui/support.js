@@ -29,8 +29,7 @@ async function openSupport({ fromCard = false } = {}) {
   root.replaceChildren(
     h("div", { class: "brand setup-brand" }, "block it", h("span", { class: "dot" }, ".")),
     h("section", { class: "support" },
-      h("span", { class: "eyebrow" }, "Right now"),
-      h("h1", {}, "Take a breath", h("span", { class: "red" }, ".")),
+      h("h1", {}, "Take a breath"),
       h("div", { class: "support-grid" },
         h("div", { class: "breath-wrap" }, breath, cue),
         h("div", { class: "stack" },

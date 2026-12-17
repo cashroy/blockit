@@ -206,7 +206,6 @@ function signInPage() {
 
   page(
     h('section', { class: 'hero small' },
-      h('p', { class: 'eyebrow' }, 'Dashboard'),
       h('h1', {}, 'Sign in'),
       h('p', { class: 'muted' }, 'For parents and accountability partners.')),
     peekPending() ? h('p', { class: 'note' }, 'Sign in, or create an account, to add the device you scanned.') : null,
@@ -227,7 +226,7 @@ function googleButton(kindOf = () => null) {
 // First sign-in with Google: parent or partner? (wording only)
 function rolePage() {
   page(
-    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Welcome'), h('h1', {}, 'I am a')),
+    h('section', { class: 'hero small' }, h('h1', {}, 'I am a')),
     h('div', { class: 'panel' },
       KINDS.map((k) => h('button', { class: 'btn', onclick: (e) => busy(e.currentTarget, async () => {
         await api.setKind(k.value);
@@ -263,7 +262,7 @@ function signUpPage() {
   h('fieldset', { class: 'choices' }, h('legend', { class: 'label' }, 'I am a'), kinds),
   field('Email', email), field('Password', pw, 'At least 10 characters.'), field('Password again', pw2), submit);
   page(
-    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Free, always'), h('h1', {}, 'Create an account')),
+    h('section', { class: 'hero small' }, h('h1', {}, 'Create an account')),
     h('div', { class: 'panel' }, form, googleButton(() => kinds.map((l) => l.querySelector('input')).find((i) => i.checked)?.value), out,
       h('p', { class: 'muted small' }, 'We only keep what you need to sign in. Parent or partner, you see what the PC reports (blocks, alerts, pauses), never screenshots or screen text. ',
         h('a', { href: '/privacy' }, 'Privacy')),
@@ -326,7 +325,7 @@ function newPasswordPage() {
         // (the reset link counts as "confirmed it's you" for 5 minutes).
         if (!lockOn()) return go('#/');
         page(
-          h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Password saved'), h('h1', {}, 'Set a new PIN too?')),
+          h('section', { class: 'hero small' }, h('h1', {}, 'Set a new PIN too?')),
           h('div', { class: 'panel stack' },
             h('p', {}, 'Optional. If you forgot your app lock PIN as well, set a new one here.'),
             pinSetup(() => go('#/')),
@@ -348,7 +347,6 @@ async function recoveryCodePage(isNew) {
   saved.addEventListener('change', () => { cont.disabled = !saved.checked; });
   page(
     h('section', { class: 'hero small' },
-      h('p', { class: 'eyebrow' }, isNew ? 'New code' : 'One more step'),
       h('h1', {}, 'Save your recovery code')),
     h('div', { class: 'panel' },
       h('p', {}, 'If you forget your password and the reset email never arrives, this code gets you back in. It works once. We only keep a scrambled copy, so we can\'t show it again.'),
@@ -447,7 +445,7 @@ function drawHome({ people, notes, latest, versions }) {
       })));
   });
   page(
-    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Dashboard'), h('h1', {}, 'People')),
+    h('section', { class: 'hero small' }, h('h1', {}, 'People')),
     notes.map((n) => h('div', { class: 'note alert' },
       `"${n.device_name}" removed you from it (${fmtDate(n.created_at)}).`,
       h('button', { class: 'link', onclick: async () => { await api.dismissNotice(n.id); route(); } }, 'OK'))),
@@ -486,8 +484,7 @@ async function pairPage(prefill = null) {
     name.focus();
   } }, 'Scan the QR code') : null;
   page(
-    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, myKind() === 'parent' ? "Add a child's PC" : 'Add a device'),
-      h('h1', {}, prefill ? 'Almost there' : 'Scan or type the code')),
+    h('section', { class: 'hero small' }, h('h1', {}, prefill ? 'Almost there' : 'Scan or type the code')),
     h('div', { class: 'panel' },
       prefill ? h('p', {}, 'Code from the QR: ', h('strong', { class: 'mono' }, prefill), '. Check the details and tap Pair.')
         : h('p', { class: 'muted' }, `${myWords().pairHint} Online features must be on. Scan the QR code it shows, or type the code. It works once, for 10 minutes.`),
@@ -550,7 +547,7 @@ async function invitePage() {
       h('p', { class: 'muted small' }, `Works once, until ${fmtDate(expires_at)}.`));
   }) }, 'Make an invite');
   page(
-    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Parent mode'), h('h1', {}, 'Add a parent')),
+    h('section', { class: 'hero small' }, h('h1', {}, 'Add a parent')),
     h('div', { class: 'panel' },
       h('p', { class: 'muted' }, 'Another parent or carer gets the same controls and alerts for the children you pick, on all their PCs.'),
       h('fieldset', { class: 'choices' }, h('legend', { class: 'label' }, 'Children to share'), boxes),
@@ -582,7 +579,6 @@ async function devicePage(id) {
   };
   page(
     h('section', { class: 'hero small' },
-      h('p', { class: 'eyebrow' }, w.tag),
       renameable(d.name, 'h1', async (n) => { await api.setDeviceName(d.id, n); d.name = n; }),
       h('p', { class: 'muted' }, `${w.Their} ${({ macos: 'Mac', chromeos: 'Chromebook' })[d.platform] ?? 'PC'} · `,
         h('a', { href: `#/p/${d.person_id}` }, 'Quotes, verses and their other devices'))),
@@ -891,7 +887,6 @@ async function personPage(id) {
   const sections = { devices: h('div'), quotes: h('div'), verses: h('div'), pack: h('div'), me: h('div') };
   page(
     h('section', { class: 'hero small' },
-      h('p', { class: 'eyebrow' }, w.tag),
       title,
       h('button', { class: 'link', onclick: async () => {
         const n = await askText({ title: 'Their name', value: person.name, max: 40 });
@@ -1053,7 +1048,7 @@ async function accountPage() {
       ? h('p', { class: 'muted small' }, 'To install: tap Share, then "Add to Home Screen".') : null;
 
   page(
-    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'Account'), h('h1', {}, session.user.email)),
+    h('section', { class: 'hero small' }, h('h1', {}, session.user.email)),
     section('I use block it. as a',
       h('div', { class: 'row wrap-gap' }, KINDS.map((k) => h('button', {
         class: `btn small ${myKind() === k.value ? 'primary' : ''}`,
@@ -1244,7 +1239,7 @@ function drawLock(m) {
     unlockNow();
   }) }, 'Use Face ID / fingerprint') : null;
   lockShell(
-    h('section', { class: 'hero small lock-hero' }, h('p', { class: 'eyebrow' }, 'Locked'), h('h1', {}, 'Unlock')),
+    h('section', { class: 'hero small lock-hero' }, h('h1', {}, 'Unlock')),
     h('div', { class: 'panel lock-panel' },
       pad?.el, passkeyBtn,
       !passkeyBtn && !pad ? h('p', { class: 'note' }, navigator.onLine
@@ -1277,7 +1272,7 @@ function newPinAfterUnlock(oldPin) {
     },
   });
   lockShell(
-    h('section', { class: 'hero small lock-hero' }, h('p', { class: 'eyebrow' }, 'Unlocked'), h('h1', {}, 'New PIN')),
+    h('section', { class: 'hero small lock-hero' }, h('h1', {}, 'New PIN')),
     h('div', { class: 'panel lock-panel' },
       h('p', { class: 'muted small' }, 'PINs are 4 digits now, and checked as soon as you type the last one.'),
       pad.el,
@@ -1306,7 +1301,7 @@ async function lockSetupPage() {
     go(nextHash());
   };
   page(
-    h('section', { class: 'hero small' }, h('p', { class: 'eyebrow' }, 'One more step'), h('h1', {}, 'Lock this app')),
+    h('section', { class: 'hero small' }, h('h1', {}, 'Lock this app')),
     h('div', { class: 'panel' },
       h('p', {}, 'Ask for Face ID, your fingerprint or a PIN when the app opens or comes back after 5 minutes. Recommended: this app can pause protection.'),
       api.passkeysSupported() && !keys.length ? h('button', { class: 'btn primary', onclick: (e) => busy(e.currentTarget, () => guarded(async () => {

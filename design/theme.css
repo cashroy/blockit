@@ -51,6 +51,9 @@ h3 { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.
 .brand .dot, .red { color: var(--red); }
 .muted { color: var(--soft); }
 
+/* Eyebrows are retired (docs/DESIGN.md): headings stand alone. The class stays
+   only for the Chrome extension's pages until they're restyled; don't use it
+   in the desktop app, the dashboard or the site. */
 .eyebrow { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--red); }
 .eyebrow::before { content: ""; width: 28px; height: 2px; background: var(--red); }
 
@@ -87,9 +90,11 @@ h3 { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.
 .band { background: var(--red); color: var(--paper); }
 
 .card { position: relative; display: flex; flex-direction: column; gap: 18px; padding: 28px; border: var(--border); border-radius: var(--radius-card); background: var(--paper); overflow: hidden; isolation: isolate; transition: transform .45s var(--ease), color .45s var(--ease), border-color .45s var(--ease); }
-.card::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--red); transform: translateY(101%); transition: transform .5s var(--ease); }
-.card:hover { transform: translateY(-6px); color: var(--paper); border-color: var(--red); }
-.card:hover::before { transform: translateY(0); }
+/* Only a card that is a link moves on hover (no hover lift on non-links). */
+a.card { text-decoration: none; }
+a.card::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--red); transform: translateY(101%); transition: transform .5s var(--ease); }
+a.card:hover { transform: translateY(-6px); color: var(--paper); border-color: var(--red); }
+a.card:hover::before { transform: translateY(0); }
 
 .tag { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 6px 10px; border: 1.5px solid; border-radius: var(--radius-pill); }
 
