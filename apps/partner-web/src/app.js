@@ -479,7 +479,7 @@ async function pairPage(prefill = null) {
     h('section', { class: 'hero small' }, h('h1', {}, prefill ? 'Almost there' : 'Scan or type the code')),
     h('div', { class: 'panel' },
       prefill ? h('p', {}, 'Code from the QR: ', h('strong', { class: 'mono' }, prefill), '. Check the details and tap Pair.')
-        : h('p', { class: 'muted' }, `${myWords().pairHint} Online features must be on. Scan the QR code it shows, or type the code. It works once, for 10 minutes.`),
+        : h('p', { class: 'muted' }, `${myWords().pairHint} Online features must be on. Scan the QR code it shows, or type the code.`),
       prefill ? null : scan,
       h('form', { class: 'stack', onsubmit: (e) => {
         e.preventDefault();
@@ -494,7 +494,7 @@ async function pairPage(prefill = null) {
           go(`#/d/${id}`);
         });
       } },
-        field('Pairing code', code),
+        field('Pairing code', code, 'Works once, for 10 minutes from when the PC shows it.'),
         whoPick ? h('div', { class: 'stack' }, h('p', { class: 'label' }, 'Who is this PC for?'), whoPick.el,
           h('p', { class: 'muted small' }, "Their quotes and verses reach every PC of theirs. A PC that already has a partner stays with its person.")) : null,
         newBox,
@@ -530,13 +530,12 @@ async function invitePage() {
     out.replaceChildren(
       h('p', {}, 'The other parent scans this with their phone camera, or opens the link, then signs in or makes an account.'),
       h('div', { class: 'qr-wrap' }, qrSvg(link, 'Invite QR code')),
-      h('p', { class: 'secret' }, code),
+      codeBlock(code, `Works once, until ${fmtDate(expires_at)}.`),
       h('div', { class: 'row wrap-gap' },
         navigator.share ? h('button', { class: 'btn small', onclick: () => navigator.share({ title: 'block it. invite', url: link }).catch(() => {}) }, 'Share link') : null,
         h('button', { class: 'btn small', onclick: async () => {
           try { await navigator.clipboard.writeText(link); toast('Link copied.'); } catch { toast(link); }
-        } }, 'Copy link')),
-      h('p', { class: 'muted small' }, `Works once, until ${fmtDate(expires_at)}.`));
+        } }, 'Copy link')));
   }) }, 'Make an invite');
   page(
     h('section', { class: 'hero small' }, h('h1', {}, 'Add a parent')),
@@ -607,8 +606,24 @@ async function devicePage(id) {
   channel.subscribe();
 }
 
+// S23: sections are unboxed, like the desktop app; settings are label rows.
 function section(title, ...kids) {
-  return h('section', { class: 'panel' }, h('h3', {}, title), ...kids);
+  return h('section', { class: 'sect' }, h('h3', {}, title), ...kids);
+}
+
+function lrow(title, hint, ...ctl) {
+  return h('div', { class: 'lrow' }, h('div', { class: 'what' }, h('b', {}, title), hint ? h('span', {}, hint) : null),
+    h('div', { class: 'ctl' }, ...ctl));
+}
+const lrowStack = (title, hint, ...ctl) => {
+  const r = lrow(title, hint, ...ctl);
+  r.classList.add('lstack'); // not .stack: that's a flex column here
+  return r;
+};
+
+// A one-time code in large tabular type, with how long it lasts under it.
+function codeBlock(code, life) {
+  return h('div', { class: 'code-block' }, h('p', { class: 'secret' }, code), h('p', { class: 'code-life' }, life));
 }
 
 function renderStatus(el, d, ev, w, versions) {
@@ -668,7 +683,6 @@ function sendCmd(d, kind, payload, label, refresh) {
 function renderControls(el, d, w, refresh) {
   const allow = h('input', { type: 'text', placeholder: 'app.exe or example.com', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
   const strict = pillChoice(STRICTNESS.map((s) => [s.value, s.label]), 'standard', 'Strictness');
-  const strictHint = h('p', { class: 'muted small' }, STRICTNESS.map((s) => `${s.label}: ${s.hint}`).join(' '));
   const secretOut = h('div');
   const secret = (kind, label, hint) => (e) => busy(e.currentTarget, () => guarded(async () => {
     const yes = await ask(kind === 'uninstall_token'
@@ -678,35 +692,32 @@ function renderControls(el, d, w, refresh) {
     const { secret: s, status, expires_at_ms } = await api.makeSecretCommand(d.id, kind);
     secretOut.replaceChildren(h('div', { class: 'note' },
       h('p', {}, h('strong', {}, label)),
-      h('p', { class: 'secret' }, s),
-      h('p', { class: 'small muted' }, `${hint} Type it exactly as shown, dashes included. Valid until ${fmtDate(expires_at_ms)}.`),
-      status === 'queued' ? h('p', { class: 'small' }, 'Saved: it will be sent when you are online.') : null,
-      h('p', { class: 'small muted' }, 'It is shown only now. We never store it, only a scrambled copy goes to the PC.')));
+      codeBlock(s, `Works until ${fmtDate(expires_at_ms)}.`),
+      h('p', { class: 'small muted' }, `${hint} Type it exactly as shown, dashes included.`),
+      status === 'queued' ? h('p', { class: 'small' }, "Saved. It's sent when you're back online.") : null,
+      h('p', { class: 'small muted' }, "It's shown only now. We never store it: only a scrambled copy goes to the PC.")));
     refresh();
   }));
   el.replaceChildren(section('Controls',
     h('p', { class: 'muted small' }, "Pausing, loosening and removal ask you to confirm it's you (Face ID, fingerprint or your password). Every command is signed on this phone."),
-    h('p', { class: 'label' }, 'Pause protection'),
-    h('div', { class: 'row wrap-gap' },
-      MINUTES.map((m) => h('button', { class: 'btn small', onclick: sendCmd(d, 'pause', { minutes: m }, `Pause ${minLabel(m)}`, refresh) }, minLabel(m))),
-      h('button', { class: 'btn small primary', onclick: sendCmd(d, 'resume', {}, 'Resume', refresh) }, 'Resume now')),
-    h('p', { class: 'label' }, 'Strictness'),
-    strict.el, strictHint,
-    h('div', { class: 'row wrap-gap' },
-      h('button', { class: 'btn small', onclick: (e) => sendCmd(d, 'set_strictness', { strictness: strict.value }, 'Strictness', refresh)(e) }, 'Set strictness')),
-    h('p', { class: 'label' }, 'Always allow an app or site'),
-    h('div', { class: 'row wrap-gap' }, allow,
-      h('button', { class: 'btn small', onclick: (e) => {
-        const v = allow.value.trim().toLowerCase().replace(/\.$/, '');
-        if (!/^[a-z0-9._-]{1,253}$/.test(v)) return toast('Type an app like "krita.exe" or a site like "example.com".', 'alert');
-        const payload = v.endsWith('.exe') ? { app: v } : { domain: v };
-        return sendCmd(d, 'add_allow', payload, `Allow ${v}`, refresh)(e);
-      } }, 'Allow')),
-    wrongPolicy(d, w, refresh),
-    h('p', { class: 'label' }, 'Removal and passwords'),
-    h('div', { class: 'row wrap-gap' },
-      h('button', { class: 'btn small', onclick: secret('uninstall_token', 'Uninstall token', w.tokenHint) }, 'Make uninstall token'),
-      h('button', { class: 'btn small', onclick: secret('reset_password', 'New block it. password', w.resetHint) }, 'Reset their password')),
+    h('div', { class: 'lrows' },
+      lrowStack('Pause protection', 'Blocking stops for this long, then comes back on by itself.',
+        MINUTES.map((m) => h('button', { class: 'btn small', onclick: sendCmd(d, 'pause', { minutes: m }, `Pause ${minLabel(m)}`, refresh) }, minLabel(m))),
+        h('button', { class: 'btn small primary', onclick: sendCmd(d, 'resume', {}, 'Resume', refresh) }, 'Resume now')),
+      lrowStack('Strictness', STRICTNESS.map((s) => `${s.label}: ${s.hint}`).join(' '),
+        strict.el,
+        h('button', { class: 'btn small', onclick: (e) => sendCmd(d, 'set_strictness', { strictness: strict.value }, 'Strictness', refresh)(e) }, 'Set strictness')),
+      lrowStack('Always allow an app or site', 'An app like krita.exe or a site like example.com.', allow,
+        h('button', { class: 'btn small', onclick: (e) => {
+          const v = allow.value.trim().toLowerCase().replace(/\.$/, '');
+          if (!/^[a-z0-9._-]{1,253}$/.test(v)) return toast('Type an app like "krita.exe" or a site like "example.com".', 'alert');
+          const payload = v.endsWith('.exe') ? { app: v } : { domain: v };
+          return sendCmd(d, 'add_allow', payload, `Allow ${v}`, refresh)(e);
+        } }, 'Allow')),
+      wrongPolicy(d, w, refresh),
+      lrowStack('Removal and passwords', 'Each code works once and is shown only here.',
+        h('button', { class: 'btn small', onclick: secret('uninstall_token', 'Uninstall token', w.tokenHint) }, 'Make uninstall token'),
+        h('button', { class: 'btn small', onclick: secret('reset_password', 'New block it. password', w.resetHint) }, 'Reset their password'))),
     secretOut));
 }
 
@@ -719,14 +730,13 @@ function wrongPolicy(d, w, refresh) {
   const how = pillChoice([[false, 'Tell me'], [true, 'Ask me']], false, 'Tell me or ask me');
   const wait = pillChoice(WRONG_WAIT.map((s) => [s, `${s} s`]), 20, 'Wait before it works');
   const limit = pillChoice(WRONG_LIMIT.map((n) => [n, `${n} a day`]), 3, 'Uses a day');
-  return h('div', {},
-    h('p', { class: 'label' }, '"This is wrong" button'),
-    h('p', { class: 'muted small' }, parent
-      ? `When ${w.them} says a block is wrong, they wait, then it asks you here. Only that page or image is let off, never the app or site.`
-      : `When ${w.them} says a block is wrong, they wait first, and only that page or image is let off. Tell me: you get a push after. Ask me: you approve it here first.`),
-    parent ? null : how.el,
-    h('p', { class: 'muted small' }, 'Wait before it works'), wait.el,
-    h('p', { class: 'muted small' }, 'Uses a day'), limit.el,
+  return lrowStack('"This is wrong" button', parent
+    ? `When ${w.them} says a block is wrong, they wait, then it asks you here. Only that page or image is let off, never the app or site.`
+    : `When ${w.them} says a block is wrong, they wait first, and only that page or image is let off. Tell me: you get a push after. Ask me: you approve it here first.`,
+    h('div', { class: 'stack tight' },
+      parent ? null : how.el,
+      h('p', { class: 'muted small' }, 'Wait before it works'), wait.el,
+      h('p', { class: 'muted small' }, 'Uses a day'), limit.el),
     h('div', { class: 'row wrap-gap' },
       h('button', { class: 'btn small', onclick: (e) => sendCmd(d, 'set_wrong_policy',
         { ask: parent ? true : how.value, daily_limit: limit.value, wait_secs: wait.value }, '"This is wrong" settings', refresh)(e) },
@@ -1023,7 +1033,7 @@ async function accountPage() {
       toast('Saved.');
     }) }, 'Save name')) : null;
   const keyName = h('input', { type: 'text', maxlength: 40, placeholder: 'e.g. My iPhone' });
-  const pw = h('input', { type: 'password', autocomplete: 'new-password', minlength: 10 });
+  const pw = h('input', { type: 'password', autocomplete: 'new-password', minlength: 10, 'aria-label': 'New password' });
   const passkeys = section('Passkeys',
     h('p', { class: 'muted small' }, 'Sign in with Face ID, Touch ID, your fingerprint or Windows Hello. Your password always still works.'),
     keys.length ? h('ul', { class: 'list' }, keys.map((k) => h('li', {},
@@ -1054,29 +1064,30 @@ async function accountPage() {
 
   page(
     h('section', { class: 'hero small' }, h('h1', {}, session.user.email)),
-    section('I use block it. as a',
-      h('div', { class: 'row wrap-gap' }, KINDS.map((k) => h('button', {
-        class: `btn small ${myKind() === k.value ? 'primary' : ''}`,
-        onclick: (e) => busy(e.currentTarget, async () => { await api.setKind(k.value); toast('Saved.'); route(); }),
-      }, k.label))),
-      h('p', { class: 'muted small' }, "This only sets the wording before a device is paired. Each device's own mode (Self or Parent) decides its page.")),
+    section('Account', h('div', { class: 'lrows' },
+      lrow('I use block it. as a', "Sets the wording before a device is paired. Each device's own mode decides its page.",
+        h('div', { class: 'pills', role: 'radiogroup', 'aria-label': 'I use block it. as a' }, KINDS.map((k) => h('button', {
+          type: 'button', class: 'pill', role: 'radio', 'aria-checked': String(myKind() === k.value), 'aria-pressed': String(myKind() === k.value),
+          onclick: (e) => busy(e.currentTarget, async () => { await api.setKind(k.value); toast('Saved.'); route(); }),
+        }, k.label)))),
+      lrow('Recovery code', 'A one-time code that resets your password if email fails. A new one cancels the old one.',
+        h('a', { class: 'btn small', href: '#/recovery-code/new' }, 'Make a new one')),
+      lrowStack('Password', 'At least 10 characters.', pw,
+        h('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
+          if (pw.value.length < 10) throw new Error('Use at least 10 characters.');
+          await api.setPassword(pw.value);
+          pw.value = '';
+          toast('Password changed.');
+        }) }, 'Change password')))),
     nameSection,
     passkeys,
-    section('Recovery code',
-      h('p', { class: 'muted small' }, 'A one-time code that resets your password if email fails. Making a new one cancels the old one.'),
-      h('a', { class: 'btn small', href: '#/recovery-code/new' }, 'Make a new recovery code')),
-    section('Password', field('New password', pw, 'At least 10 characters.'),
-      h('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
-        if (pw.value.length < 10) throw new Error('Use at least 10 characters.');
-        await api.setPassword(pw.value);
-        pw.value = '';
-        toast('Password changed.');
-      }) }, 'Change password')),
     lockSection(),
     pushSection(),
     keysSection(),
-    section('This app', install,
-      h('button', { class: 'btn small', onclick: async () => { await api.signOut(); } }, 'Sign out')),
+    section('This app', h('div', { class: 'lrows' },
+      install ? lrow('Install', 'Opens like an app, with notifications.', install) : null,
+      lrow('Sign out', 'On this phone only. Your PCs stay protected.',
+        h('button', { class: 'btn small', onclick: async () => { await api.signOut(); } }, 'Sign out')))),
     deleteSection());
 }
 

@@ -32,8 +32,7 @@ footer { padding: 32px 16px 48px; }
 
 /* Dashboard panels: the card look without the hover flip. */
 .panel { display: flex; flex-direction: column; gap: 14px; padding: 22px; border: var(--border); border-radius: var(--radius-card); background: var(--paper); }
-a.panel { text-decoration: none; transition: transform .35s var(--ease), border-color .35s var(--ease); }
-a.panel:hover { transform: translateY(-3px); border-color: var(--red); }
+a.panel { text-decoration: none; }
 .device h3 { overflow-wrap: anywhere; }
 
 .row { display: flex; align-items: center; gap: 10px; }
@@ -52,7 +51,7 @@ input[type=text], input[type=email], input[type=password], input[type=search], t
 textarea { resize: vertical; min-height: 90px; }
 input:focus, textarea:focus, select:focus { outline: 3px solid var(--red); outline-offset: 1px; }
 .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .08em; text-transform: uppercase; }
-.big { font-size: 26px !important; text-align: center; }
+.big { font-size: 30px !important; font-weight: 900; font-variant-numeric: tabular-nums; }
 fieldset.choices { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
 .choice { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border: 1.5px solid var(--ink); border-radius: 14px; cursor: pointer; }
 .choice:has(input:checked) { border-color: var(--red); background: var(--tint); }
@@ -82,8 +81,8 @@ button.link { background: none; border: 0; padding: 4px 2px; font: inherit; font
 .note { padding: 16px 18px; border-radius: 14px; background: var(--tint); margin: 0; }
 .note.alert { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
 .alert-line { margin: 0; color: var(--red); font-weight: 700; font-size: 15px; }
-.secret { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: clamp(22px, 6vw, 30px); font-weight: 700;
-  letter-spacing: .06em; text-align: center; padding: 14px; border: 2px dashed var(--ink); border-radius: 14px; margin: 0; overflow-wrap: anywhere; user-select: all; }
+.secret { font-size: clamp(30px, 9vw, 44px); font-weight: 900; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: .04em;
+  margin: 0; overflow-wrap: anywhere; user-select: all; }
 
 .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
@@ -254,7 +253,7 @@ main.view.leaving { opacity: .5; transition: opacity .2s .08s; pointer-events: n
   .btn.primary:hover { background: var(--red); border-color: var(--red); color: var(--paper); }
   .btn.ink:hover { background: var(--ink); border-color: var(--ink); color: var(--paper); }
   .btn.danger:hover { background: var(--paper); color: var(--red); }
-  a.panel:hover { transform: none; border-color: var(--ink); }
+
   header.top nav a:hover { color: inherit; }
 }
 .btn:active { transform: scale(.96); transition-duration: .05s; }
@@ -312,3 +311,13 @@ button.link:active, .device-link:active, .person-head:active, a.panel:active { o
 .devlist li.act strong::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--red); vertical-align: .1em; }
 .lead-s { font-size: 18px; font-weight: 700; line-height: 1.4; margin: 0; }
 .block h4 { margin: 8px 0 0; font-size: 16px; font-weight: 900; }
+/* S23 step 13: unboxed sections, label rows, codes */
+.sect { display: flex; flex-direction: column; gap: 14px; padding: 12px 0 20px; }
+.sect > h3 { margin: 0; font-size: 22px; }
+.sect > p { margin: 0; }
+.lrow .ctl input[type=text], .lrow .ctl input[type=password] { flex: 1 1 220px; min-width: 0; }
+.stack.tight { gap: 8px; width: 100%; }
+.code-block { display: flex; flex-direction: column; gap: 4px; }
+.code-life { margin: 0; font-size: 14px; font-weight: 700; color: var(--soft); }
+.lrow.lstack { grid-template-columns: 1fr; }
+.lrow.lstack > .ctl { justify-content: flex-start; }
