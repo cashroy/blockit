@@ -19,6 +19,19 @@ for uid in $(ps -axo uid=,comm= | awk '/blockit-agent$/ {print $1}' | sort -u); 
     launchctl bootout "gui/$uid/uk.cashroy.blockit.agent" 2>/dev/null || true
 done
 launchctl bootout system/uk.cashroy.blockit.service 2>/dev/null || true
+# bootout can return before the processes exit, and the service writes a
+# last record to data/ as it stops: wait for both, or that write makes
+# data/ again after the rm below (seen in the S19c uninstall test).
+i=0
+while pgrep -x blockit-service >/dev/null || pgrep -x blockit-agent >/dev/null; do
+    i=$((i + 1))
+    if [ "$i" -gt 100 ]; then
+        pkill -9 -x blockit-service; pkill -9 -x blockit-agent
+        sleep 1
+        break
+    fi
+    sleep 0.1
+done
 rm -f /Library/LaunchAgents/uk.cashroy.blockit.agent.plist \
       /Library/LaunchDaemons/uk.cashroy.blockit.service.plist
 rm -rf "$DIR"
