@@ -536,39 +536,79 @@ function fmtTime(ms) {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+/** One row of a spec list: a label, the value, and an optional quiet line under it. */
+function spec(label, value, how) {
+  return h("div", {}, h("dt", {}, label), h("dd", {}, value, how ? h("span", { class: "how" }, how) : null));
+}
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
 function home() {
   const s = status || {};
   const paused = s.paused_until_ms && s.paused_until_ms > Date.now();
   const running = s.agents_connected > 0;
   const kind = paused ? "paused" : running ? "on" : "off";
-  const title = paused ? `Paused until ${fmtTime(s.paused_until_ms)}` : running ? "Protecting" : "Not running";
-  const sub = paused
-    ? "Filtering is off for now. It turns itself back on."
-    : running
-      ? "block it. is watching the screen on this device."
-      : "The service is up, but no screen watcher is connected yet. It starts within a few seconds of signing in.";
+  const title = paused ? `Protection is paused until ${fmtTime(s.paused_until_ms)}.` : running ? "Protection is on." : "Protection isn't running.";
+  const line = h("p", { class: "lead" }, paused
+    ? "It turns itself back on then."
+    : running ? "Counting this week's blocks…"
+      : "The service is up, but the screen watcher hasn't connected. It starts a few seconds after you sign in to Windows.");
 
-  const actions = h("div", { class: "actions" });
+  // Pausing is a quiet text link; "I'm struggling" is the one outline button.
+  const actions = h("div", { class: "btn-row" },
+    h("button", { class: "btn ghost", type: "button", onclick: () => openSupport() }, "I'm struggling"));
   if (paused) {
-    actions.append(h("button", { class: "btn small", type: "button", onclick: () => pause(0) }, "Resume now"));
+    actions.append(h("button", { class: "textlink", type: "button", onclick: () => pause(0) }, "Resume now"));
   } else if (s.pause_phone_only) {
-    actions.append(h("span", { class: "tag" }, "Pause from the parent's phone"));
+    actions.append(h("span", { class: "hint" }, "Pausing is only possible from the parent's phone."));
   } else {
-    for (const m of [15, 30, 60]) actions.append(h("button", { class: "btn small ghost", type: "button", onclick: () => pause(m) }, `Pause ${m} min`));
+    actions.append(h("span", { class: "pauses" }, "Pause for",
+      ...[[15, "15 min"], [30, "30 min"], [60, "1 hour"]].map(([m, t]) => h("button", { class: "textlink", type: "button", onclick: () => pause(m) }, t))));
   }
 
+  const people = spec("Your people", "Checking…");
+  const streak = spec("Streak", "Counting…");
+  const specs = h("dl", { class: "specs" },
+    spec("Strictness", `${STRICT[s.effective_strictness] || "Standard"} right now`, "Change it in Blocking."),
+    spec("Who it's for", saved.mode === "parent" ? "A child. A parent holds the password." : "You. Your password guards the settings."),
+    people,
+    streak);
+
+  const recent = h("section", { class: "home-days" });
+  loadStats().then((st) => {
+    if (page !== "home") return;
+    if (!st) { line.textContent = running && !paused ? "Couldn't read this week's blocks." : line.textContent; streak.replaceWith(spec("Streak", "Couldn't read it.")); return; }
+    const today = (st.days.find(([d]) => d === st.today_day) || [0, { blocks: 0 }])[1].blocks;
+    if (running && !paused) {
+      line.textContent = st.week.blocks
+        ? `${plural(st.week.blocks, "block", "blocks")} this week, ${today ? plural(today, "block", "blocks").replace(/^1 block$/, "one") + " today" : "none today"}.`
+        : "No blocks this week.";
+    }
+    streak.replaceWith(spec("Streak", h("b", {}, plural(st.streak_days, "day", "days")), `Best: ${plural(st.best_days, "day", "days")}.`));
+    recent.replaceChildren(
+      h("h3", {}, "Last 14 days"),
+      dayBars(st, true),
+      linkRow("numbers", "All your numbers", "This week, the last 30 days and how the screen check is doing.", null));
+  });
+  loadRemote().then((v) => {
+    if (page !== "home") return;
+    let row;
+    if (!v || !v.enabled) row = spec("Your people", "No one", "Add a partner or parent in People.");
+    else if (!v.partners.length) row = spec("Your people", "No one yet", "Online features are on. Show a pairing code in People.");
+    else row = spec("Your people", v.partners.map((p) => p.display_name).join(", "),
+      v.problem || (v.last_checkin_ms ? `In touch at ${fmtTime(v.last_checkin_ms)}.` : "Not in touch yet."));
+    people.replaceWith(row);
+  });
+
   return h("div", { class: "stack" },
-    h("section", { class: "hero " + kind },
-      h("h2", {}, h("span", { class: "live" }), title),
-      h("p", {}, sub),
-      h("div", { class: "facts" },
-        h("span", { class: "tag" }, `${STRICT[s.effective_strictness] || "Standard"} now`),
-        h("span", { class: "tag" }, saved.mode === "parent" ? "For my child" : "For myself"),
-        s.paired && h("span", { class: "tag" }, "Paired")),
+    h("header", { class: "page-head state " + kind },
+      h("h1", {}, h("span", { class: "live", "aria-hidden": "true" }), title),
+      line,
       actions),
     updatePanel(),
-    streakPanel(),
-    h("p", { class: "hint" }, "A pause lasts at most an hour and ends by itself. Each pause is written to this device's log, and your people see it."));
+    specs,
+    recent,
+    h("p", { class: "hint" }, "A pause lasts at most an hour and ends by itself. It's written to this PC's log, and your people see it."));
 }
 
 // ---------- S15: streak + stats ----------
@@ -582,27 +622,6 @@ async function loadStats() {
   return stats;
 }
 
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-
-function streakPanel() {
-  const box = panel(null, h("p", { class: "muted" }, "Counting…"));
-  box.classList.add("streak");
-  const paint = (s) => {
-    if (!s) return box.replaceChildren(h("p", { class: "muted" }, "Couldn't read the streak."));
-    box.replaceChildren(
-      h("div", { class: "streak-top" },
-        h("div", {},
-          h("p", { class: "streak-num" }, String(s.streak_days), h("span", {}, s.streak_days === 1 ? " day" : " days"))),
-        h("button", { class: "btn ghost", type: "button", onclick: () => openSupport() }, "I'm struggling")),
-      h("p", { class: "hint" }, `Best: ${plural(s.best_days, "day", "days")}. This week: ${plural(s.week.blocks, "block", "blocks")}` +
-        (s.week.wrong ? `, ${s.week.wrong} marked wrong.` : ".")),
-      dayBars(s, true),
-      linkRow("numbers", "All your numbers", null, null));
-  };
-  loadStats().then(paint);
-  return box;
-}
-
 const dayDate = (d) => new Date(d * 86400000).toLocaleDateString([], { weekday: "short", day: "numeric", timeZone: "UTC" });
 
 function dayBars(s, small) {
@@ -614,32 +633,28 @@ function dayBars(s, small) {
 }
 
 function numbers() {
-  const body = h("div", { class: "stack" }, panel(null, h("p", { class: "muted" }, "Counting…")));
+  const body = h("div", { class: "stack" }, h("p", { class: "muted" }, "Counting…"));
   loadStats().then((s) => {
     if (page !== "numbers") return;
-    if (!s) return body.replaceChildren(panel(null, h("p", { class: "error" }, "Couldn't read the stats.")));
-    const count = (label, n) => h("div", { class: "count" }, h("strong", {}, String(n)), h("span", {}, label));
-    const counts = (c) => h("div", { class: "counts" },
-      count("blocks", c.blocks), count("adult sites", c.sites), count("images", c.images),
-      count("text", c.text), count("pauses", c.pauses), count("“I'm struggling”", c.struggling),
-      count("marked wrong", c.wrong || 0));
-    const bars = dayBars(s);
+    if (!s) return body.replaceChildren(h("p", { class: "error" }, "Couldn't read the stats. Close the app and open it again."));
+    const counts = (c) => h("dl", { class: "specs tight" },
+      spec("Blocks", String(c.blocks)), spec("Adult sites", String(c.sites)), spec("Images", String(c.images)),
+      spec("Text", String(c.text)), spec("Pauses", String(c.pauses)), spec("“I'm struggling”", String(c.struggling)),
+      spec("Marked wrong", String(c.wrong || 0)));
     const rec = ["relaxed", "standard", "strict"].map((k) => [k, s.recall[k]]).filter(([, t]) => t && t.domain_blocks > 0);
     body.replaceChildren(
-      panel(null,
-        h("div", { class: "streak-top" },
-          h("div", {},
-            h("p", { class: "streak-num" }, String(s.streak_days), h("span", {}, s.streak_days === 1 ? " day" : " days"))),
-          h("div", { class: "best" }, h("strong", {}, String(s.best_days)), h("span", {}, "best"))),
-        h("p", { class: "hint" }, "Whole days since the last blocked adult site or explicit text. Image-only blocks don't end it (the image check still makes the odd mistake), and pauses or “I'm struggling” never do.")),
-      panel("Last 14 days", bars),
-      panel("This week", counts(s.week)),
-      panel("Last 30 days", counts(s.month)),
-      panel("Screen check",
-        h("p", { class: "muted" }, "How often the image check also flagged a page that was blocked as a known adult site. Measured on this PC; nothing leaves it."),
+      h("dl", { class: "specs" },
+        spec("Streak", h("b", {}, plural(s.streak_days, "day", "days")),
+          "Whole days since the last blocked adult site or explicit text. Image-only blocks don't end it (the image check still makes the odd mistake), and pauses or “I'm struggling” never do."),
+        spec("Best streak", plural(s.best_days, "day", "days"))),
+      h("section", { class: "block" }, h("h3", {}, "Last 14 days"), dayBars(s)),
+      h("section", { class: "block" }, h("h3", {}, "This week"), counts(s.week)),
+      h("section", { class: "block" }, h("h3", {}, "Last 30 days"), counts(s.month)),
+      h("section", { class: "block" }, h("h3", {}, "Screen check"),
+        h("p", { class: "muted" }, "How often the image check also flagged a page that was blocked as a known adult site. Measured on this PC; nothing leaves it. It's a rough guide, not a recall figure."),
         rec.length
-          ? h("div", { class: "counts" }, ...rec.map(([k, t]) => count(`${STRICT[k]}: ${t.pixel_hits} of ${t.domain_blocks}`, `${Math.round((t.pixel_hits / t.domain_blocks) * 100)}%`)))
-          : h("p", { class: "hint" }, "No measurements yet.")));
+          ? h("dl", { class: "specs tight" }, ...rec.map(([k, t]) => spec(STRICT[k], `${Math.round((t.pixel_hits / t.domain_blocks) * 100)}%`, `${t.pixel_hits} of ${t.domain_blocks} known adult sites`)))
+          : h("p", { class: "hint" }, "No measurements yet. They appear after the first known adult site is blocked.")));
   });
   return h("div", { class: "stack" }, subHead("Your numbers", "Counts only. Never what was on screen."), body);
 }
