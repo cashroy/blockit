@@ -973,8 +973,8 @@ function card() {
   const paintOwn = () => {
     ownList.replaceChildren(...(c.own_quotes.length ? c.own_quotes.map((q, i) => h("div", { class: "vrow" },
       h("div", { class: "vtext" }, h("p", {}, `“${q.text}”`), q.author ? h("strong", { class: "by" }, "— " + q.author) : null),
-      h("button", { class: "btn small ghost", type: "button", onclick: () => { c.own_quotes.splice(i, 1); paintOwn(); changed(); } }, "Remove")))
-      : [h("p", { class: "empty" }, "None yet.")]));
+      h("button", { class: "textlink", type: "button", onclick: () => { c.own_quotes.splice(i, 1); paintOwn(); changed(); } }, "Remove")))
+      : [h("p", { class: "empty" }, "None yet. Add one below and it goes into the mix.")]));
   };
   paintOwn();
   const text = h("textarea", { rows: "3", maxlength: "200", placeholder: "Something that helps you", "aria-label": "Quote" });
@@ -1021,7 +1021,8 @@ function card() {
 
   return h("div", { class: "stack" },
     head("Quotes and verses", "A short quote on every block card and on the “I'm struggling” screen."),
-    panel(null, h("p", { class: "muted" }, "block it. has a few hundred built-in quotes. When a partner adds quotes, half of the cards show one of theirs; your own get half of the rest. The last few are never repeated.")),
+    panel("The card, at real size", cardPreview(c),
+      h("p", { class: "hint" }, "block it. has a few hundred built-in quotes. When a partner adds quotes, half of the cards show one of theirs; your own get half of the rest. The last few are never repeated.")),
     panel("Your own quotes", ownList,
       h("label", { class: "field" }, h("span", {}, "Quote"), text), left,
       h("label", { class: "field" }, h("span", {}, "Author"), author),
@@ -1032,10 +1033,44 @@ function card() {
     panel("Bible verses", versesBox));
 }
 
+/** The block card as the screen checker draws it (win/overlay.rs: 440 wide,
+ *  28 padding, 20 radius, 56 px pills), showing the quotes in use. */
+function cardPreview(c) {
+  const pool = () => [
+    ...c.own_quotes.map((q) => [q.text, q.author]),
+    ...(saved.content.partner_quotes || []).map((q) => [q.text, q.author || ""]),
+    ...(saved.content.pack_off ? [] : (packQuotes || []).filter((q) => !(saved.content.pack_hidden || []).includes(q.key)).map((q) => [q.text, q.author])),
+  ];
+  let i = 0;
+  const quote = h("figure", { class: "bc-quote" });
+  const paint = () => {
+    const all = pool();
+    if (!all.length) { quote.hidden = true; return; }
+    quote.hidden = false;
+    const [text, by] = all[i % all.length];
+    quote.replaceChildren(h("blockquote", {}, "\u201C" + text + "\u201D"), by ? h("figcaption", {}, "\u2014 " + by) : "");
+  };
+  paint();
+  if (!packQuotes) window.__TAURI__.core.invoke("quote_pack").then((q) => { packQuotes = q; paint(); }, () => {});
+  return h("div", { class: "bc-wrap" },
+    h("div", { class: "bc-veil" },
+      h("div", { class: "bc", role: "img", "aria-label": "Preview of the block card" },
+        h("p", { class: "bc-brand" }, h("span", { class: "bc-dot" }), "block it", h("span", { class: "red" }, ".")),
+        h("p", { class: "bc-head" }, "This site is blocked."),
+        h("p", { class: "bc-body" }, "It looks explicit, so we covered it. \"Get me out\" closes the tab. You've got this."),
+        quote,
+        h("div", { class: "bc-btns" },
+          h("span", { class: "bc-btn primary" }, "Get me out"),
+          h("span", { class: "bc-btn" }, "This is wrong"),
+          h("span", { class: "bc-btn" }, "I'm struggling")),
+        h("p", { class: "bc-hint" }, "Stuck? Ctrl+Alt+Backspace always gets you out."))),
+    h("button", { class: "textlink", type: "button", onclick: () => { i++; paint(); } }, "Show another quote"));
+}
+
 // From partners (read-only; synced from their phones). "Check for new ones"
 // works locked too (the service asks the server at most every 15 s).
 function partnerQuotesBox(content, paired) {
-  const theirs = h("div", { class: "vlist" });
+  const theirs = h("div", { class: "vlist theirs" });
   const paint = (cc) => {
     const pq = cc.partner_quotes || [];
     const pv = cc.verses ? cc.partner_verses || [] : [];
