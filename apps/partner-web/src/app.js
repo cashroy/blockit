@@ -46,7 +46,7 @@ function nav() {
       h('a', { href: '#/' }, 'People'),
       h('a', { href: '#/account' }, 'Account')) : null,
     !navigator.onLine ? h('span', { class: 'tag offline' }, 'Offline') : null,
-    queued ? h('span', { class: 'tag queued', title: 'Sent when you are back online' }, `${queued} waiting`) : null);
+    queued ? h('span', { class: 'tag queued', title: "Sent when you're back online" }, `${queued} waiting`) : null);
 }
 
 // S17b: the bottom tab bar (phones; wide screens keep the header links).
@@ -280,7 +280,7 @@ function forgotPage() {
         toast('If that email has an account, a reset link is on its way.');
       });
     } }, field('Email', email), submit)
-    : h('p', { class: 'note' }, 'Reset emails are not switched on yet. Use your recovery code.');
+    : h('p', { class: 'note' }, "Reset emails aren't switched on yet. Use your recovery code.");
   page(
     h('section', { class: 'hero small' }, h('h1', {}, 'Forgot your password?')),
     h('div', { class: 'panel' }, emailPart,
@@ -442,7 +442,7 @@ function drawHome({ people, notes, latest, versions }) {
       `"${n.device_name}" removed you from it (${fmtDate(n.created_at)}).`,
       h('button', { class: 'link', onclick: async () => { await api.dismissNotice(n.id); route(); } }, 'OK'))),
     cards.length ? h('div', { class: 'people' }, cards)
-      : h('div', { class: 'panel' }, h('p', {}, `Nobody yet. ${myWords().pairHint}`)),
+      : h('p', { class: 'note' }, `Nobody yet. ${myWords().pairHint}`),
     h('div', { class: 'row wrap-gap' },
       h('a', { class: 'btn primary', href: '#/pair' }, myKind() === 'parent' ? "Add a child's PC" : 'Add a device'),
       myKind() === 'parent' && people.some((x) => x.pairs.some((p) => p.device.mode === 'parent'))
@@ -675,7 +675,7 @@ function renderRequests(el, reqs, w, refresh) {
 function sendCmd(d, kind, payload, label, refresh) {
   return async (e) => busy(e.currentTarget, () => guarded(async () => {
     const s = await api.act({ t: 'cmd', device: d.id, kind, payload }, label);
-    toast(s === 'queued' ? 'Saved. It will be sent when you are online.' : `${label}: sent. The PC applies it within a minute.`);
+    toast(s === 'queued' ? "Saved. It's sent when you're back online." : `${label}: sent. The PC applies it within a minute.`);
     refresh();
   }));
 }
@@ -812,7 +812,7 @@ function renderEvents(el, ev) {
   draw();
   el.replaceChildren(section('Activity',
     h('label', { class: 'check small' }, only, ' Alerts only'),
-    ev.length ? list : h('p', { class: 'muted' }, 'Nothing yet.'),
+    ev.length ? list : h('p', { class: 'muted' }, 'Nothing yet. Leave the PC on and online, and blocks and alerts show up here.'),
     h('p', { class: 'muted small' }, 'Counts and app names only. Never screenshots or screen text.')));
 }
 
@@ -833,7 +833,7 @@ function renderQuotes(el, qs, person, refresh) {
         ? { t: 'quote_edit', id: editing, text: t, author: a }
         : { t: 'quote_add', person: person.id, partner: session.user.id, text: t, author: a };
       const s = await api.act(op, editing ? 'Edit quote' : 'Add quote');
-      toast(s === 'queued' ? 'Saved. It will be sent when you are online.' : 'Saved. It reaches their PCs in a moment.');
+      toast(s === 'queued' ? "Saved. It's sent when you're back online." : 'Saved. It reaches their PCs in a moment.');
       refresh();
     });
   } }, field('Quote', text), left, field('Author', author), save);
@@ -868,7 +868,7 @@ function renderVerses(el, picks, person, refresh) {
       picked: picks,
       add: (v, btn) => busy(btn, async () => {
         const s = await api.act({ t: 'verse_add', person: person.id, partner: session.user.id, ...v }, `Verse ${formatRef(v)}`);
-        toast(s === 'queued' ? 'Saved. It will be sent when you are online.' : `Added ${formatRef(v)}.`);
+        toast(s === 'queued' ? "Saved. It's sent when you're back online." : `Added ${formatRef(v)}.`);
         refresh();
       }),
       remove: (p, btn) => busy(btn, async () => {
@@ -976,7 +976,7 @@ async function renderPack(el, person) {
       }));
       return h('li', { class: shown ? '' : 'off' },
         h('span', {}, `"${q.text}"`, q.author ? h('span', { class: 'muted small' }, ` — ${q.author}`) : null), pill);
-    }) : [h('li', {}, h('span', { class: 'muted' }, 'No quote matches that.'))]));
+    }) : [h('li', {}, h('span', { class: 'muted' }, 'No quote matches that. Try a shorter word.'))]));
   };
   const paint = () => {
     const toggle = pillChoice([['on', 'Use them'], ['off', 'Turn off']], off ? 'off' : 'on', 'Built-in quotes', (v) => {
@@ -1274,7 +1274,7 @@ function newPinAfterUnlock(oldPin) {
     label: 'Choose a new 4-digit PIN',
     onComplete: async (pin) => {
       if (!first) {
-        if (weakPin(pin)) throw new Error('Pick a PIN that is harder to guess.');
+        if (weakPin(pin)) throw new Error("Pick a PIN that's harder to guess.");
         first = pin;
         pad.reset('', 'Enter it again');
         return;
@@ -1341,7 +1341,7 @@ function pinSetup(onDone, label = 'Set a 4-digit PIN') {
     onComplete: async (pin) => {
       if (!first) {
         if (!isPin(pin)) throw new Error('The PIN is 4 digits.');
-        if (weakPin(pin)) throw new Error('Pick a PIN that is harder to guess.');
+        if (weakPin(pin)) throw new Error("Pick a PIN that's harder to guess.");
         first = pin;
         pad.reset('', 'Enter it again');
         return;
@@ -1406,7 +1406,7 @@ function pushSection() {
       h('p', { class: 'muted small' }, 'Get a notification on this phone when a PC asks to unblock something or something looks like tampering. It says which PC and what happened, never what was on screen.'),
       state === 'unsupported' ? h('p', { class: 'note' }, ios
         ? 'On iPhone, install the app first: tap Share, then "Add to Home Screen", and open it from there.'
-        : SITE.vapidPublicKey ? "This browser can't show notifications." : 'Notifications are not switched on yet.')
+        : SITE.vapidPublicKey ? "This browser can't show notifications." : "Notifications aren't switched on yet.")
         : state === 'denied' ? h('p', { class: 'note' }, 'Notifications are blocked for this site. Allow them in the browser settings.')
           : state === 'on'
             ? h('div', { class: 'row wrap-gap' }, h('span', { class: 'tag ok' }, 'On for this phone'),

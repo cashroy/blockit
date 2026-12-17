@@ -42,7 +42,7 @@ a.panel { text-decoration: none; }
 .links { margin: 0; font-size: 15px; }
 
 .field { display: flex; flex-direction: column; gap: 6px; }
-.label { font-size: 13px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; margin: 6px 0 0; }
+.label { font-size: 15px; font-weight: 800; margin: 6px 0 0; }
 .hint { font-size: 13px; color: var(--soft); }
 input[type=text], input[type=email], input[type=password], input[type=search], textarea, select {
   font: inherit; font-size: 17px; width: 100%; min-height: 50px; padding: 10px 16px; color: var(--ink); background: var(--paper);
@@ -72,7 +72,8 @@ fieldset.choices { border: 0; padding: 0; margin: 0; display: flex; flex-directi
 .btn.busy { opacity: .6; cursor: progress; }
 a.btn { text-decoration: none; align-self: flex-start; }
 .panel > .btn { align-self: stretch; }
-button.link { background: none; border: 0; padding: 4px 2px; font: inherit; font-weight: 700; color: var(--red); cursor: pointer; text-decoration: underline; }
+button.link { background: none; border: 0; padding: 4px 2px; font: inherit; font-weight: 700; color: var(--ink); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+button.link:hover { color: var(--red); }
 
 .tag.ok { color: #0a7a2f; }
 .tag.warn { color: #9a5b00; }
