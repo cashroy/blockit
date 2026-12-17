@@ -763,20 +763,30 @@ function renderSummaries(el, sums, w) {
   const end = new Date(`${s.week_end}T12:00:00`);
   const start = new Date(end.getTime() - 6 * 86400000);
   const day = (d) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-  const stat = (v, label) => h('div', { class: 'count' }, h('strong', {}, String(v)), h('span', {}, label));
+  // S23: a spec list with tabular numbers and one sentence, no tiles.
+  const row = (k, v) => h('div', {}, h('dt', {}, k), h('dd', { class: 'num' }, v));
+  const sentence = s.struggling
+    ? `${w.Them} pressed "I'm struggling" ${n(s.struggling, 'time', 'times')} this week: a kind message could help.`
+    : s.streak_days >= 7 ? `A full week without a block. That's worth saying out loud.`
+      : s.blocks === 0 ? 'No blocks this week.'
+        : `${n(s.blocks, 'block', 'blocks')} this week, and a ${n(s.streak_days, 'day', 'day')} streak so far.`;
   el.replaceChildren(section('This week',
+    h('p', { class: 'lead-s' }, sentence),
+    h('dl', { class: 'specs tight' },
+      row('Streak', n(s.streak_days, 'day', 'days')),
+      row('Best streak', n(s.best_days, 'day', 'days')),
+      row('Blocks', String(s.blocks)),
+      row('Adult sites', String(s.sites)),
+      row('Images', String(s.images)),
+      row('Text', String(s.text_blocks)),
+      row('Pauses', String(s.pauses)),
+      row('"I\'m struggling"', String(s.struggling)),
+      row('Marked wrong', String(s.wrong ?? 0))),
     h('p', { class: 'muted small' }, `${day(start)} to ${day(end)}. Counts only, never what was on screen.`),
-    h('div', { class: 'counts' },
-      stat(s.streak_days, s.streak_days === 1 ? 'day streak' : 'days streak'),
-      stat(s.blocks, s.blocks === 1 ? 'block' : 'blocks'),
-      stat(s.sites, 'adult sites'), stat(s.images, 'images'), stat(s.text_blocks, 'text'),
-      stat(s.pauses, s.pauses === 1 ? 'pause' : 'pauses'),
-      stat(s.struggling, '"I\'m struggling"'),
-      stat(s.wrong ?? 0, 'marked wrong')),
-    h('p', { class: 'muted small' }, `Best streak: ${n(s.best_days, 'day', 'days')}. ${s.struggling ? `${w.Them} pressed "I'm struggling" ${n(s.struggling, 'time', 'times')}: a kind message could help.` : ''} ${s.wrong ? `Marked a block wrong ${n(s.wrong, 'time', 'times')}.` : ''}`),
-    sums.length > 1 ? h('ul', { class: 'list' }, sums.slice(1, 6).map((x) => h('li', {},
-      h('span', {}, `Week to ${day(new Date(`${x.week_end}T12:00:00`))}`),
-      h('span', { class: 'muted small' }, `${n(x.blocks, 'block', 'blocks')} · ${n(x.streak_days, 'day', 'days')} streak`)))) : null));
+    sums.length > 1 ? h('div', { class: 'block' },
+      h('h4', {}, 'Earlier weeks'),
+      h('dl', { class: 'specs tight' }, sums.slice(1, 6).map((x) =>
+        row(`Week to ${day(new Date(`${x.week_end}T12:00:00`))}`, `${n(x.blocks, 'block', 'blocks')} · ${n(x.streak_days, 'day', 'days')} streak`)))) : null));
 }
 
 function renderEvents(el, ev) {

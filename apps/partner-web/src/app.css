@@ -133,10 +133,6 @@ main.wrap > .card ul { padding-left: 20px; }
 .vtext p { margin: 0; font-size: 15px; line-height: 1.5; }
 .vrow .btn, .vrow .tag { flex: none; }
 .vrow.long .vtext p { color: var(--soft); }
-.counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
-.count { display: flex; flex-direction: column; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; }
-.count strong { font-size: 26px; font-weight: 900; line-height: 1.1; }
-.count span { color: var(--soft); font-size: 13px; font-weight: 600; }
 @media (max-width: 560px) {
   .vrow { flex-direction: column; align-items: flex-start; gap: 8px; }
 }
@@ -314,3 +310,5 @@ button.link:active, .device-link:active, .person-head:active, a.panel:active { o
 .devlist .rename { flex: 1 1 220px; }
 .act-line { color: var(--ink) !important; font-weight: 700; }
 .devlist li.act strong::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--red); vertical-align: .1em; }
+.lead-s { font-size: 18px; font-weight: 700; line-height: 1.4; margin: 0; }
+.block h4 { margin: 8px 0 0; font-size: 16px; font-weight: 900; }
