@@ -39,6 +39,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S21 Update notices** (2026-12-16): Windows Update button (verified MSI download through the password gate) + daily tray notice, Chromebook popup notice, dashboard "Needs updating" from a build-time `/versions.json`. Notes: HISTORY.
 - ☑ **S22 Professional public site** (2026-12-16): Epic-style /download (detected-platform hero, platform cards with neutral device glyphs, install steps), shared header/footer and type scale on home and privacy; then redesigned to `docs/DESIGN.md` (research in `docs/DESIGN-RESEARCH.md`) with a /support "Buy me a coffee" page. Notes: HISTORY, `docs/SITE.md`.
 - ☑ **S19b Mac fixes** (2026-12-17, branch `mac-fixes`, on a real Mac): card draws, OCR under budget, pixel scanning + Mac game mode, .pkg with models installed and branded, Screen Recording kept across restarts and updates, menu bar icon, word blur, card stacked under other apps. Notes: HISTORY.
+- ☑ **S19c Mac follow-ups** (2026-12-17, branch `mac-fixes`): agent memory peak 77 → 41 MB (MallocSpaceEfficient), card re-placed on app activation, uninstall tested and fixed. Notes: HISTORY.
 
 ## Still open from S0–S20 (read this; details in HISTORY)
 - **Site wording (S22):** owner should check the new copy (the signed "cashroy." notes, the "Sam's PC" sample). It says "content blocker", never "porn blocker" (owner decision 2026-12-16).
@@ -64,12 +65,12 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - Live test tool: dev service `--console --no-launch` + `cargo run -p blockit-core --example pipe_ui -- '{"type":"unlock","password":"hunter22"}' '{"type":"enable_remote","device_name":"x"}' …`; play the partner with SQL through the Management API (claims as in `supabase/tests`). Delete test auth users afterwards.
 
 **After S19b (Mac fixes; S18/S19 notes are in HISTORY)**
-- **Owner to check on the installed branded .pkg:** the Installer pages look right (seen, OK); `sudo "/Library/Application Support/blockit/uninstall.sh"` removes everything (daemon, agent, `/Library/Application Support/blockit`, `/var/run/blockit.sock`, the receipt `pkgutil --pkgs | grep blockit`). Uninstall not tested yet.
+- **Uninstall (S19c):** tested on a real install; it left `data/` behind (the service's last write as it stopped), fixed in 358bbd0 (waits for exit). The fixed script is installed but **not re-run yet**: next uninstall, check nothing is left.
 - Screen Recording grants now survive restarts and updates (fixed designated requirement, see HISTORY). **Installs from before that fix** must remove the block it. entries (–) under Screen Recording and Accessibility once and add them again (+): switching the old entry on keeps the old requirement. Notarisation still needs a paid Developer ID (≈$99 USD/yr, **flagged, not bought**).
 - **No password on the Mac yet**: with no Mac settings app, nobody can set the block it. password there, so the menu bar's Pause works without one (the service asks for it only once a password exists). A Mac setup screen for the password is the next Mac step.
-- **Memory peak over budget**: the installed agent averages ~57 MB footprint in normal use (0.18% CPU) but **peaked at 77 MB** (2026-12-17), likely the NudeNet detector loading (+~10 MB) during blocks. Cut the peak (load the detector smaller or share buffers) and re-measure. Watch `measure.sh` after model changes; the detector unloads after 60 s idle.
+- **Memory (S19c):** the agent runs with `MallocSpaceEfficient=1` (it re-execs itself; the plist sets it too); installed 35 MB footprint, peak 41 MB in 3 min. A peak during a real block (detector load) on the installed build not seen yet; watch `footprint -p` and `measure.sh` after model changes.
 - **No Accessibility prompt or "how to allow" screen** in the agent (the Installer's finish page explains both permissions). **No Mac settings app** (password, uninstall approval, stats only over `/var/run/blockit.sock`); remote/partner features answer "not on Mac yet". Hosts/DNS protection is not on the Mac.
-- Card shows the blocked app for up to one 50 ms refresh when you switch back to it (it floats only while that app is in front); react to app activation directly if it is visible.
+- Card: re-placed as soon as any app activates (S19c). Owner to check by eye that the blocked app no longer flashes when switching back.
 - Snapchat false flag seen once (picture classifier); collect more examples (counts only) before tuning.
 - Local `build-pkg.sh` builds are arm64 only; CI packs universal binaries and the Installer allows the CPUs the binaries contain. Intel Macs never tested.
 - Game mode on the Mac: Games-category apps and Minecraft launchers (path list in `mac/watcher.rs`); fullscreen games often sit at window layer 25, which `context::is_app_window` accepts. Other launchers (Steam games without the category) fall back to the "pixels never block a fullscreen game alone" guard.
@@ -198,6 +199,7 @@ All done (S16–S17b, see Done above).
 - S18 done (see Done above).
 - S19 done (see Done above).
 - S19b done (see Done above).
+- S19c done (see Done above).
 
 ## Phase 6 — Chromebook
 **Owner goal (2026-12-13):** "Can we also pencil in for chromebooks too?"
