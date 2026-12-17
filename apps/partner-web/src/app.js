@@ -4,7 +4,7 @@ import * as api from './api.js';
 import { SITE } from './site.gen.js';
 import { h, brand, toast, field, busy, friendly, fmtDate, ask, askText, pillChoice, pinPad } from './ui.js';
 import { wording, STRICTNESS, KINDS, kindMode } from './wording.js';
-import { describe, deviceStatus, pauseState, timeAgo } from './events.js';
+import { describe, pauseState, timeAgo } from './events.js';
 import { formatRef, versePicker } from './verses.js';
 import { loadPack, searchPack } from './pack.js';
 import { signinGuard } from './guard.js';
@@ -429,27 +429,19 @@ async function homePage() {
 function drawHome({ people, notes, latest, versions }) {
   const cards = people.map((person) => {
     const w = wording(person.pairs[0].device.mode);
-    return h('div', { class: 'panel person' },
-      h('a', { class: 'row person-head', href: `#/p/${person.id}` },
-        h('h3', {}, person.name), h('span', { class: 'link' }, 'Quotes & more')),
+    return h('section', { class: 'block person' },
+      h('div', { class: 'person-head' },
+        h('h3', {}, h('a', { href: `#/p/${person.id}` }, person.name)),
+        h('a', { class: 'textlink', href: `#/p/${person.id}` }, 'Quotes and more')),
       h('p', { class: 'muted small' }, `${w.tag} · ${person.pairs.length === 1 ? '1 device' : `${person.pairs.length} devices`}`),
-      h('ul', { class: 'list devices' }, person.pairs.map((p) => {
-        const d = p.device;
-        const st = deviceStatus(d);
-        const alert = latest.find((e) => e.device_id === d.id && describe(e).tone === 'alert');
-        return h('li', {},
-          h('a', { href: `#/d/${d.id}`, class: 'device-link' }, h('strong', {}, d.name),
-            alert ? h('span', { class: 'alert-line' }, ` ${describe(alert).text} · ${timeAgo(Date.now() - new Date(alert.occurred_at))}`) : null),
-          updateTag(d, versions),
-          h('span', { class: `tag ${st.online ? 'ok' : ''}` }, st.text));
-      })));
+      h('ul', { class: 'devlist' }, person.pairs.map((p) => deviceRow(p.device, latest, versions))));
   });
   page(
     h('section', { class: 'hero small' }, h('h1', {}, 'People')),
     notes.map((n) => h('div', { class: 'note alert' },
       `"${n.device_name}" removed you from it (${fmtDate(n.created_at)}).`,
       h('button', { class: 'link', onclick: async () => { await api.dismissNotice(n.id); route(); } }, 'OK'))),
-    cards.length ? h('div', { class: 'grid' }, cards)
+    cards.length ? h('div', { class: 'people' }, cards)
       : h('div', { class: 'panel' }, h('p', {}, `Nobody yet. ${myWords().pairHint}`)),
     h('div', { class: 'row wrap-gap' },
       h('a', { class: 'btn primary', href: '#/pair' }, myKind() === 'parent' ? "Add a child's PC" : 'Add a device'),
@@ -620,15 +612,17 @@ function section(title, ...kids) {
 }
 
 function renderStatus(el, d, ev, w, versions) {
-  const st = deviceStatus(d);
+  const st = deviceState(d, [], versions);
   const paused = pauseState(ev);
   const upd = needsUpdate(d, versions);
+  const spec = (k, v) => h('div', {}, h('dt', {}, k), h('dd', {}, v));
   el.replaceChildren(section('Status',
-    h('div', { class: 'row wrap-gap' },
-      h('span', { class: `tag ${st.online ? 'ok' : ''}` }, st.text),
-      paused ? h('span', { class: 'tag warn' }, 'Paused') : h('span', { class: 'tag' }, 'Protecting'),
-      d.app_version ? h('span', { class: 'tag' }, `v${d.app_version}`) : null,
-      upd ? h('span', { class: 'tag warn' }, 'Needs updating') : null),
+    h('dl', { class: 'specs tight' },
+      spec('Last check-in', st.seen),
+      spec('Protection', paused ? 'Paused' : 'On'),
+      spec('Version', d.app_version
+        ? (upd ? h('span', { class: 'act-line' }, `v${d.app_version}, needs updating to ${upd.version}`) : `v${d.app_version}, up to date`)
+        : 'Not known yet')),
     upd ? h('div', { class: 'note update-note' },
       h('p', {}, h('strong', {}, `block it. ${upd.version} is out.`), ` This device has v${d.app_version}. Updates bring fixes and better blocking.`),
       h('p', { class: 'small' }, upd.steps),
@@ -896,13 +890,8 @@ async function personPage(id) {
     Object.values(sections));
 
   sections.devices.replaceChildren(section(person.pairs.length === 1 ? 'Device' : 'Devices',
-    h('ul', { class: 'list devices' }, person.pairs.map((p) => {
-      const st = deviceStatus(p.device);
-      const link = h('a', { href: `#/d/${p.device_id}`, class: 'device-link' }, h('strong', {}, p.device.name));
-      return h('li', {}, link, renameButton(p.device.name, link, async (n) => { await api.setDeviceName(p.device_id, n); p.device.name = n; }),
-        updateTag(p.device, versions),
-        h('span', { class: `tag ${st.online ? 'ok' : ''}` }, st.text));
-    })),
+    h('ul', { class: 'devlist' }, person.pairs.map((p) => deviceRow(p.device, [], versions,
+      (link) => renameButton(p.device.name, link, async (n) => { await api.setDeviceName(p.device_id, n); p.device.name = n; })))),
     h('p', { class: 'muted small' }, 'To add another PC of theirs, tap "Add a device" on the People page and pick them.')));
 
   const refresh = async () => {
@@ -1578,8 +1567,24 @@ async function boot() {
 
 boot();
 
-// S21: a device whose block it. is older than the newest release.
-function updateTag(d, versions) {
+// S23: a device's state in words, and the one thing (if any) that needs
+// action: a recent alert, else an update.
+function deviceState(d, latest, versions, now = Date.now()) {
+  const ago = d.last_seen_at ? now - new Date(d.last_seen_at).getTime() : null;
+  const online = ago !== null && ago < 12 * 60 * 1000;
+  const seen = ago === null ? 'Not yet' : `${timeAgo(ago)}${online ? '' : ', offline now'}`;
+  const state = ago === null ? 'Not checked in yet' : online ? `On · checked in ${timeAgo(ago)}` : `Offline · last checked in ${timeAgo(ago)}`;
+  const alert = latest.find((e) => e.device_id === d.id && describe(e).tone === 'alert');
   const upd = needsUpdate(d, versions);
-  return upd ? h('span', { class: 'tag warn', title: `${upd.version} is out; this device has v${d.app_version}` }, 'Needs updating') : null;
+  const action = alert ? `${describe(alert).text} · ${timeAgo(now - new Date(alert.occurred_at))}`
+    : upd ? `Needs updating to ${upd.version}` : null;
+  return { online, seen, state, action };
+}
+
+// One row per device: name, state, and the action line with a red dot.
+function deviceRow(d, latest, versions, extra = null) {
+  const { state, action } = deviceState(d, latest, versions);
+  const link = h('a', { href: `#/d/${d.id}`, class: 'what' }, h('strong', {}, d.name), h('span', {}, state),
+    action ? h('span', { class: 'act-line' }, action) : null);
+  return h('li', { class: action ? 'act' : null }, link, extra ? extra(link) : null);
 }

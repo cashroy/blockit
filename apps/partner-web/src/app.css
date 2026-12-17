@@ -79,7 +79,7 @@ button.link { background: none; border: 0; padding: 4px 2px; font: inherit; font
 .tag.warn { color: #9a5b00; }
 .tag.alert, .tag.offline { color: var(--red); }
 .tag.queued { color: var(--ink); background: var(--tint); }
-.note { padding: 16px 18px; border-radius: 14px; background: var(--tint); border: 1.5px solid var(--red); margin: 0; }
+.note { padding: 16px 18px; border-radius: 14px; background: var(--tint); margin: 0; }
 .note.alert { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
 .alert-line { margin: 0; color: var(--red); font-weight: 700; font-size: 15px; }
 .secret { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: clamp(22px, 6vw, 30px); font-weight: 700;
@@ -292,3 +292,22 @@ button.link:active, .device-link:active, .person-head:active, a.panel:active { o
 .update-note { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
 .update-note p { margin: 0; }
 .update-note a { font-weight: 800; color: var(--red); }
+
+/* S23: people and their devices as rows; state in words, one red mark per row that needs action */
+.people { display: flex; flex-direction: column; gap: 32px; }
+.block { display: flex; flex-direction: column; gap: 12px; }
+.block > h3, .block p { margin: 0; }
+.person-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.person-head h3 { margin: 0; overflow-wrap: anywhere; }
+.person-head h3 a { text-decoration: none; }
+.textlink { background: none; border: 0; padding: 4px 0; font: inherit; font-size: 15px; font-weight: 700; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.textlink:hover { color: var(--red); }
+.devlist { list-style: none; margin: 0; padding: 0; border-top: 2px solid var(--ink); }
+.devlist li { display: flex; align-items: center; gap: 8px 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.devlist .what { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; color: inherit; text-decoration: none; }
+.devlist .what strong { font-weight: 800; overflow-wrap: anywhere; }
+.devlist .what span { font-size: 14px; line-height: 1.45; color: var(--soft); }
+.devlist .what::after { content: none; }
+.devlist .rename { flex: 1 1 220px; }
+.act-line { color: var(--ink) !important; font-weight: 700; }
+.devlist li.act strong::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--red); vertical-align: .1em; }
