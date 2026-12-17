@@ -811,15 +811,38 @@ function locks() {
         toggle(() => pr.phone_pause_only, (v) => (pr.phone_pause_only = v)))));
 }
 
-function whatTheySee() {
+/** "Sam", "Sam and Alex", "Sam, Alex and Jo"; "your people" when no one is paired. */
+function whoName(v) {
+  const n = v && v.enabled ? v.partners.map((p) => p.display_name) : [];
+  if (!n.length) return null;
+  return n.length === 1 ? n[0] : n.slice(0, -1).join(", ") + " and " + n[n.length - 1];
+}
+
+/** What the switches below let a partner see, in one line. */
+function canSee() {
   const r = draft.reporting;
+  const parts = [
+    r.send_block_counts && (r.include_domains ? "block counts with site names" : "block counts"),
+    r.weekly_summary && "a weekly summary",
+    draft.content.struggling_notice && "when you press “I'm struggling”",
+    "alerts if protection stops",
+  ].filter(Boolean);
+  const t = parts.length === 1 ? parts[0] : parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1];
+  return t[0].toUpperCase() + t.slice(1) + ".";
+}
+
+function whatTheySee(v) {
+  const r = draft.reporting;
+  const who = whoName(v);
+  const they = who || "Your people";
   return panel("What they see",
-      h("p", { class: "hint" }, "Never screenshots, never what was on screen."),
-      row("Block counts", "How many blocks, when, and in which app.", toggle(() => r.send_block_counts, (v) => (r.send_block_counts = v))),
-      row("Site names", "Also the site's name, for blocks in a browser.", toggle(() => r.include_domains, (v) => (r.include_domains = v))),
-      row("Weekly summary", "Once a week, the counts and your streak on their phone.", toggle(() => r.weekly_summary, (v) => (r.weekly_summary = v))),
-      row("“I'm struggling”", "Tell them when you press it (just that you did, and when).", toggle(() => draft.content.struggling_notice, (v) => (draft.content.struggling_notice = v))),
-      h("p", { class: "hint" }, status && status.paired ? "Someone is paired." : "Nothing is sent: no one is paired yet."));
+      row("Block counts", `${they} ${who && !who.includes(" and ") ? "sees" : "see"} how many blocks, when, and in which app.`, toggle(() => r.send_block_counts, (v) => (r.send_block_counts = v))),
+      row("Site names", "Adds the site's name to blocks in a browser.", toggle(() => r.include_domains, (v) => (r.include_domains = v))),
+      row("Weekly summary", "Once a week, the counts and your streak arrive on their phone.", toggle(() => r.weekly_summary, (v) => (r.weekly_summary = v))),
+      row("“I'm struggling”", `${they} ${who && !who.includes(" and ") ? "is" : "are"} told when you press it (only that you did, and when).`, toggle(() => draft.content.struggling_notice, (v) => (draft.content.struggling_notice = v))),
+      h("p", { class: "note" }, who
+        ? `Always, whatever these say: ${who} ${who.includes(" and ") ? "are" : "is"} told if protection stops, is paused or is uninstalled. Never screenshots, never what was on screen.`
+        : "Nothing is sent: no one is paired yet. Never screenshots, never what was on screen."));
 }
 
 // ---------- partner (S13: online features, pairing code) ----------
@@ -838,12 +861,16 @@ async function loadRemote() {
 function people() {
   const box = h("div", { class: "stack" },
     head("Your people", "A partner or parent you trust can see counts and alerts, and help from their phone."));
-  const body = h("div", { class: "stack" }, panel(null, h("p", { class: "muted" }, "Checking…")));
-  box.append(body, whatTheySee());
+  const body = h("div", { class: "stack" }, h("p", { class: "muted" }, "Checking…"));
+  box.append(body);
   const fill = async () => {
     const v = await loadRemote();
     if (page !== "people") return;
-    body.replaceChildren(...partnerPanels(v));
+    // What they see sits above "Turn off online features", the last part.
+    const parts = partnerPanels(v);
+    if (v && v.enabled) parts.splice(parts.length - 1, 0, whatTheySee(v));
+    else parts.push(whatTheySee(v));
+    body.replaceChildren(...parts);
   };
   fill();
   clearInterval(remoteTimer);
@@ -876,9 +903,23 @@ function partnerPanels(v) {
       } }, "Turn on online features")))];
   }
   const out = [];
-  const seen = v.last_checkin_ms ? `Last in touch at ${fmtTime(v.last_checkin_ms)}.` : "Not in touch yet.";
-  out.push(panel("Online",
-    h("p", { class: v.problem ? "error" : "muted" }, v.problem || `${seen} ${v.live ? "What they do on their phone arrives instantly." : "What they do on their phone arrives within a minute."}`)));
+  const seen = v.last_checkin_ms ? `This PC last checked in at ${fmtTime(v.last_checkin_ms)}.` : "This PC hasn't checked in yet.";
+  const arrives = v.live ? "What they do on their phone arrives at once." : "What they do on their phone arrives within a minute.";
+  for (const p of v.partners) {
+    out.push(panel(p.display_name,
+      h("dl", { class: "specs tight" },
+        spec("Who", `${p.role === "parent" ? "Parent" : "Accountability partner"} since ${new Date(p.paired_at_ms).toLocaleDateString()}`),
+        spec("Last check-in", v.problem ? h("span", { class: "error" }, v.problem) : seen, arrives),
+        spec("Can see", canSee(), "Change it under What they see.")),
+      h("div", {}, h("button", { class: "textlink", type: "button", onclick: async () => {
+        if (!(await ask({ title: `Remove ${p.display_name}`, body: "They'll be told, and your other people will see it.", ok: "Remove", danger: true }))) return;
+        const r = await call({ type: "remove_partner", partner_id: p.user_id });
+        if (isErr(r)) return handleError(r);
+        remote = strip(r);
+        toast(`${p.display_name} was removed.`);
+        render();
+      } }, `Remove ${p.display_name}`))));
+  }
 
   const err = h("p", { class: "error", role: "alert" });
   const codeBox = h("div", { class: "stack" });
@@ -897,7 +938,7 @@ function partnerPanels(v) {
   };
   showCode();
   out.push(panel("Add someone",
-    h("p", { class: "muted" }, v.partners.length ? "Up to 5 people." : "No one yet. Make a code and give it to them."),
+    h("p", { class: "muted" }, v.partners.length ? "You can have up to 5 people." : "No one yet. Show a code and give it to the person you trust."),
     codeBox, err,
     h("div", {}, h("button", { class: "btn primary", type: "button", onclick: async () => {
       err.textContent = "";
@@ -907,23 +948,11 @@ function partnerPanels(v) {
       showCode();
     } }, pairing ? "New code" : "Show a pairing code"))));
 
-  if (v.partners.length) {
-    pairing = null;
-    out.push(panel("People", ...v.partners.map((p) => row(p.display_name,
-      `${p.role === "parent" ? "Parent" : "Accountability partner"} since ${new Date(p.paired_at_ms).toLocaleDateString()}`,
-      h("button", { class: "btn small ghost", type: "button", onclick: async () => {
-        if (!(await ask({ title: `Remove ${p.display_name}`, body: "They'll be told, and your other people will see it.", ok: "Remove", danger: true }))) return;
-        const r = await call({ type: "remove_partner", partner_id: p.user_id });
-        if (isErr(r)) return handleError(r);
-        remote = strip(r);
-        toast(`${p.display_name} was removed.`);
-        render();
-      } }, "Remove")))));
-  }
+  if (v.partners.length) pairing = null;
 
   out.push(panel("Turn off online features",
-    h("p", { class: "muted" }, "Your people are told first. Protection on this PC keeps working."),
-    h("div", {}, h("button", { class: "btn ghost", type: "button", onclick: async () => {
+    h("p", { class: "muted" }, v.partners.length ? `${whoName(v)} ${v.partners.length > 1 ? "are" : "is"} told first. Protection on this PC keeps working.` : "Protection on this PC keeps working."),
+    h("div", {}, h("button", { class: "textlink", type: "button", onclick: async () => {
       if (!(await ask({ title: "Turn off online features", body: "Your people will be told. Protection on this PC keeps working.", ok: "Turn off", danger: true }))) return;
       const r = await call({ type: "disable_remote" });
       if (isErr(r)) return handleError(r);
