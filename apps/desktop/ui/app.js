@@ -619,6 +619,9 @@ function home() {
       h("h1", {}, h("span", { class: "live", "aria-hidden": "true" }), title),
       line,
       actions),
+    permissionsMissing()
+      ? h("section", { class: "note" }, h("h3", {}, "Two permissions left"), permissionsPanel(() => { if (page === "home") render(); }))
+      : null,
     updatePanel(),
     specs,
     recent,
