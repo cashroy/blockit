@@ -5,12 +5,15 @@
 //! ever send screenshots or screen text.
 //!
 //! I/O goes through [`http::Http`] / [`http::WsConnect`] so the logic is
-//! testable and OS-independent; Windows uses [`winhttp::WinHttp`].
+//! testable and OS-independent; Windows uses `winhttp::WinHttp`, macOS
+//! `machttp::MacHttp` (S24).
 
 pub mod client;
 pub mod command;
 pub mod http;
 pub mod keys;
+#[cfg(target_os = "macos")]
+pub mod machttp;
 pub mod realtime;
 pub mod report;
 pub mod update;

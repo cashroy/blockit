@@ -13,14 +13,18 @@
 //! installer still runs through the uninstall gate ("Allow an update" +
 //! password), so a download alone changes nothing.
 //!
-//! Platforms: Windows uses the `.msi`. The Mac (`.pkg`) and Chromebook
-//! (unpacked zip, tag `vX.Y.Z-chromebook`) have their own release tags; the
-//! Mac agent gets its hook later ([`Platform::Mac`] returns no asset yet).
+//! Platforms: Windows uses the `.msi` of the Latest release. The Mac (S24)
+//! uses the newest `vX.Y.Z-mac` release (not a pre-release) and its
+//! `blockit-X.Y.Z.pkg`, found in the release list (the Latest one is
+//! Windows'); the .pkg's preinstall asks the service's gate the same way.
+//! Chromebook (unpacked zip, tag `vX.Y.Z-chromebook`) shows a notice only.
 
 use crate::http::{Http, Method, Request};
 
 /// The newest full (not pre-) release.
 pub const LATEST_URL: &str = "https://api.github.com/repos/cashroy/blockit/releases/latest";
+/// S24: recent releases, newest first (the Mac's are among them).
+pub const LIST_URL: &str = "https://api.github.com/repos/cashroy/blockit/releases?per_page=30";
 /// Release pages: the only pages the app opens.
 pub const RELEASES_PAGE: &str = "https://github.com/cashroy/blockit/releases/";
 /// Release assets: the only place an installer is fetched from.
@@ -31,7 +35,7 @@ pub const MAX_INSTALLER: u64 = 256 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
     Windows,
-    /// Hook for the Mac agent (branch `mac-fixes`): no installer asset yet.
+    /// S24: `vX.Y.Z-mac` releases with `blockit-X.Y.Z.pkg`.
     Mac,
 }
 
@@ -89,44 +93,57 @@ fn hex32(s: &str) -> Option<[u8; 32]> {
 /// on the asset passes (otherwise the app falls back to the release page).
 pub fn parse_latest(body: &[u8], current: &str, platform: Platform) -> Option<Release> {
     let v: serde_json::Value = serde_json::from_slice(body).ok()?;
+    parse_release(&v, current, platform)
+}
+
+/// S24: the newest release for `platform` in a release list (newer than
+/// `current`, every check as in [`parse_latest`]).
+pub fn parse_list(body: &[u8], current: &str, platform: Platform) -> Option<Release> {
+    let v: serde_json::Value = serde_json::from_slice(body).ok()?;
+    v.as_array()?
+        .iter()
+        .filter_map(|r| parse_release(r, current, platform))
+        .max_by_key(|r| parse_version(&r.version))
+}
+
+fn parse_release(v: &serde_json::Value, current: &str, platform: Platform) -> Option<Release> {
     if v["draft"].as_bool() == Some(true) || v["prerelease"].as_bool() == Some(true) {
         return None;
     }
     let tag = v["tag_name"].as_str()?;
     let page = v["html_url"].as_str()?;
-    let version = tag.trim_start_matches('v');
+    let version = match platform {
+        Platform::Windows => tag.trim_start_matches('v'),
+        Platform::Mac => tag.trim_start_matches('v').strip_suffix("-mac")?,
+    };
     if !page.starts_with(RELEASES_PAGE) || page.contains(['"', ' ', '\\']) {
         return None;
     }
     if !is_newer(version, current) {
         return None;
     }
-    let installer = match platform {
-        Platform::Windows => {
-            let name = format!("blockit-{version}-x64.msi");
-            let want_url = format!("{DOWNLOAD_PREFIX}{tag}/{name}");
-            v["assets"].as_array().and_then(|assets| {
-                assets.iter().find_map(|a| {
-                    if a["name"].as_str()? != name
-                        || a["browser_download_url"].as_str()? != want_url
-                    {
-                        return None;
-                    }
-                    let size = a["size"].as_u64()?;
-                    if size == 0 || size > MAX_INSTALLER {
-                        return None;
-                    }
-                    Some(Asset {
-                        name: name.clone(),
-                        url: want_url.clone(),
-                        size,
-                        sha256: hex32(a["digest"].as_str()?)?,
-                    })
-                })
-            })
-        }
-        Platform::Mac => None,
+    let name = match platform {
+        Platform::Windows => format!("blockit-{version}-x64.msi"),
+        Platform::Mac => format!("blockit-{version}.pkg"),
     };
+    let want_url = format!("{DOWNLOAD_PREFIX}{tag}/{name}");
+    let installer = v["assets"].as_array().and_then(|assets| {
+        assets.iter().find_map(|a| {
+            if a["name"].as_str()? != name || a["browser_download_url"].as_str()? != want_url {
+                return None;
+            }
+            let size = a["size"].as_u64()?;
+            if size == 0 || size > MAX_INSTALLER {
+                return None;
+            }
+            Some(Asset {
+                name: name.clone(),
+                url: want_url.clone(),
+                size,
+                sha256: hex32(a["digest"].as_str()?)?,
+            })
+        })
+    });
     Some(Release {
         version: version.into(),
         page: page.into(),
@@ -141,10 +158,14 @@ pub fn check(
     current: &str,
     platform: Platform,
 ) -> Result<Option<Release>, String> {
+    let url = match platform {
+        Platform::Windows => LATEST_URL,
+        Platform::Mac => LIST_URL,
+    };
     let r = http
         .send(&Request {
             method: Method::Get,
-            url: LATEST_URL.into(),
+            url: url.into(),
             headers: vec![("Accept".into(), "application/vnd.github+json".into())],
             body: None,
         })
@@ -152,7 +173,10 @@ pub fn check(
     if r.status != 200 {
         return Err(format!("HTTP {}", r.status));
     }
-    Ok(parse_latest(&r.body, current, platform))
+    Ok(match platform {
+        Platform::Windows => parse_latest(&r.body, current, platform),
+        Platform::Mac => parse_list(&r.body, current, platform),
+    })
 }
 
 /// GitHub's own hosts: an asset link redirects from github.com to its
@@ -166,25 +190,22 @@ pub fn trusted_download_host(url: &str) -> bool {
     host == "github.com" || host.ends_with(".githubusercontent.com")
 }
 
-#[cfg(windows)]
-pub use win::{download, verify_file};
+#[cfg(any(windows, target_os = "macos"))]
+pub use dl::{download, verify_file};
 
+/// Incremental SHA-256 from the OS (Windows CNG; macOS CommonCrypto), so
+/// no extra crates.
 #[cfg(windows)]
-mod win {
-    use super::{Asset, Release, trusted_download_host};
-    use crate::winhttp::WinHttp;
-    use std::io::{Read, Write};
-    use std::path::{Path, PathBuf};
+mod sha {
     use windows::Win32::Security::Cryptography::{
         BCRYPT_HASH_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCryptCreateHash, BCryptDestroyHash,
         BCryptFinishHash, BCryptHashData,
     };
 
-    /// Incremental SHA-256 (Windows CNG, no extra crates).
-    struct Sha256(BCRYPT_HASH_HANDLE);
+    pub struct Sha256(BCRYPT_HASH_HANDLE);
 
     impl Sha256 {
-        fn new() -> Result<Self, String> {
+        pub fn new() -> Result<Self, String> {
             let mut h = BCRYPT_HASH_HANDLE::default();
             // SAFETY: the pseudo-handle algorithm; CNG allocates the object.
             unsafe { BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &mut h, None, None, 0) }
@@ -193,12 +214,12 @@ mod win {
             Ok(Self(h))
         }
 
-        fn update(&mut self, data: &[u8]) {
+        pub fn update(&mut self, data: &[u8]) {
             // SAFETY: a live hash handle and a readable slice.
             let _ = unsafe { BCryptHashData(self.0, data, 0) };
         }
 
-        fn finish(self) -> [u8; 32] {
+        pub fn finish(self) -> [u8; 32] {
             let mut out = [0u8; 32];
             // SAFETY: a live hash handle; 32 bytes for SHA-256.
             let _ = unsafe { BCryptFinishHash(self.0, &mut out, 0) };
@@ -212,6 +233,69 @@ mod win {
             let _ = unsafe { BCryptDestroyHash(self.0) };
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+mod sha {
+    /// `CC_SHA256_CTX` (CommonCrypto/CommonDigest.h): 8 + 2 + 16 u32.
+    #[repr(C)]
+    struct Ctx {
+        count: [u32; 2],
+        hash: [u32; 8],
+        wbuf: [u32; 16],
+    }
+
+    // libSystem (CommonCrypto), always linked on macOS.
+    unsafe extern "C" {
+        fn CC_SHA256_Init(c: *mut Ctx) -> i32;
+        fn CC_SHA256_Update(c: *mut Ctx, data: *const u8, len: u32) -> i32;
+        fn CC_SHA256_Final(md: *mut u8, c: *mut Ctx) -> i32;
+    }
+
+    pub struct Sha256(Box<Ctx>);
+
+    impl Sha256 {
+        pub fn new() -> Result<Self, String> {
+            let mut c = Box::new(Ctx {
+                count: [0; 2],
+                hash: [0; 8],
+                wbuf: [0; 16],
+            });
+            // SAFETY: a writable context of the documented layout.
+            unsafe { CC_SHA256_Init(&mut *c) };
+            Ok(Self(c))
+        }
+
+        pub fn update(&mut self, data: &[u8]) {
+            for part in data.chunks(u32::MAX as usize) {
+                // SAFETY: an initialised context and a readable slice.
+                unsafe { CC_SHA256_Update(&mut *self.0, part.as_ptr(), part.len() as u32) };
+            }
+        }
+
+        pub fn finish(mut self) -> [u8; 32] {
+            let mut out = [0u8; 32];
+            // SAFETY: an initialised context; 32 bytes for SHA-256.
+            unsafe { CC_SHA256_Final(out.as_mut_ptr(), &mut *self.0) };
+            out
+        }
+    }
+}
+
+/// SHA-256 of `data` (the app's PKCE challenge uses it too).
+#[cfg(any(windows, target_os = "macos"))]
+pub fn sha256(data: &[u8]) -> Result<[u8; 32], String> {
+    let mut h = sha::Sha256::new()?;
+    h.update(data);
+    Ok(h.finish())
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+mod dl {
+    use super::sha::Sha256;
+    use super::{Asset, Release, trusted_download_host};
+    use std::io::{Read, Write};
+    use std::path::{Path, PathBuf};
 
     /// The file is exactly the asset (size + SHA-256). Run again right
     /// before the installer starts.
@@ -240,6 +324,29 @@ mod win {
         total == asset.size && h.finish() == asset.sha256
     }
 
+    #[cfg(windows)]
+    fn fetch(
+        url: &str,
+        max: u64,
+        _progress: &dyn Fn(u64),
+        sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<(u16, String), String> {
+        let http = crate::winhttp::WinHttp::with_timeout(30_000).map_err(|e| e.to_string())?;
+        http.download(url, max, sink).map_err(|e| e.to_string())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn fetch(
+        url: &str,
+        max: u64,
+        progress: &dyn Fn(u64),
+        sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<(u16, String), String> {
+        let http = crate::machttp::MacHttp::with_timeout(30_000).map_err(|e| e.to_string())?;
+        http.download(url, max, progress, sink)
+            .map_err(|e| e.to_string())
+    }
+
     /// Downloads the release's installer into `dir` and checks it. Returns
     /// its path. `progress(done, total)` is called as bytes arrive.
     pub fn download(
@@ -258,12 +365,13 @@ mod win {
             return Ok(path);
         }
         let part = dir.join(format!("{}.part", asset.name));
-        let http = WinHttp::with_timeout(30_000).map_err(|e| e.to_string())?;
         let mut file =
             std::fs::File::create(&part).map_err(|e| format!("Couldn't save the file: {e}"))?;
         let mut hash = Sha256::new()?;
         let mut done = 0u64;
-        let got = http.download(&asset.url, asset.size, &mut |chunk: &[u8]| {
+        // macOS fetches to a file first: show its bytes as they arrive.
+        let fetching = |n: u64| progress(n.min(asset.size), asset.size);
+        let got = fetch(&asset.url, asset.size, &fetching, &mut |chunk: &[u8]| {
             hash.update(chunk);
             done += chunk.len() as u64;
             progress(done, asset.size);
@@ -363,13 +471,8 @@ mod tests {
         assert_eq!(a.size, 1000);
         assert_eq!(a.sha256[0], 0x8e);
         assert_eq!(a.sha256[31], 0xa6);
-        // Mac: the hook only.
-        assert!(
-            parse_latest(&rel("v0.2.0", &good), "0.1.9", Platform::Mac)
-                .unwrap()
-                .installer
-                .is_none()
-        );
+        // A Windows release is never the Mac's.
+        assert!(parse_latest(&rel("v0.2.0", &good), "0.1.9", Platform::Mac).is_none());
         // No digest, wrong digest, too big, empty, wrong name or host.
         for bad in [
             msi("v0.2.0", "0.2.0", 1000, ""),
@@ -388,6 +491,67 @@ mod tests {
             let r = parse_latest(&rel("v0.2.0", &bad), "0.1.9", p).unwrap();
             assert!(r.installer.is_none(), "{bad}");
         }
+    }
+
+    fn pkg(tag: &str, v: &str, size: u64) -> String {
+        format!(
+            r#"{{"name":"blockit-{v}.pkg","browser_download_url":"{DOWNLOAD_PREFIX}{tag}/blockit-{v}.pkg","size":{size},"digest":"sha256:{SHA}"}}"#
+        )
+    }
+
+    #[test]
+    fn mac_releases_from_the_list() {
+        let m = Platform::Mac;
+        let list = |items: &[Vec<u8>]| {
+            let parts: Vec<String> = items
+                .iter()
+                .map(|b| String::from_utf8(b.clone()).unwrap())
+                .collect();
+            format!("[{}]", parts.join(",")).into_bytes()
+        };
+        let body = list(&[
+            rel(
+                "v0.3.0",
+                &msi("v0.3.0", "0.3.0", 10, &format!("sha256:{SHA}")),
+            ),
+            rel("v0.2.1-mac", &pkg("v0.2.1-mac", "0.2.1", 1000)),
+            rel("v0.2.0-mac", &pkg("v0.2.0-mac", "0.2.0", 1000)),
+            rel("v0.2.0-chromebook", ""),
+            rel("v0.2.0-mac-test", &pkg("v0.2.0-mac-test", "0.2.0", 1000)),
+        ]);
+        let r = parse_list(&body, "0.1.9", m).unwrap();
+        assert_eq!(r.version, "0.2.1");
+        let a = r.installer.unwrap();
+        assert_eq!(a.name, "blockit-0.2.1.pkg");
+        assert_eq!(a.size, 1000);
+        // Already up to date; Windows picks its own.
+        assert!(parse_list(&body, "0.2.1", m).is_none());
+        assert_eq!(
+            parse_list(&body, "0.1.9", Platform::Windows)
+                .unwrap()
+                .version,
+            "0.3.0"
+        );
+        // A pre-release and a foreign asset link are skipped.
+        let pre = String::from_utf8(rel("v0.9.0-mac", ""))
+            .unwrap()
+            .replace(r#""prerelease":false"#, r#""prerelease":true"#);
+        assert!(parse_list(format!("[{pre}]").as_bytes(), "0.1.9", m).is_none());
+        let bad = pkg("v0.2.1-mac", "0.2.1", 1000).replace("github.com/cashroy", "github.com/evil");
+        let r = parse_list(&list(&[rel("v0.2.1-mac", &bad)]), "0.1.9", m).unwrap();
+        assert!(r.installer.is_none());
+        assert!(parse_list(b"{}", "0.1.9", m).is_none());
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn os_sha256() {
+        // FIPS 180-2 test vector "abc".
+        let h = sha256(b"abc").unwrap();
+        assert_eq!(
+            h.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]
