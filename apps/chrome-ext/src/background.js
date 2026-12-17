@@ -16,8 +16,9 @@ const MIN_CAPTURE_GAP_MS = 1000;
 /** Wait for the page to settle after a change before looking. */
 const SETTLE_MS = 450;
 /** Free the image models when nothing was scanned for this long. */
-// Closing the offscreen page frees ORT Web (~80 MB) about 30 s later, so
-// it closes soon after the last scan (measured S20: 110 MB scanning, 34 MB idle).
+// The models live in a worker that stops 5 s after the last crop (S26),
+// so the page itself is small; closing it after 30 s idle frees the rest.
+// (S20: closing the page freed ORT about 30 s later.)
 const OFFSCREEN_IDLE_MS = 30_000;
 /** Text rescan while a page stays in front (chat, endless feeds). */
 const TEXT_RESCAN_MS = 10_000;
