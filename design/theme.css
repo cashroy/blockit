@@ -19,6 +19,18 @@
   --ease-io: cubic-bezier(.65, 0, .35, 1);
 
   --font: "LT Superior", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  /* Type scale (docs/DESIGN.md). Body is 17/1.6. */
+  --fs-display: clamp(48px, 8vw, 104px);
+  --fs-h1: clamp(42px, 6vw, 72px);
+  --fs-h2: clamp(30px, 3.6vw, 44px);
+  --fs-h3: 21px;
+  --fs-lead: clamp(19px, 1.9vw, 22px);
+  --fs-small: 14px;
+
+  /* Spacing steps: 4, 8, 12, 16, 24, 32, 48, 64, 96, 144. */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px;
+  --s6: 32px; --s7: 48px; --s8: 64px; --s9: 96px; --s10: 144px;
 }
 
 /* Fonts: copy LTSuperior-*.ttf (Regular 400/500, SemiBold 600, Bold 700, ExtraBold 800, Black 900)
@@ -41,6 +53,36 @@ h3 { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.
 
 .eyebrow { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--red); }
 .eyebrow::before { content: ""; width: 28px; height: 2px; background: var(--red); }
+
+/* Shared text sizes. */
+.lead { font-size: var(--fs-lead); line-height: 1.5; max-width: 30em; color: rgba(11, 11, 11, .78); }
+.small { font-size: var(--fs-small); line-height: 1.45; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* Spec table: a <dl> of label + value rows on hairlines, tabular numbers. */
+.specs { margin: 0; border-top: 2px solid var(--ink); }
+.specs > div { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 8px 24px; padding: 20px 0; border-bottom: 1px solid var(--line); }
+.specs dt { font-weight: 800; }
+.specs dd { margin: 0; color: rgba(11, 11, 11, .82); font-variant-numeric: tabular-nums; }
+.specs dd b { color: var(--ink); }
+.specs dd .how { display: block; margin-top: 4px; font-size: 14px; color: var(--soft); }
+.specs.tight > div { padding: 12px 0; }
+@media (max-width: 600px) { .specs > div { grid-template-columns: 1fr; gap: 4px; } }
+
+/* Label-column rows: name + one-line consequence on the left, the control
+   on the right, hairlines between, no boxes. */
+.lrows { display: flex; flex-direction: column; border-top: 2px solid var(--ink); }
+.lrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 24px; align-items: center; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.lrow > .what { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lrow > .what > b { font-weight: 800; }
+.lrow > .what > span { font-size: 14px; line-height: 1.45; color: var(--soft); }
+.lrow > .ctl { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.lrow.stack { grid-template-columns: 1fr; }
+.lrow.stack > .ctl { justify-content: flex-start; }
+@media (max-width: 520px) { .lrow { grid-template-columns: 1fr; } .lrow > .ctl { justify-content: flex-start; } }
+
+/* Note: a tint block, no border. */
+.note { margin: 0; padding: 16px 20px; border-radius: var(--radius-icon); background: var(--tint); }
 
 .band { background: var(--red); color: var(--paper); }
 
