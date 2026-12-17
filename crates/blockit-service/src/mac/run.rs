@@ -587,6 +587,7 @@ fn handle(ctx: &Ctx, uid: u32, conn: &Conn, m: AgentToService) {
         // Not on macOS yet: sharing samples (cloud) and dev frames.
         AgentToService::Improve(_)
         | AgentToService::DevFrame { .. }
+        | AgentToService::AsksOpen { .. }
         | AgentToService::Hello { .. } => {}
     }
 }

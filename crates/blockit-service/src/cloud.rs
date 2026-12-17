@@ -71,6 +71,23 @@ pub fn save_creds<S: SecretStore>(data: &Path, store: &S, c: &Creds) -> std::io:
     crate::state::write_atomic(&creds_path(data), &bytes)
 }
 
+/// A bare host the server accepts (lowercase `[a-z0-9.-]`, at most 253
+/// bytes), or nothing.
+pub fn clean_domain(d: &str) -> Option<String> {
+    let ok = !d.is_empty()
+        && d.len() <= 253
+        && d.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.".contains(&b));
+    ok.then(|| d.to_string())
+}
+
+/// S25: the site sent with an unblock request. The parent needs it to
+/// decide, so Parent mode always sends it; otherwise only with
+/// `reporting.include_domains`, like block events.
+pub fn request_domain(config: &Config, domain: Option<&str>) -> Option<String> {
+    let wanted = config.mode == blockit_core::config::Mode::Parent || config.reporting.include_domains;
+    domain.filter(|_| wanted).and_then(clean_domain)
+}
+
 /// The partner-visible event for a local record, if any.
 pub fn to_event(r: &Record, config: &Config, device: Uuid) -> Option<EventRow> {
     let row = |kind: &'static str, detail: Option<&str>| EventRow {
@@ -93,13 +110,9 @@ pub fn to_event(r: &Record, config: &Config, device: Uuid) -> Option<EventRow> {
                 app_name: app_name(&event.app),
                 domain: event
                     .domain
-                    .clone()
+                    .as_deref()
                     .filter(|_| config.reporting.include_domains)
-                    .filter(|d| {
-                        d.len() <= 253
-                            && d.bytes()
-                                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.".contains(&b))
-                    }),
+                    .and_then(clean_domain),
                 ..row("block", None)
             }
         }
@@ -405,6 +418,20 @@ mod tests {
         assert_eq!(to_event(&block(5, Some("https://x.org/a?q")), &c, d).unwrap().domain, None);
         c.reporting.send_block_counts = false;
         assert!(to_event(&block(5, None), &c, d).is_none());
+    }
+
+    #[test]
+    fn unblock_request_domain_s25() {
+        let mut c = Config::default();
+        assert_eq!(request_domain(&c, Some("tube.example")), None, "self mode, domains off");
+        c.reporting.include_domains = true;
+        assert_eq!(request_domain(&c, Some("tube.example")).as_deref(), Some("tube.example"));
+        let mut p = Config::default_for(blockit_core::config::Mode::Parent);
+        p.reporting.include_domains = false;
+        assert_eq!(request_domain(&p, Some("tube.example")).as_deref(), Some("tube.example"));
+        assert_eq!(request_domain(&p, Some("Tube.example/x")), None);
+        assert_eq!(request_domain(&p, Some("")), None);
+        assert_eq!(request_domain(&p, None), None);
     }
 
     #[test]

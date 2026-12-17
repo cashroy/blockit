@@ -31,7 +31,9 @@ use thiserror::Error;
 /// 8 (S17c): "This is wrong" rework: request ids in
 /// [`AgentToService::UnblockRequest`] / [`ServiceToAgent::TemporaryAllow`],
 /// [`ServiceToAgent::AskState`] and [`ServiceToAgent::WrongUsed`].
-pub const PROTOCOL_VERSION: u32 = 8;
+/// 9 (S25): [`AgentToService::AsksOpen`] (a request whose card went is
+/// withdrawn from the partner's phone).
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// The service's pipe.
 pub const PIPE_NAME: &str = r"\\.\pipe\blockit";
@@ -90,6 +92,12 @@ pub enum AgentToService {
         domain: Option<String>,
         /// What the card was about; never screen text.
         category: Category,
+    },
+    /// S25: the unblock requests whose cards are still waiting (sent when
+    /// the set changes). Any other request of this agent is withdrawn from
+    /// the partner's phone: its card was let off, closed or left its page.
+    AsksOpen {
+        ids: Vec<u64>,
     },
     /// "This is wrong" was used (after the wait): counts against the
     /// daily limit. Answered with [`ServiceToAgent::WrongUsed`].

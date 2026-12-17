@@ -87,9 +87,15 @@ pub struct Shared {
     pub improve: Mutex<Vec<blockit_core::dev::ImproveSample>>,
     /// S17c: unblock requests waiting to be sent.
     pub asks: Mutex<Vec<Ask>>,
-    /// S17c: sent unblock requests (server id → agent session and the
-    /// agent's own id), so an approval reaches the right card.
-    pub asked: Mutex<HashMap<Uuid, (u32, u64)>>,
+    /// S17c: sent unblock requests (server id → which card, which app/site),
+    /// so an approval reaches the right card.
+    pub asked: Mutex<HashMap<Uuid, Asked>>,
+    /// S25: per agent session, the requests whose cards still wait
+    /// (`AgentToService::AsksOpen`). Anything else is withdrawn.
+    pub open: Mutex<HashMap<u32, Vec<u64>>>,
+    /// S25: tell the server which requests still wait (set at start, so
+    /// requests left pending by an earlier run are withdrawn too).
+    pub withdraw_due: AtomicBool,
 }
 
 /// S17c: an unblock request from an agent ("This is wrong" after the wait).
@@ -98,7 +104,52 @@ pub struct Ask {
     pub session: u32,
     pub id: u64,
     pub app: String,
+    /// S25: the site's host, when the window was a browser in front.
+    pub domain: Option<String>,
     pub category: blockit_core::event::Category,
+}
+
+/// S25: a sent request, kept until it's answered or its card goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    /// The agent's session and its own number for the card.
+    pub session: u32,
+    pub id: u64,
+    pub app: String,
+    pub domain: Option<String>,
+}
+
+impl Shared {
+    /// S25: an agent's waiting cards changed (`None`: the agent went).
+    pub fn set_open(&self, session: u32, ids: Option<Vec<u64>>) {
+        let mut open = lock(&self.open);
+        match ids {
+            Some(ids) => open.insert(session, ids),
+            None => open.remove(&session),
+        };
+        drop(open);
+        self.withdraw_due.store(true, Ordering::Relaxed);
+    }
+
+    /// S25: take the sent request `request` for an answer, if its card
+    /// still waits.
+    pub fn take_asked(&self, request: &Uuid) -> Option<Asked> {
+        let a = lock(&self.asked).remove(request)?;
+        let waits = lock(&self.open)
+            .get(&a.session)
+            .is_some_and(|ids| ids.contains(&a.id));
+        waits.then_some(a)
+    }
+
+    /// S25: drop sent requests whose cards went; the ids still waiting.
+    fn still_waiting(&self) -> Vec<Uuid> {
+        let open = lock(&self.open);
+        let mut asked = lock(&self.asked);
+        asked.retain(|_, a| open.get(&a.session).is_some_and(|ids| ids.contains(&a.id)));
+        let mut keep: Vec<Uuid> = asked.keys().copied().collect();
+        keep.sort_unstable();
+        keep
+    }
 }
 
 /// S17c: sent requests kept for approvals (the oldest go first).
@@ -129,6 +180,8 @@ impl Shared {
             improve: Mutex::new(Vec::new()),
             asks: Mutex::new(Vec::new()),
             asked: Mutex::new(HashMap::new()),
+            open: Mutex::new(HashMap::new()),
+            withdraw_due: AtomicBool::new(true),
         }
     }
 }
@@ -304,6 +357,7 @@ pub fn run(ctx: Arc<Ctx>) {
         }
         w.tick();
         w.asks();
+        w.withdraw();
         w.improve(false);
         ctx.cloud.live.store(w.online() && w.rt.live(), Ordering::Relaxed);
     }
@@ -314,8 +368,9 @@ pub fn run(ctx: Arc<Ctx>) {
 
 impl Worker {
     /// S17c: send queued unblock requests (a row in `unblock_requests`; its
-    /// insert trigger pushes to the partners). Counts only: the app's name
-    /// and the category, never a title, URL or screen text.
+    /// insert trigger pushes to the partners). The app's name, the site's
+    /// host (S25: Parent mode or "include domains") and the category, never
+    /// a title, URL or screen text.
     fn asks(&mut self) {
         use blockit_core::ipc::{AskState, ServiceToAgent};
         let asks = std::mem::take(&mut *lock(&self.ctx.cloud.asks));
@@ -328,9 +383,11 @@ impl Worker {
                         .filter(|c| *c != '/' && *c != '\\')
                         .take(128)
                         .collect();
+                    let domain = logic::request_domain(&self.ctx.config(), a.domain.as_deref());
                     let row = json!({
                         "device_id": device,
                         "app_name": if app.is_empty() { "unknown".to_string() } else { app },
+                        "domain": domain,
                         "category": a.category,
                     });
                     let r = self.token().and_then(|t| {
@@ -343,7 +400,15 @@ impl Worker {
                             if m.len() >= ASKED_KEEP {
                                 m.clear();
                             }
-                            m.insert(id, (a.session, a.id));
+                            m.insert(
+                                id,
+                                Asked {
+                                    session: a.session,
+                                    id: a.id,
+                                    app: a.app.clone(),
+                                    domain,
+                                },
+                            );
                             slog!("unblock request sent ({})", a.app);
                             AskState::Sent
                         }
@@ -357,6 +422,32 @@ impl Worker {
             };
             self.ctx
                 .to_agent(a.session, &ServiceToAgent::AskState { id: a.id, state });
+        }
+    }
+
+    /// S25: withdraw this device's pending requests whose cards went (let
+    /// off, closed, left the page, or an earlier run's), so the partner's
+    /// phone stops offering an approval nobody waits for.
+    fn withdraw(&mut self) {
+        if !self.online() || !self.ctx.cloud.withdraw_due.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        let keep = self.ctx.cloud.still_waiting();
+        let args = json!({ "p_keep": keep });
+        let r = self
+            .token()
+            .and_then(|t| self.client().rpc::<i64>(&t, "device_withdraw_unblocks", args));
+        match r {
+            Ok(0) => {}
+            Ok(n) => slog!("withdrew {n} unblock request(s) whose card went"),
+            // Refused (e.g. the server doesn't know the call yet): don't loop.
+            Err(NetError::Status(s, m)) if (400..500).contains(&s) && s != 401 && s != 429 => {
+                slog!("couldn't withdraw unblock requests ({s}: {m})");
+            }
+            Err(e) => {
+                slog!("unblock requests not withdrawn yet ({e})");
+                self.ctx.cloud.withdraw_due.store(true, Ordering::Relaxed);
+            }
         }
     }
 
@@ -1143,4 +1234,39 @@ fn realtime_reader(rt: &Rt, ctx: &Ctx, conn: &dyn WsConnect, url: &str, device: 
 pub fn device_key(c: &Creds) -> Option<DeviceKey> {
     let seed = Zeroizing::new(<[u8; 32]>::try_from(b64_decode(&c.key_seed)?).ok()?);
     Some(DeviceKey::from_seed(&seed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asked(session: u32, id: u64) -> Asked {
+        Asked { session, id, app: "chrome.exe".into(), domain: Some("tube.example".into()) }
+    }
+
+    #[test]
+    fn answers_reach_only_waiting_cards_s25() {
+        let s = Shared::new();
+        let (a, b, c) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        {
+            let mut m = lock(&s.asked);
+            m.insert(a, asked(1, 10));
+            m.insert(b, asked(1, 11));
+            m.insert(c, asked(2, 20));
+        }
+        s.withdraw_due.store(false, Ordering::Relaxed);
+        s.set_open(1, Some(vec![10, 11]));
+        s.set_open(2, Some(vec![20]));
+        assert!(s.withdraw_due.load(Ordering::Relaxed));
+        assert_eq!(s.still_waiting(), vec![a, b, c]);
+        // Card 11 left its page; agent 2 went.
+        s.set_open(1, Some(vec![10]));
+        s.set_open(2, None);
+        assert_eq!(s.take_asked(&b), None, "its card went");
+        assert_eq!(s.take_asked(&c), None, "its agent went");
+        assert_eq!(s.still_waiting(), vec![a]);
+        assert_eq!(s.take_asked(&a), Some(asked(1, 10)));
+        assert_eq!(s.take_asked(&a), None, "answered once");
+        assert!(s.still_waiting().is_empty());
+    }
 }

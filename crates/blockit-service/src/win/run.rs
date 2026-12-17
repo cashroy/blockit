@@ -270,23 +270,20 @@ impl Ctx {
         // asked (its card waits for it).
         let mut to_one: Option<(u32, ServiceToAgent)> = None;
         if let Action::ApproveUnblock { request_id, .. } | Action::DenyUnblock { request_id } = &a {
-            let asked = self
-                .cloud
-                .asked
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .remove(request_id);
-            let Some((session, id)) = asked else {
+            // S25: only while its card still waits (not let off, closed or
+            // gone from its page); the server withdraws the others.
+            let Some(asked) = self.cloud.take_asked(request_id) else {
                 self.remote_rejected(seq, kind, nonce);
                 return Err("that request isn't waiting on this device any more".into());
             };
+            let (session, id) = (asked.session, asked.id);
             to_one = Some((
                 session,
                 match &a {
                     Action::ApproveUnblock { minutes, .. } => ServiceToAgent::TemporaryAllow {
                         id,
-                        app: String::new(),
-                        domain: None,
+                        app: asked.app,
+                        domain: asked.domain,
                         until_ms: unix_ms() + i64::from(*minutes) * 60_000,
                     },
                     _ => ServiceToAgent::AskState {
@@ -962,6 +959,10 @@ fn serve_agent(
     {
         slot.conn = None;
         slot.watch.connected = false;
+        drop(st);
+        // S25: its cards went with it; withdraw their requests.
+        ctx.cloud.set_open(session, None);
+        ctx.cloud_wake.set();
     }
 }
 
@@ -1191,7 +1192,12 @@ fn handle(ctx: &Ctx, session: u32, pipe: &Pipe, m: AgentToService) {
                 );
             }
         }
-        AgentToService::UnblockRequest { id, app, category, .. } => {
+        AgentToService::AsksOpen { ids } => {
+            drop(st);
+            ctx.cloud.set_open(session, Some(ids));
+            ctx.cloud_wake.set();
+        }
+        AgentToService::UnblockRequest { id, app, domain, category } => {
             st.record(&Record::UnblockRequest {
                 at_ms: unix_ms(),
                 session,
@@ -1201,6 +1207,15 @@ fn handle(ctx: &Ctx, session: u32, pipe: &Pipe, m: AgentToService) {
             let can = remote.enabled && !remote.partners.is_empty();
             drop(st);
             if can {
+                // S25: its card waits from now (the agent's AsksOpen may
+                // come a tick later), so the withdraw sweep keeps it.
+                {
+                    let mut open = ctx.cloud.open.lock().unwrap_or_else(|p| p.into_inner());
+                    let ids = open.entry(session).or_default();
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
                 ctx.cloud
                     .asks
                     .lock()
@@ -1209,6 +1224,7 @@ fn handle(ctx: &Ctx, session: u32, pipe: &Pipe, m: AgentToService) {
                         session,
                         id,
                         app,
+                        domain,
                         category,
                     });
                 ctx.cloud_wake.set();
