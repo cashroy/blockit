@@ -1,7 +1,8 @@
 //! The macOS service's work: the socket server (config to agents, events
 //! from them; requests from the settings app, see [`crate::ui`]). The same
 //! state and rules as `win::run`, without the agent supervisor (launchd
-//! keeps agents running) and without cloud, hosts protection or dev frames.
+//! keeps agents running) and without hosts protection or dev frames. The
+//! cloud thread (S24) is `win::cloud`'s, through the same `Ctx` methods.
 //!
 //! Threads: the caller of [`run`] waits for a stop signal and imports a
 //! dropped-in `config.json` in `--console` mode; one thread accepts
@@ -51,7 +52,12 @@ impl Conn {
 pub struct Ctx {
     console: bool,
     agent_exe: PathBuf,
-    data: PathBuf,
+    pub data: PathBuf,
+    /// S24: stop the cloud thread (after `ServiceStop` is recorded).
+    pub cloud_stop: super::Signal,
+    /// S24: the cloud thread has work (UI request, live command, flush).
+    pub cloud_wake: super::Signal,
+    pub cloud: super::cloud::Shared,
     state: Mutex<State>,
 }
 
@@ -107,6 +113,9 @@ impl Ctx {
             console,
             agent_exe,
             data: data.clone(),
+            cloud_stop: super::Signal::default(),
+            cloud_wake: super::Signal::default(),
+            cloud: super::cloud::Shared::new(),
             state: Mutex::new(State {
                 config,
                 store,
@@ -131,6 +140,178 @@ impl Ctx {
     fn lock(&self) -> MutexGuard<'_, State> {
         // A panicking connection thread must not stop enforcement.
         self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    // ---- what the cloud thread (`win/cloud.rs`) uses; as on Windows ----
+
+    pub fn record(&self, r: &Record) {
+        self.lock().record(r);
+    }
+
+    /// A weekly summary to send, if due.
+    pub fn summary_due(&self) -> Option<(i32, crate::cloud::WeeklySummary)> {
+        crate::cloud::weekly_summary(&self.lock().stats.streaks, local_day())
+    }
+
+    /// The summary up to `end_day` reached the server.
+    pub fn summary_sent(&self, end_day: i32) {
+        let mut st = self.lock();
+        st.stats.streaks.summary_day = Some(end_day);
+        if let Err(e) = st.stats.save() {
+            slog!("stats.json: {e}");
+        }
+    }
+
+    /// A copy of the config in force.
+    pub fn config(&self) -> Config {
+        self.lock().config.clone()
+    }
+
+    /// The "Help improve" section only.
+    pub fn improve(&self) -> blockit_core::config::Improve {
+        self.lock().config.improve
+    }
+
+    /// Change the config from inside the service (pairing, partners),
+    /// store it and push it to agents.
+    pub fn update_config(&self, f: impl FnOnce(&mut Config)) -> std::io::Result<()> {
+        let mut st = self.lock();
+        let mut c = st.config.clone();
+        f(&mut c);
+        if c == st.config {
+            return Ok(());
+        }
+        st.commit(c)?;
+        let msg = config_msg(&st.config);
+        let conns = st.agent_conns();
+        drop(st);
+        broadcast(conns, &msg);
+        Ok(())
+    }
+
+    /// A rejected remote command still uses up its seq (and a signed one's
+    /// nonce, so a replay is refused too).
+    pub fn remote_rejected(&self, seq: u64, kind: &str, nonce: Option<(uuid::Uuid, i64)>) {
+        let mut st = self.lock();
+        let mut c = st.config.clone();
+        c.remote.last_command_seq = c.remote.last_command_seq.max(seq);
+        if let Some((n, exp)) = nonce {
+            c.remote.remember_nonce(n, exp, unix_ms());
+        }
+        if let Err(e) = st.commit(c) {
+            slog!("couldn't store the command seq: {e}");
+        }
+        st.record(&Record::RemoteCommand {
+            at_ms: unix_ms(),
+            seq,
+            command: kind.into(),
+            applied: false,
+        });
+    }
+
+    /// Apply a checked remote command and remember its seq in the same
+    /// write, so it can never be applied twice (`win::run`'s twin).
+    pub fn apply_remote(
+        &self,
+        seq: u64,
+        kind: &str,
+        nonce: Option<(uuid::Uuid, i64)>,
+        a: blockit_cloud::command::Action,
+    ) -> Result<(), String> {
+        use blockit_cloud::command::Action;
+        // An answer to an unblock request goes to the agent that asked.
+        let mut to_one: Option<(u32, ServiceToAgent)> = None;
+        if let Action::ApproveUnblock { request_id, .. } | Action::DenyUnblock { request_id } = &a {
+            let asked = self
+                .cloud
+                .asked
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(request_id);
+            let Some((uid, id)) = asked else {
+                self.remote_rejected(seq, kind, nonce);
+                return Err("that request isn't waiting on this device any more".into());
+            };
+            to_one = Some((
+                uid,
+                match &a {
+                    Action::ApproveUnblock { minutes, .. } => ServiceToAgent::TemporaryAllow {
+                        id,
+                        app: String::new(),
+                        domain: None,
+                        until_ms: unix_ms() + i64::from(*minutes) * 60_000,
+                    },
+                    _ => ServiceToAgent::AskState {
+                        id,
+                        state: blockit_core::ipc::AskState::Denied,
+                    },
+                },
+            ));
+        }
+        let now = unix_ms();
+        let mut guard = self.lock();
+        let st = &mut *guard;
+        let mut c = st.config.clone();
+        c.remote.last_command_seq = c.remote.last_command_seq.max(seq);
+        if let Some((n, exp)) = nonce {
+            c.remote.remember_nonce(n, exp, now);
+        }
+        let sections = crate::cloud::apply_to_config(&a, &mut c);
+        let mut to_agents = Vec::new();
+        let mut records = Vec::new();
+        match &a {
+            Action::Pause { minutes } => {
+                let until_ms = now + *minutes as i64 * 60_000;
+                st.paused_until_ms = Some(until_ms);
+                to_agents.push(ServiceToAgent::Pause { until_ms });
+                records.push(Record::Paused { at_ms: now, until_ms });
+            }
+            Action::Resume => {
+                st.paused_until_ms = None;
+                to_agents.push(ServiceToAgent::Resume);
+                records.push(Record::Resumed { at_ms: now });
+            }
+            Action::ResetPassword(_) => {
+                st.lockout = Lockout::default();
+                records.push(Record::PasswordReset { at_ms: now });
+            }
+            _ => {}
+        }
+        if let Err(e) = st.commit(c) {
+            slog!("couldn't store a remote command: {e}");
+            return Err("couldn't save on the device".into());
+        }
+        if !sections.is_empty() {
+            to_agents.insert(0, config_msg(&st.config));
+        }
+        records.push(Record::RemoteCommand {
+            at_ms: now,
+            seq,
+            command: kind.into(),
+            applied: true,
+        });
+        for r in &records {
+            st.record(r);
+        }
+        slog!("remote command {seq} ({kind}) applied");
+        let conns = st.agent_conns();
+        drop(guard);
+        for m in &to_agents {
+            broadcast(conns.clone(), m);
+        }
+        if let Some((uid, m)) = to_one {
+            self.to_agent(uid, &m);
+        }
+        Ok(())
+    }
+
+    /// Send to one user's agent, if it's connected. (`session` on Windows,
+    /// the user id here.)
+    pub fn to_agent(&self, uid: u32, msg: &ServiceToAgent) {
+        let conn = self.lock().agents.get(&uid).map(|a| a.conn.clone());
+        if let Some(c) = conn {
+            let _ = c.send(msg);
+        }
     }
 }
 
@@ -236,6 +417,14 @@ pub fn run(ctx: Arc<Ctx>, sock: &Path) -> std::io::Result<()> {
             .name("accept".into())
             .spawn(move || accept_loop(&ctx, listener))?;
     }
+    let cloud = {
+        let ctx = ctx.clone();
+        std::thread::Builder::new()
+            .name("cloud".into())
+            .stack_size(512 * 1024)
+            .spawn(move || super::cloud::run(ctx))
+            .ok()
+    };
     let mut last_config = Instant::now();
     let mut watch = AgentWatch::default();
     while !super::stopping() {
@@ -253,6 +442,11 @@ pub fn run(ctx: Arc<Ctx>, sock: &Path) -> std::io::Result<()> {
         at_ms: unix_ms(),
         reason: Some(reason.into()),
     });
+    ctx.cloud_stop.set();
+    ctx.cloud_wake.set();
+    if let Some(t) = cloud {
+        let _ = t.join();
+    }
     let _ = std::fs::remove_file(sock);
     slog!("blockit-service stopped ({reason})");
     Ok(())
@@ -560,18 +754,33 @@ fn handle(ctx: &Ctx, uid: u32, conn: &Conn, m: AgentToService) {
                 );
             }
         }
-        AgentToService::UnblockRequest { id, app, .. } => {
+        AgentToService::UnblockRequest { id, app, category, .. } => {
             st.record(&Record::UnblockRequest {
                 at_ms: unix_ms(),
                 session: uid,
-                app,
+                app: app.clone(),
             });
+            let remote = &st.config.remote;
+            let can = remote.enabled && !remote.partners.is_empty();
             drop(st);
-            // Online features aren't on macOS yet: nobody to ask.
-            let _ = conn.send(&ServiceToAgent::AskState {
-                id,
-                state: blockit_core::ipc::AskState::Failed,
-            });
+            if can {
+                ctx.cloud
+                    .asks
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .push(super::cloud::Ask {
+                        session: uid,
+                        id,
+                        app,
+                        category,
+                    });
+                ctx.cloud_wake.set();
+            } else {
+                let _ = conn.send(&ServiceToAgent::AskState {
+                    id,
+                    state: blockit_core::ipc::AskState::Failed,
+                });
+            }
         }
         AgentToService::FalseBlockReport { app, .. } => {
             let ask = st.config.wrong_asks_partner();
@@ -599,10 +808,21 @@ fn handle(ctx: &Ctx, uid: u32, conn: &Conn, m: AgentToService) {
                 a.permissions = Some(p);
             }
         }
-        // Not on macOS yet: sharing samples (cloud) and dev frames.
-        AgentToService::Improve(_)
-        | AgentToService::DevFrame { .. }
-        | AgentToService::Hello { .. } => {}
+        AgentToService::Improve(s) => {
+            let imp = st.config.improve;
+            drop(st);
+            if imp.share && imp.install_id.is_some() {
+                let mut q = ctx.cloud.improve.lock().unwrap_or_else(|p| p.into_inner());
+                if q.len() < super::cloud::IMPROVE_QUEUE {
+                    q.push(s.cleaned());
+                }
+                if q.len() >= super::cloud::IMPROVE_BATCH {
+                    ctx.cloud_wake.set();
+                }
+            }
+        }
+        // Not on macOS yet: dev frames.
+        AgentToService::DevFrame { .. } | AgentToService::Hello { .. } => {}
     }
 }
 
@@ -663,12 +883,17 @@ fn ui_request(ctx: &Ctx, conn: &mut UiConn, uid: u32, req: UiToService) -> Servi
     };
     let mut out = crate::ui::handle(req, conn, &mut view);
     st.paused_until_ms = view.paused_until_ms;
-    if out.remote.is_some() {
-        // Cloud (pairing, partners, sync) isn't on macOS yet.
-        return not_on_mac();
+    if let Some(r) = out.remote.take() {
+        drop(guard);
+        return super::cloud::ui(ctx, *r);
     }
     for r in &out.records {
         st.record(r);
+    }
+    if out.records.iter().any(|r| matches!(r, Record::Struggling { .. })) {
+        slog!("\"I'm struggling\" pressed");
+        ctx.cloud.flush_now.store(true, std::sync::atomic::Ordering::Relaxed);
+        ctx.cloud_wake.set();
     }
     let mut reply = match out.local.take() {
         Some(l) => st.local_reply(&l),
