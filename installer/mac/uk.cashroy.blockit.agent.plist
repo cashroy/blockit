@@ -9,6 +9,12 @@
 		<string>/Library/Application Support/blockit/bin/blockit-agent</string>
 		<string>--managed</string>
 	</array>
+	<!-- libmalloc gives freed pages back (see mac::space_efficient_malloc). -->
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>MallocSpaceEfficient</key>
+		<string>1</string>
+	</dict>
 	<key>LimitLoadToSessionType</key>
 	<string>Aqua</string>
 	<key>RunAtLoad</key>

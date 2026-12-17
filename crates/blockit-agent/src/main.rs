@@ -365,6 +365,7 @@ fn main() {
 #[cfg(target_os = "macos")]
 fn main() {
     use std::time::Duration;
+    mac::space_efficient_malloc();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |f: &str| args.iter().position(|a| a == f);
     let num = |f: &str, d: f64| {

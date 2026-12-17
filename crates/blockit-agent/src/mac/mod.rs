@@ -18,6 +18,32 @@ pub mod tools;
 pub mod usage;
 pub mod watcher;
 
+const SPACE_EFFICIENT: &str = "MallocSpaceEfficient";
+
+/// Run under libmalloc's space-efficient mode: start again with
+/// `MallocSpaceEfficient=1` if it isn't set (libmalloc reads it only at
+/// start-up; the LaunchAgent plist sets it, so the installed agent never
+/// re-execs). Without it, pages freed by ONNX Runtime stay dirty: loading
+/// and dropping the detector left the footprint +14 MB for good (live heap
+/// unchanged), which is how the agent peaked at 77 MB. With it, a probe of
+/// classifier + scan + detector peaked at 23 MB instead of 55, and the
+/// detector's memory comes back when it is dropped; same speed per run.
+/// Returns only if it is already set or the exec failed.
+pub fn space_efficient_malloc() {
+    use std::os::unix::process::CommandExt;
+    if std::env::var_os(SPACE_EFFICIENT).is_some() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let err = std::process::Command::new(exe)
+        .args(std::env::args_os().skip(1))
+        .env(SPACE_EFFICIENT, "1")
+        .exec();
+    eprintln!("blockit-agent: {SPACE_EFFICIENT} restart failed: {err}");
+}
+
 /// An autorelease pool for one turn of a long-running loop. AppKit hands
 /// back autoreleased objects (`frontmostApplication`,
 /// `runningApplicationWithProcessIdentifier`, events); our loops are not
