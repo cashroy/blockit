@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "block it.",
   "short_name": "block it.",
-  "version": "0.1.8",
+  "version": "1.0.0",
   "description": "Free content blocker for explicit pictures, video and text. It runs on this Chromebook: only counts leave it.",
   "minimum_chrome_version": "116",
   "incognito": "spanning",

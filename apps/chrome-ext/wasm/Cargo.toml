@@ -9,7 +9,7 @@
 # own tests plus the golden checks.
 [package]
 name = "blockit-ext-wasm"
-version = "0.1.8"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.92"
 publish = false

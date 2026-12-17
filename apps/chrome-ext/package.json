@@ -1,6 +1,6 @@
 {
   "name": "blockit-chrome-ext",
-  "version": "0.1.8",
+  "version": "1.0.0",
   "private": true,
   "description": "block it. for Chromebook: a Manifest V3 Chrome extension with the same on-device detector",
   "license": "AGPL-3.0-only",
