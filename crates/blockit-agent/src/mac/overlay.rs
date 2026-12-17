@@ -13,21 +13,25 @@
 //! calls `refresh` a few times a second keeps the card clickable without
 //! running `NSApplication::run`.
 
+use block2::RcBlock;
 use blockit_capture::quartz::{self, RectF};
 use blockit_core::platform::{
     CardText, Cover, Overlay, OverlayEvent, PlatformError, PlatformResult, Rect, WindowId,
 };
 use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
 };
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSApplication,
-    NSApplicationActivationPolicy, NSBackingStoreType, NSButton, NSColor, NSEventMask, NSFont,
-    NSFontAttributeName, NSFontWeightBlack, NSFontWeightBold, NSFontWeightRegular,
-    NSForegroundColorAttributeName, NSPanel, NSRunningApplication, NSTextField, NSView, NSWindow,
-    NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowSharingType, NSWindowStyleMask,
+    NSApplicationActivationPolicy, NSBackingStoreType, NSButton, NSColor, NSEvent, NSEventMask,
+    NSEventModifierFlags, NSEventType, NSFont, NSFontAttributeName, NSFontWeightBlack,
+    NSFontWeightBold, NSFontWeightRegular, NSForegroundColorAttributeName, NSPanel,
+    NSRunningApplication, NSTextField, NSView, NSWindow, NSWindowCollectionBehavior,
+    NSWindowOrderingMode, NSWindowSharingType, NSWindowStyleMask, NSWorkspace,
+    NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_core_foundation::{CFArray, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
@@ -35,11 +39,12 @@ use objc2_core_graphics::{
     CGWindowListOption,
 };
 use objc2_foundation::{
-    NSArray, NSDate, NSDefaultRunLoopMode, NSDictionary, NSMutableAttributedString, NSNumber,
-    NSRange, NSString,
+    NSArray, NSDate, NSDefaultRunLoopMode, NSDictionary, NSMutableAttributedString, NSNotification,
+    NSNumber, NSObjectProtocol, NSRange, NSString,
 };
 use objc2_quartz_core::CATransaction;
 use std::cell::RefCell;
+use std::ptr::NonNull;
 use std::time::Duration;
 
 /// Same tint as the Windows overlay (`#fff4f3`).
@@ -389,6 +394,10 @@ pub struct MacOverlay {
     cards: Vec<Card>,
     target: Retained<Target>,
     events: Vec<OverlayEvent>,
+    /// NSWorkspace "app activated" observer: wakes [`Self::wait`] at once
+    /// so the caller's `refresh()` re-places the cards before the blocked
+    /// app can show (S19c; it used to wait for the next 50 ms tick).
+    activation: Retained<ProtocolObject<dyn NSObjectProtocol>>,
 }
 
 impl MacOverlay {
@@ -401,6 +410,7 @@ impl MacOverlay {
         // No Dock icon, no menu bar; we never become the active app.
         app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
         app.finishLaunching();
+        let activation = watch_activation(mtm);
         Ok(Self {
             mtm,
             app,
@@ -414,6 +424,7 @@ impl MacOverlay {
             cards: Vec::new(),
             target: Target::new(mtm),
             events: Vec::new(),
+            activation,
         })
     }
 
@@ -925,6 +936,43 @@ impl MacOverlay {
     }
 }
 
+/// Observe app activations (any app coming to the front). The block runs
+/// on the main thread inside the event loop and posts an empty
+/// application-defined event, which makes a pending
+/// `nextEventMatchingMask` in [`MacOverlay::wait`] return straight away.
+fn watch_activation(mtm: MainThreadMarker) -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
+    let block = RcBlock::new(move |_note: NonNull<NSNotification>| {
+        // Plain event constructor: no window, no context.
+        let ev = {
+            NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+                NSEventType::ApplicationDefined,
+                CGPoint::new(0.0, 0.0),
+                NSEventModifierFlags::empty(),
+                0.0,
+                0,
+                None,
+                0,
+                0,
+                0,
+            )
+        };
+        if let Some(ev) = ev {
+            NSApplication::sharedApplication(mtm).postEvent_atStart(&ev, true);
+        }
+    });
+    let center = NSWorkspace::sharedWorkspace().notificationCenter();
+    // SAFETY: AppKit extern static; queue None = run on the posting
+    // (main) thread; the block is copied by the centre.
+    unsafe {
+        center.addObserverForName_object_queue_usingBlock(
+            Some(NSWorkspaceDidActivateApplicationNotification),
+            None,
+            None,
+            &block,
+        )
+    }
+}
+
 /// The frontmost app's pid (the one that gets keystrokes).
 pub fn front_pid() -> Option<i32> {
     let ws = objc2_app_kit::NSWorkspace::sharedWorkspace();
@@ -1119,6 +1167,9 @@ impl Overlay for MacOverlay {
 
 impl Drop for MacOverlay {
     fn drop(&mut self) {
+        let center = NSWorkspace::sharedWorkspace().notificationCenter();
+        // SAFETY: the token came from this centre's addObserver.
+        unsafe { center.removeObserver(self.activation.as_ref()) };
         self.drop_cards();
         for b in self.blurs.drain(..) {
             b.win.close();
