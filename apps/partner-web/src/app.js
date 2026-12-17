@@ -631,23 +631,29 @@ function renderStatus(el, d, ev, w, versions) {
       `Commands wait until ${w.them}'s PC is back online.`) : null));
 }
 
+// S23: one plain card per request, newest first: what and where, when,
+// how long, then Approve / Keep blocked.
 function renderRequests(el, reqs, w, refresh) {
-  const pending = reqs.filter((r) => r.status === 'pending');
+  const pending = reqs.filter((r) => r.status === 'pending')
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
   if (!pending.length) return el.replaceChildren();
   el.replaceChildren(section(w.requests, pending.map((r) => {
-    const mins = pillChoice(MINUTES.map((m) => [m, `for ${minLabel(m)}`]), 30, 'How long');
+    const mins = pillChoice(MINUTES.map((m) => [m, minLabel(m)]), 30, 'How long');
     const decide = (approve) => (e) => busy(e.currentTarget, () => guarded(async () => {
       const s = await api.act({ t: 'decide', id: r.id, approve, minutes: Number(mins.value) },
-        approve ? 'Approve request' : 'Deny request');
-      toast(s === 'queued' ? 'Saved. It will be sent when you are online.' : approve ? 'Approved.' : 'Denied.');
+        approve ? 'Approve request' : 'Keep blocked');
+      toast(s === 'queued' ? "Saved. It's sent when you're back online." : approve ? 'Approved.' : 'Kept blocked.');
       refresh();
     }));
+    const when = h('time', { datetime: r.created_at, title: fmtDate(r.created_at) }, timeAgo(Date.now() - new Date(r.created_at)));
     return h('div', { class: 'request' },
-      h('p', {}, h('strong', {}, r.domain ?? r.app_name), ` · ${fmtDate(r.created_at)}`),
-      mins.el,
+      h('p', { class: 'req-what' }, h('strong', {}, r.domain ?? r.app_name),
+        r.domain && r.app_name ? h('span', { class: 'muted' }, ` in ${r.app_name}`) : null),
+      h('p', { class: 'muted small num' }, 'Asked ', when),
+      h('div', { class: 'req-how' }, h('span', { class: 'small' }, 'Let it through for'), mins.el),
       h('div', { class: 'row wrap-gap' },
         h('button', { class: 'btn primary small', onclick: decide(true) }, 'Approve'),
-        h('button', { class: 'btn small', onclick: decide(false) }, 'Deny')));
+        h('button', { class: 'btn small', onclick: decide(false) }, 'Keep blocked')));
   })));
 }
 
@@ -730,7 +736,7 @@ function wrongPolicy(d, w, refresh) {
 const CMD_LABEL = {
   pause: (p) => `Pause ${minLabel(p.minutes)}`, resume: () => 'Resume', set_strictness: (p) => `Strictness: ${p.strictness}`,
   add_allow: (p) => `Allow ${p.app ?? p.domain}`, uninstall_token: () => 'Uninstall token', reset_password: () => 'Password reset',
-  approve_unblock: (p) => `Approve request (${minLabel(p.minutes)})`, deny_unblock: () => 'Deny request',
+  approve_unblock: (p) => `Approve request (${minLabel(p.minutes)})`, deny_unblock: () => 'Keep blocked',
   set_wrong_policy: (p) => `"This is wrong": ${p.ask ? 'ask me' : 'tell me'}, ${p.wait_secs} s, ${p.daily_limit} a day`,
 };
 
