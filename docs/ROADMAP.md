@@ -39,6 +39,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S21 Update notices** (2026-12-16): Windows Update button (verified MSI download through the password gate) + daily tray notice, Chromebook popup notice, dashboard "Needs updating" from a build-time `/versions.json`. Notes: HISTORY.
 - ☑ **S22 Professional public site** (2026-12-16): Epic-style /download (detected-platform hero, platform cards with neutral device glyphs, install steps), shared header/footer and type scale on home and privacy; then redesigned to `docs/DESIGN.md` (research in `docs/DESIGN-RESEARCH.md`) with a /support "Buy me a coffee" page. Notes: HISTORY, `docs/SITE.md`.
 - ☑ **S23 App and dashboard redesign** (2026-12-17): desktop app and /app dashboard rebuilt on the S22 rules (one sentence of state, spec lists, label rows, no eyebrows, one red mark); block card loses "BLOCKED"; RAM unchanged. Branch `app-restyle`, not merged or deployed. Notes: HISTORY.
+- ☑ **S25 Parent unblock requests end to end** (2026-12-17): requests carry the site, approve is a timed pass on that page, keep blocked tells the card, requests whose card went are withdrawn; dashboard shows only open ones. Branch `unblock-requests-051772`. Notes: HISTORY.
 
 ## Still open from S0–S20 (read this; details in HISTORY)
 - **Site wording (S22):** owner should check the new copy (the signed "cashroy." notes, the "Sam's PC" sample). It says "content blocker", never "porn blocker" (owner decision 2026-12-16).
@@ -101,7 +102,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 
 **After S14b (web app lock + push)**
 - Partners use `issue_command(device, kind, payload, expires_ms, nonce, signature)` / `decide_unblock_request(…)` (signed, see ARCHITECTURE "Built in S14b"); payloads as before: `pause {minutes 1–240}`, `resume`, `set_strictness {strictness}`, `add_allow {app?: "x.exe", domain?}`, `uninstall_token`/`reset_password {hash: $argon2id$…, expires_at_ms}`. Sensitive kinds need a fresh check (5 min).
-- Unblock requests: since S16b the card's "This is wrong" sends `AgentToService::UnblockRequest` in Parent mode, but the service only records it locally: it doesn't insert an `unblock_requests` row yet, so the parent isn't told, and the device still rejects `approve_unblock` ("not on yet") and no-ops `deny_unblock`; `TemporaryAllow` is still ignored by the agent; block events carry no domain yet. Push for requests is built and tested only with SQL rows. To finish: service inserts the row (return the id), keeps id → app/domain, applies an approved request as a timed pass in the agent.
+- Unblock requests (S25, Windows): the service inserts the row with the site (Parent mode or `include_domains`), approve becomes a timed pass on that page only, keep blocked tells the card, and a request whose card went (page left, agent restarted) is withdrawn (`device_withdraw_unblocks`, migration 15). The Mac service still only records requests locally.
 - Lost sign-in (refresh token refused): the app says to turn online features off/on and pair again (new device row). Device-key re-auth could fix this later.
 - Google-only accounts can't use the password "confirm it's you": they're told to sign in again (a fresh sign-in counts for 5 min) or add a passkey.
 - Not tested on a real phone: passkey **sign-in** (adding one and unlocking with it were), Continue with Google (its screen names `…supabase.co`; a custom domain is paid), the 5-min background lock timer, PWA install on Android, offline queue, QR scan. iPhone web push works only from a Home Screen install and always says "from block it." (iOS label; a native app would need the $99/yr Apple program).
@@ -159,7 +160,6 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 
 **After S16b (word blur)**
 - Installed: **0.1.6** (`target\s16btest\upgrade016.ps1`, git-ignored; each upgrade needs "Allow an update" on the app's Settings → Uninstall or update first, else msiexec exits 1602). 0.1.6 cut false image blocks (unconfirmed flags need checker ≥ 0.3, OBS-type apps never pixel-blocked; apps FPR 0.10% → 0.04%) and fixed the shortcut (waits for the keys to be let go). Owner confirmed on 0.1.5: box on the word, no flashing, "Get me out", "This is wrong". **Not yet confirmed by the owner on 0.1.6:** fewer false blocks in games/Claude/OBS/YouTube, Ctrl+Alt+Backspace every time, the shortcut over a full-screen game, Parent mode.
-- Parent mode "This is wrong" only reaches the local service log (see "Unblock requests" under After S14b).
 - The service log is admin-only (`C:\ProgramData\blockit`), so which signal blocked something can't be checked without UAC: consider a counts-only "last blocks" view (app, source, time) in the settings app.
 - Agent with the Claude app in front (busy, OBS on), 0.1.5: 0.33% CPU. S17c: idle with the Claude app in front it is 0.04%; UIA text costs ~0.09% (the Claude app has no document TextPattern, so the element walk stays, ~73 ms per 10 s). The rest comes from on-screen change driving the pixel/OCR pipeline while a chat streams: look there next.
 - Word blur has **no settings switch** (always on, all levels) and needs pixel scanning on (the scan thread is what notices motion). Ask the owner if they want a toggle.
@@ -185,6 +185,13 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - Hosted RLS run of the new S17c scenarios not done (PGlite 79/79; the migration is live and `push-send` answers).
 - **A separate parent password** for Pause is deferred (owner): today Parent mode can only hide Pause so it comes from the phone.
 - Chrome address bar and word blur not tested (Chrome wouldn't come to the front from a script); Firefox and Brave aren't installed on this PC. Needs the owner.
+
+**After S25 (unblock requests)**
+- **Owner decision needed:** a Parent-mode request sends the **site** (host, e.g. `example.com`) to the parents even when "include domains" is off, so they know what they approve; block events still send it only with `include_domains`. Say if requests should follow that switch too.
+- Not seen live: a real child PC → phone push → Approve → page let off, and Keep blocked on the card (Rust, PGlite, hosted RLS and dashboard tests only). Check with the next MSI.
+- Not merged into main or deployed: the dashboard change needs a site deploy (the lead, with the owner's OK). Migration 15 is live on the hosted project.
+- Mac (`crates/blockit-service/src/mac`): requests still stop at the local log; Mac needs the cloud worker first.
+- Hosted RLS run: 4 older scenarios (leaving a pairing, S13 remove partner, S13 tamper sweep, S14b deletion cascade) fail on the hosted DB because they count whole tables as `postgres` and the project now has real users; scope those counts to the test's own rows. PGlite 80/80.
 
 **Not verified / not covered yet**
 - Chrome/Firefox/Brave address bars (only Edge tested); `chrome://policy` / `edge://policy`; exclusive-fullscreen games + the minimise path; battery mode on a laptop; Game Bar recording detection; multi-monitor game checks; rotated monitors.

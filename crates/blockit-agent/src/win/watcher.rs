@@ -234,8 +234,9 @@ fn handle<C: ContextSource>(
                 );
             }
         }
-        // Category, source, action and app only: never title, URL or text.
-        // (Domains, when the owner allows them, come with S13.)
+        // Category, source, action, app and the site's host only: never a
+        // title, path or text. (The service sends the host on only with
+        // `reporting.include_domains`.)
         if agent.config().improve.share {
             svc.send(AgentToService::Improve(improve_sample(agent, app, *hit, false)));
         }
@@ -249,7 +250,7 @@ fn handle<C: ContextSource>(
                 Action::BlockCard
             },
             app: app.clone(),
-            domain: None,
+            domain: agent.domain_of(*window),
         }));
     }
     true
@@ -436,6 +437,20 @@ fn wrong_tick<C: ContextSource>(
     if new_day || waiting {
         redraw(agent, overlay);
     }
+    // S25: requests whose card went (let off, closed, another page) are
+    // withdrawn from the partner's phone by the service.
+    let open = agent.open_asks();
+    ASKS_SENT.with_borrow_mut(|sent| {
+        if *sent != open {
+            svc.send(AgentToService::AsksOpen { ids: open.clone() });
+            *sent = open;
+        }
+    });
+}
+
+thread_local! {
+    /// S25: the open unblock requests last told to the service.
+    static ASKS_SENT: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// S16b/S17c: "This is wrong" on a card, after the wait. Counts only go to
@@ -453,6 +468,8 @@ fn this_is_wrong<C: ContextSource>(
     let app = agent.app_of(w).unwrap_or_default();
     // S16d: read what blocked before the let-off below.
     let reason = agent.reason_of(w);
+    // S25: the site goes with a request (the service decides if it leaves).
+    let domain = agent.domain_of(w);
     if let Some(hit) = reason {
         if agent.config().improve.share {
             svc.send(AgentToService::Improve(improve_sample(agent, &app, hit, true)));
@@ -469,7 +486,7 @@ fn this_is_wrong<C: ContextSource>(
         agent::WrongDone::Ask(id) => svc.send(AgentToService::UnblockRequest {
             id,
             app,
-            domain: None,
+            domain,
             category: reason.map_or(Category::ExplicitImage, |h| h.category),
         }),
         agent::WrongDone::LetOff(Some(t)) => crate::log_transition(&t),

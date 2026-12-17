@@ -893,6 +893,34 @@ impl<C: ContextSource> Agent<C> {
         self.let_off(w, Some(until_ms))
     }
 
+    /// S25: the unblock requests whose cards still wait for the partner
+    /// (sorted). The watcher sends the set when it changes, so the service
+    /// can withdraw the others from the partner's phone.
+    pub fn open_asks(&self) -> Vec<u64> {
+        let mut ids: Vec<u64> = self
+            .wrong
+            .values()
+            .filter_map(|c| match c {
+                WrongCard::Asked(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// S25: the site (host without `www.`) of a browser window, when it is
+    /// the window last seen in front. For reports that may carry a domain
+    /// (the service decides whether it leaves the PC); never a path.
+    pub fn domain_of(&self, window: WindowId) -> Option<String> {
+        let fg = self.last.as_ref().filter(|l| l.window == window)?;
+        if !is_browser(&fg.exe) {
+            return None;
+        }
+        let host = parse_url(fg.url.as_deref()?)?.host;
+        Some(host.strip_prefix("www.").unwrap_or(&host).to_string())
+    }
+
     /// S16d: what a window's card is about (read before a let-off resets
     /// it).
     pub fn reason_of(&self, window: WindowId) -> Option<Hit> {
@@ -1523,9 +1551,13 @@ mod tests {
         assert_eq!(label(&a), "Request sent");
         assert!(!a.covers().is_empty(), "the card stays");
         assert_eq!(a.app_of(WindowId(1)).as_deref(), Some("chrome.exe"));
+        assert_eq!(a.domain_of(WindowId(1)).as_deref(), Some("tube.example"));
+        assert_eq!(a.domain_of(WindowId(2)), None, "not the window in front");
+        assert_eq!(a.open_asks(), vec![1]);
         // Denied: the card says so.
         assert!(a.ask_state(1, AskState::Denied));
         assert_eq!(label(&a), "They said no");
+        assert!(a.open_asks().is_empty(), "answered: not waiting");
         assert!(!a.press_wrong(WindowId(1), t0));
         // Next page, asked again and approved: let off.
         set(&ctx, "chrome.exe", "Video 2", Some("tube.example/v/2"), HEAVY);
@@ -1544,6 +1576,55 @@ mod tests {
             })
         );
         assert!(a.covers().is_empty());
+        assert!(a.open_asks().is_empty());
+    }
+
+    #[test]
+    fn unblock_request_left_page_is_no_longer_open() {
+        let (mut a, ctx) = agent();
+        a.set_config(Config {
+            mode: Mode::Parent,
+            ..Config::default()
+        });
+        let t0 = Instant::now();
+        set(&ctx, "chrome.exe", "Video", Some("tube.example/v/1"), HEAVY);
+        assert!(a.evaluate(t0).is_some());
+        assert!(a.press_wrong(WindowId(1), t0));
+        a.due_wrong(t0 + 20_000 * MS);
+        assert_eq!(a.finish_wrong(WindowId(1)), WrongDone::Ask(1));
+        assert_eq!(a.open_asks(), vec![1]);
+        // Another page in the same tab: the request was about the old one.
+        set(&ctx, "chrome.exe", "Other", Some("tube.example/v/9"), HEAVY);
+        a.evaluate(t0 + 21_000 * MS);
+        assert!(a.open_asks().is_empty());
+        assert_eq!(a.allow(1, i64::MAX), None, "a late approval does nothing");
+    }
+
+    #[test]
+    fn approved_pass_ends_at_its_time() {
+        let (mut a, ctx) = agent();
+        a.set_config(Config {
+            mode: Mode::Parent,
+            ..Config::default()
+        });
+        let t0 = Instant::now();
+        set(&ctx, "chrome.exe", "Video", Some("tube.example/v/1"), HEAVY);
+        assert!(a.evaluate(t0).is_some());
+        assert!(a.press_wrong(WindowId(1), t0));
+        a.due_wrong(t0 + 20_000 * MS);
+        assert_eq!(a.finish_wrong(WindowId(1)), WrongDone::Ask(1));
+        // Approved, but the time is already up (as if 30 min went by).
+        let past = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64
+            - 1;
+        assert!(a.allow(1, past).is_some());
+        assert!(a.covers().is_empty(), "let off at once");
+        for i in 21..30 {
+            a.evaluate(t0 + i * 1000 * MS);
+        }
+        assert!(!a.covers().is_empty(), "the pass ended: covered again");
     }
 
     #[test]
