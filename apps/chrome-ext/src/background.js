@@ -63,6 +63,9 @@ function allowed(s, url) {
 
 const paused = (s) => s.paused_until > Date.now();
 
+/** This page is let off ("This is wrong", or a partner's timed approval). */
+const passes = (t, url) => !!t.pass && t.pass === url && !(t.pass_until && t.pass_until <= Date.now());
+
 // ------------------------------------------------------------------- block
 
 /**
@@ -78,7 +81,7 @@ async function block(tabId, url, hit, whole) {
   const dup = prev && prev.url === url && Date.now() - prev.at < 5000;
   lastBlock.set(tabId, { url, at: Date.now() });
   const already = (await tabs())[tabId]?.blocked;
-  await setTab(tabId, (t) => ({ ...t, blocked: { category: hit.category, url }, pass: null }));
+  await setTab(tabId, (t) => ({ ...t, blocked: { category: hit.category, url }, pass: null, pass_until: 0, asked: null }));
   if (!dup && (!already || already.url !== url)) {
     await bump(hit.category);
     await logEvent({ kind: 'block', category: hit.category });
@@ -102,8 +105,8 @@ async function checkUrl(tabId, url, title) {
   if (!/^https?:/.test(url ?? '')) return false;
   const s = await loadSettings();
   const t = (await tabs())[tabId] ?? {};
-  if (t.pass && t.pass === url) return false;
-  if (t.pass && t.pass !== url) await setTab(tabId, (x) => ({ ...x, pass: null }));
+  if (passes(t, url)) return false;
+  if (t.pass) await setTab(tabId, (x) => ({ ...x, pass: null, pass_until: 0 }));
   const e = await engine();
   const u = e.call({ op: 'url', url, strictness: s.strictness, allowed: allowed(s, url) });
   // A listed domain blocks even while paused or allowlisted (as on the PC).
@@ -124,7 +127,8 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   if (info.url) {
     const t = (await tabs())[tabId];
     if (t?.blocked && t.blocked.url !== info.url && !info.url.startsWith(chrome.runtime.getURL(''))) {
-      await setTab(tabId, (x) => ({ ...x, blocked: null }));
+      await setTab(tabId, (x) => ({ ...x, blocked: null, asked: null }));
+      if (t.asked) cloud.kick();
       offscreenSend({ t: 'reset', key: String(tabId) });
     }
   }
@@ -140,8 +144,10 @@ chrome.windows.onFocusChanged.addListener(async (w) => {
   const [tab] = await chrome.tabs.query({ active: true, windowId: w });
   if (tab) want(tab.id, true);
 });
-chrome.tabs.onRemoved.addListener((id) => {
-  setTab(id, () => null);
+chrome.tabs.onRemoved.addListener(async (id) => {
+  const t = (await tabs())[id];
+  await setTab(id, () => null);
+  if (t?.asked) cloud.kick();
   offscreenSend({ t: 'reset', key: String(id) });
 });
 
@@ -175,7 +181,7 @@ async function capture() {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   if (!tab || tab.id !== wantTab || !/^https?:/.test(tab.url ?? '')) return;
   const st = (await tabs())[tab.id] ?? {};
-  if (st.blocked || st.pass === tab.url || allowed(s, tab.url)) return;
+  if (st.blocked || passes(st, tab.url) || allowed(s, tab.url)) return;
   busy = true;
   const full = wantFull;
   wantFull = false;
@@ -241,8 +247,52 @@ chrome.alarms.onAlarm.addListener(async (a) => {
     await saveSettings(s);
     await logEvent({ kind: 'resumed' });
   }
+  await recheckPasses();
   await cloud.tick();
 });
+
+/** S26: a partner's timed pass ran out: look at that page again. */
+async function recheckPasses() {
+  for (const [id, t] of Object.entries(await tabs())) {
+    if (!t.pass || !t.pass_until || t.pass_until > Date.now()) continue;
+    await setTab(id, (x) => ({ ...x, pass: null, pass_until: 0 }));
+    const tab = await chrome.tabs.get(Number(id)).catch(() => null);
+    if (!tab) continue;
+    if (!(await checkUrl(tab.id, tab.url, tab.title))) {
+      chrome.tabs.sendMessage(tab.id, { t: 'recheck' }).catch(() => {});
+      if (tab.active) want(tab.id, true);
+    }
+  }
+}
+
+/** Let a blocked tab's page show again (pass: until it changes, or till `until`). */
+async function letOff(id, url, page, until = 0) {
+  await setTab(id, (x) => ({ ...x, blocked: null, asked: null, pass: url, pass_until: until }));
+  await offscreenSend({ t: 'reset', key: String(id) });
+  if (page) await chrome.tabs.update(Number(id), { url });
+  else chrome.tabs.sendMessage(Number(id), { t: 'uncover' }).catch(() => {});
+}
+
+/** S26: a partner answered an unblock request (approve_unblock / deny_unblock). */
+async function answer(requestId, approved, minutes) {
+  for (const [id, t] of Object.entries(await tabs())) {
+    if (t.asked?.id !== requestId || !t.blocked || t.blocked.url !== t.asked.url) continue;
+    if (approved) {
+      await letOff(id, t.blocked.url, t.asked.page, Date.now() + minutes * 60_000);
+      await logEvent({ kind: 'unblock_request', detail: 'approved' }, false);
+    } else {
+      await setTab(id, (x) => ({ ...x, asked: { ...x.asked, denied: true } }));
+      chrome.runtime.sendMessage({ t: 'answered', tab: String(id), approved: false }).catch(() => {});
+    }
+  }
+}
+
+/** S26: requests whose card still waits (cloud.js withdraws the rest). */
+async function waiting() {
+  return Object.values(await tabs())
+    .filter((t) => t.asked && !t.asked.denied && t.blocked && t.blocked.url === t.asked.url)
+    .map((t) => t.asked.id);
+}
 
 // S21: newer release check (once a day; the first a few minutes after start).
 // Created only when missing: re-creating on every worker start would reset it.
@@ -294,7 +344,7 @@ const handlers = {
     if (!tab) return null;
     const s = await loadSettings();
     const st = (await tabs())[tab.id] ?? {};
-    if (paused(s) || allowed(s, tab.url) || st.pass === tab.url || st.blocked) return { decision: 'clean' };
+    if (paused(s) || allowed(s, tab.url) || passes(st, tab.url) || st.blocked) return { decision: 'clean' };
     const e = await engine();
     const r = e.call({ op: 'text', text: m.text.slice(0, 20000), strictness: s.strictness });
     if (r.decision === 'block') {
@@ -315,7 +365,15 @@ const handlers = {
     const t = (await tabs())[id] ?? {};
     const s = await loadSettings();
     const e = await engine();
-    return { mode: s.mode, hasPassword: !!s.password_hash, quotes: e.call({ op: 'quotes' }).quotes, url: t.blocked?.url };
+    const c = await cloud.view();
+    return {
+      mode: s.mode,
+      hasPassword: !!s.password_hash,
+      canAsk: c.on && c.registered && c.partners.length > 0,
+      asked: t.asked && t.blocked && t.asked.url === t.blocked.url ? (t.asked.denied ? 'denied' : 'sent') : null,
+      quotes: e.call({ op: 'quotes' }).quotes,
+      url: t.blocked?.url,
+    };
   },
   async getMeOut(m, sender) {
     const id = Number(m.tab) || sender.tab?.id;
@@ -341,12 +399,28 @@ const handlers = {
     // Listed adult sites can't be let off (as on the PC).
     const u = (await engine()).call({ op: 'url', url, strictness: s.strictness });
     if (u.listed) return { ok: false, why: 'This site is on the block list, so it stays blocked.' };
-    await setTab(id, (x) => ({ ...x, blocked: null, pass: url }));
-    await offscreenSend({ t: 'reset', key: String(id) });
+    await letOff(id, url, m.page);
     await logEvent({ kind: 'unblock_request', detail: 'self' }, false);
-    if (m.page) await chrome.tabs.update(id, { url });
-    else chrome.tabs.sendMessage(id, { t: 'uncover' }).catch(() => {});
     return { ok: true };
+  },
+  // S26, Parent mode: "Ask a parent" sends an unblock request to the
+  // partners' phones; the card stays until they approve (a timed pass).
+  async ask(m, sender) {
+    const id = Number(m.tab) || sender.tab?.id;
+    const s = await loadSettings();
+    const t = (await tabs())[id] ?? {};
+    const url = t.blocked?.url;
+    if (!url) return { ok: false, why: 'This page has moved on.' };
+    if (t.asked?.url === url && !t.asked.denied) return { ok: true };
+    const u = (await engine()).call({ op: 'url', url, strictness: s.strictness });
+    if (u.listed) return { ok: false, why: 'This site is on the block list, so it stays blocked.' };
+    try {
+      const rid = await cloud.ask({ category: t.blocked.category, domain: hostOf(url) });
+      await setTab(id, (x) => ({ ...x, asked: { id: rid, url, page: !!m.page } }));
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, why: String(e.message ?? e) };
+    }
   },
   async struggling() {
     const s = await loadSettings();
@@ -430,6 +504,30 @@ const handlers = {
       return { ok: false, why: String(e.message ?? e) };
     }
   },
+  // S26: "Remove block it." The password, or a partner's uninstall token
+  // (one use, until it expires), as on the PC. Family Link or the Admin
+  // console is what really stops removal on a child's Chromebook.
+  async remove(m) {
+    const s = await loadSettings();
+    const e = await engine();
+    if (s.password_hash) {
+      const proof = String(m.proof ?? '');
+      const check = (password, hash) => e.call({ op: 'verify_password', password, hash }).ok;
+      const { uninstall_token: tok } = await chrome.storage.local.get('uninstall_token');
+      const byPassword = check(proof, s.password_hash);
+      const byToken = !byPassword && tok?.expires_at_ms > Date.now() && check(proof.trim(), tok.hash);
+      if (byToken) await chrome.storage.local.remove('uninstall_token');
+      else if (!byPassword) {
+        await logEvent({ kind: 'uninstall_refused' });
+        cloud.kick();
+        return { ok: false, why: 'That password or token is not right, or the token was used or has expired.' };
+      }
+    }
+    await logEvent({ kind: 'uninstall_started' });
+    await cloud.flush().catch(() => {});
+    chrome.management.uninstallSelf({ showConfirmDialog: false });
+    return { ok: true };
+  },
   async pairingCode() {
     try {
       return { ok: true, ...(await cloud.pairingCode()) };
@@ -448,4 +546,4 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
 });
 
 // cloud.js applies partner commands through these.
-cloud.init({ engine, version: VERSION, offscreenReset: () => offscreenSend({ t: 'reset' }) });
+cloud.init({ engine, version: VERSION, offscreenReset: () => offscreenSend({ t: 'reset' }), answer, waiting });

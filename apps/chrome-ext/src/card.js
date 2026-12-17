@@ -29,11 +29,33 @@ send({ t: 'card' }).then((r) => {
   quotes = r.quotes ?? [];
   $('quote').hidden = !showQuote(pick(), 'quote-text', 'quote-by');
   if (r.mode === 'parent') $('wrong').textContent = 'Ask a parent';
+  if (r.asked) showAsked(r.asked);
+});
+
+// S26: a parent's answer from their phone (an approval uncovers the page).
+function showAsked(state) {
+  $('wrong').textContent = state === 'denied' ? 'Kept blocked' : 'Request sent';
+  $('wrong').disabled = true;
+  $('pw').hidden = !info.hasPassword;
+  $('msg').textContent =
+    state === 'denied'
+      ? 'Your parent said no on their phone.'
+      : 'Your parent can say yes on their phone' + (info.hasPassword ? ', or type the password here.' : '.');
+}
+chrome.runtime.onMessage.addListener((m) => {
+  if (m?.t === 'answered' && m.tab === tab && !m.approved) showAsked('denied');
 });
 
 $('out').onclick = () => send({ t: 'getMeOut' });
 
 $('wrong').onclick = async () => {
+  if (info.mode === 'parent' && info.canAsk) {
+    const r = await send({ t: 'ask' });
+    if (r?.ok) return showAsked('sent');
+    $('msg').textContent = r?.why ?? 'The request did not go.';
+    $('pw').hidden = !info.hasPassword;
+    return;
+  }
   if (info.mode === 'parent') {
     $('pw').hidden = false;
     $('msg').textContent = 'A parent can type the password to unblock this page.';

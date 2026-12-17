@@ -164,6 +164,11 @@
   chrome.runtime.onMessage.addListener((m) => {
     if (m?.t === 'cover') cover(m.q);
     else if (m?.t === 'uncover') uncover();
+    // A partner's timed pass ran out: look again.
+    else if (m?.t === 'recheck') {
+      queueText(0);
+      changed(true);
+    }
   });
 
   // --------------------------------------------------------------- changes

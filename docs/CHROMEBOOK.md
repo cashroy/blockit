@@ -59,7 +59,13 @@ The same settings are the `ExtensionInstallForcelist`, `IncognitoModeAvailabilit
 
 ## What partners can and can't do on a Chromebook
 
-These work: pause, resume, change strictness, and add a site to the allow list. "Allow an app" has no meaning on a Chromebook. These are answered "not on Chromebook yet": resetting the password, the uninstall token, and approving or denying an unblock request.
+Every command is signed on the partner's phone and checked by the PC's own Rust code (signature, expiry, sequence, replay) before anything changes.
+
+- **Pause, resume, strictness, allow a site**: as on the PC. "Allow an app" has no meaning on a Chromebook.
+- **Reset password** (S26): the partner's temporary password becomes the password.
+- **Uninstall token** (S26): kept until it expires. "Remove block it." in the popup takes the password or the token (one use), tells the partners, then removes the extension. On a child's Chromebook the real lock is Family Link or the Admin console: an extension can't stop chrome://extensions on its own.
+- **Unblock requests** (S26, same shape as the PC after S25): in Parent mode with a partner paired, "Ask a parent" on the card sends a request (the app "Chrome", the site's host and the category, never the URL or page text). While it waits the Chromebook checks in every 30 s for up to 10 min. Approve lets off that page only, for the minutes chosen or until the page changes; deny makes the card say "Kept blocked". When the card goes (closed, moved on, let off with the password, browser restart), the request is withdrawn (`device_withdraw_unblocks`, from S25).
+- **"This is wrong" settings** (`set_wrong_policy`): not on Chromebook yet. The card has no wait or daily limit; Self mode lets the page off at once, Parent mode needs the password or a partner's approval.
 
 ## Accuracy and speed
 
