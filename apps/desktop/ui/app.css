@@ -157,7 +157,9 @@ h4 { margin: 6px 0 0; font-size: 15px; font-weight: 800; letter-spacing: .02em; 
 /* First-run setup + support screen: lots of white space, one heading. */
 .setup { height: 100%; overflow: auto; padding: 36px 56px 48px; display: flex; flex-direction: column; gap: 40px; }
 .setup-brand { font-size: 26px; }
-.setup-connect, .setup-step, .support { display: flex; flex-direction: column; gap: 22px; width: min(880px, 100%); margin: 0 auto; }
+.setup-connect, .setup-step, .support { display: flex; flex-direction: column; gap: 22px; width: min(880px, 100%); }
+.setup .lead { margin: 0; max-width: 60ch; }
+.choices.stacked { grid-template-columns: 1fr; }
 .setup-step { width: min(560px, 100%); }
 .setup-connect h1, .setup-step h1, .support h1 { font-size: 56px; }
 .setup-step p { margin: 0; }

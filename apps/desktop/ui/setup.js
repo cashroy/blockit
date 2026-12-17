@@ -189,7 +189,8 @@ function setupConnect() {
   })();
 
   return h("section", { class: "setup-connect" },
-    h("h1", {}, "Set up block it"),
+    h("h1", {}, "Who's looking out for you?"),
+    h("p", { class: "lead" }, "Setting up a child's PC? Sign in. Got a partner you trust? They scan the code with their phone. They'll see counts and alerts, never what was on your screen."),
     h("div", { class: "setup-split" }, form, qrBox),
     h("button", { class: "textlink small", type: "button", onclick: selfMode }, "Use on my own (Self mode)"));
 }
@@ -239,11 +240,15 @@ function setupMode() {
   const opt = (value, title, sub) => h("label", { class: "choice" },
     h("input", { type: "radio", name: "setup-mode", value, checked: setup.mode === value, onchange: () => { setup.mode = value; err.textContent = ""; } }),
     h("strong", {}, title), h("span", {}, sub));
+  const who = setup.partnerName || "your partner";
   return h("section", { class: "setup-step" },
+    setup.partnerName ? h("p", { class: "lead" }, `Paired with ${setup.partnerName}.`) : "",
     h("h1", {}, "Who is this PC for?"),
-    h("div", { class: "choices", role: "radiogroup", "aria-label": "Who it's for" },
-      opt("self", "Myself", "I'm protecting myself, with an optional partner."),
-      opt("parent", "My child", "Starts at Strict. The parent holds the password.")),
+    h("div", { class: "choices stacked", role: "radiogroup", "aria-label": "Who it's for" },
+      opt("self", "Myself", setup.how === "self"
+        ? "You hold the password. You can add a partner later from People."
+        : `You hold the password. If you forget it, ${who} can reset it from their phone.`),
+      opt("parent", "My child", "It starts at Strict and blocks private windows. The parent holds the password.")),
     err, h("div", {}, go));
 }
 
@@ -251,19 +256,26 @@ function setupMode() {
 
 function setupVerses() {
   const err = h("p", { class: "error", role: "alert" });
-  const pick = async (on) => {
+  // Nothing pre-chosen (owner): both options carry equal weight.
+  let on = null;
+  const go = h("button", { class: "btn primary", type: "button", onclick: async () => {
+    if (on === null) return (err.textContent = "Choose one.");
+    go.disabled = true;
     const r = await call({ type: "set_verses", on });
+    go.disabled = false;
     if (isErr(r)) return (err.textContent = r.message);
     showSetup("password");
-  };
+  } }, "Continue");
+  const opt = (value, title, sub) => h("label", { class: "choice" },
+    h("input", { type: "radio", name: "setup-verses", onchange: () => { on = value; err.textContent = ""; } }),
+    h("strong", {}, title), h("span", {}, sub));
   return h("section", { class: "setup-step" },
     h("h1", {}, "Show Bible verses?"),
-    h("p", { class: "muted" }, "Short verses from the World English Bible, shown on the block card and the “I'm struggling” screen next to the quotes. You can change this later without the password."),
-    err,
-    h("div", { class: "btn-row" },
-      // Equal weight: nothing is suggested (owner: nothing pre-chosen).
-      h("button", { class: "btn ghost", type: "button", onclick: () => pick(true) }, "Yes"),
-      h("button", { class: "btn ghost", type: "button", onclick: () => pick(false) }, "No")));
+    h("div", { class: "choices stacked", role: "radiogroup", "aria-label": "Bible verses" },
+      opt(true, "Yes, show verses", "Short verses from the World English Bible, on the block card and the “I'm struggling” screen, next to the quotes."),
+      opt(false, "No, just quotes", "The card shows quotes only.")),
+    h("p", { class: "hint" }, "You can change this later in Block card, without the password."),
+    err, h("div", {}, go));
 }
 
 // ---------- 4. password ----------
@@ -290,9 +302,11 @@ function setupPassword() {
     toast("Password set. block it. is protecting this PC.");
   } },
     h("h1", {}, "Set a password"),
-    h("p", { class: "muted" }, setup.mode === "parent"
-      ? "Needed to change settings, pause or uninstall. Keep it to yourself."
-      : "Needed to change settings, pause or uninstall. A partner can reset it from their phone if you forget it."),
+    h("p", { class: "lead" }, setup.mode === "parent"
+      ? "It's needed to change settings, pause or uninstall. Keep it to yourself."
+      : setup.partnerName
+        ? `It's needed to change settings, pause or uninstall. If you forget it, ${setup.partnerName} can reset it from their phone.`
+        : "It's needed to change settings, pause or uninstall. Without a partner, no one can reset it, so pick one you'll remember."),
     // Owner, 2026-12-02: signed in with Google, then thought the passkey was
     // the password. Say it plainly.
     h("p", { class: "hint" }, "This is separate from your Google or website sign-in: it only unlocks block it. on this PC."),
