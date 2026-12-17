@@ -96,6 +96,15 @@ export function timeAgo(ms) {
   return `${days} day${days === 1 ? '' : 's'} ago`;
 }
 
+// S25: the requests still worth answering, newest first: pending (not
+// answered, not withdrawn by the PC) and under a day old (a block screen
+// doesn't wait that long; an offline PC withdraws them when it's back).
+export const REQUEST_MAX_AGE_MS = 24 * 3600e3;
+export function openRequests(reqs, now = Date.now()) {
+  return reqs.filter((r) => r.status === 'pending' && now - new Date(r.created_at) < REQUEST_MAX_AGE_MS)
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+}
+
 // Is the device paused right now? From its latest paused/resumed events and
 // the pause commands it applied.
 export function pauseState(events) {

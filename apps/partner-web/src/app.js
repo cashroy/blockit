@@ -4,7 +4,7 @@ import * as api from './api.js';
 import { SITE } from './site.gen.js';
 import { h, brand, toast, field, busy, friendly, fmtDate, ask, askText, pillChoice, pinPad } from './ui.js';
 import { wording, STRICTNESS, KINDS, kindMode } from './wording.js';
-import { describe, pauseState, timeAgo } from './events.js';
+import { describe, openRequests, pauseState, timeAgo } from './events.js';
 import { formatRef, versePicker } from './verses.js';
 import { loadPack, searchPack } from './pack.js';
 import { signinGuard } from './guard.js';
@@ -649,14 +649,20 @@ function renderStatus(el, d, ev, w, versions) {
 // S23: one plain card per request, newest first: what and where, when,
 // how long, then Approve / Keep blocked.
 function renderRequests(el, reqs, w, refresh) {
-  const pending = reqs.filter((r) => r.status === 'pending')
-    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  const pending = openRequests(reqs);
   if (!pending.length) return el.replaceChildren();
   el.replaceChildren(section(w.requests, pending.map((r) => {
     const mins = pillChoice(MINUTES.map((m) => [m, minLabel(m)]), 30, 'How long');
     const decide = (approve) => (e) => busy(e.currentTarget, () => guarded(async () => {
-      const s = await api.act({ t: 'decide', id: r.id, approve, minutes: Number(mins.value) },
-        approve ? 'Approve request' : 'Keep blocked');
+      let s;
+      try {
+        s = await api.act({ t: 'decide', id: r.id, approve, minutes: Number(mins.value) },
+          approve ? 'Approve request' : 'Keep blocked');
+      } catch (err) {
+        // S25: closed meanwhile (withdrawn by the PC or answered): drop the card.
+        if (/withdrawn|already decided/i.test(err?.message ?? '')) refresh();
+        throw err;
+      }
       toast(s === 'queued' ? "Saved. It's sent when you're back online." : approve ? 'Approved.' : 'Kept blocked.');
       refresh();
     }));

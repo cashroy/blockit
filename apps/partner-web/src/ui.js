@@ -64,6 +64,10 @@ export function friendly(e) {
   if (/NotAllowedError|not allowed|cancel/i.test(e?.name ?? '') || /The operation either timed out or was not allowed/i.test(m)) {
     return 'Cancelled.';
   }
+  // S25: the PC withdrew the request (its block screen went), or another
+  // partner answered first.
+  if (/withdrawn/i.test(m)) return 'That request is closed: the block screen it came from is gone.';
+  if (/already decided/i.test(m)) return 'That request was already answered.';
   if (/failed to fetch|network/i.test(m)) return "You're offline. Try again when you have signal.";
   return m;
 }
