@@ -222,23 +222,20 @@ impl Ctx {
         // An answer to an unblock request goes to the agent that asked.
         let mut to_one: Option<(u32, ServiceToAgent)> = None;
         if let Action::ApproveUnblock { request_id, .. } | Action::DenyUnblock { request_id } = &a {
-            let asked = self
-                .cloud
-                .asked
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .remove(request_id);
-            let Some((uid, id)) = asked else {
+            // S25: only while its card still waits (not let off, closed or
+            // gone from its page); the server withdraws the others.
+            let Some(asked) = self.cloud.take_asked(request_id) else {
                 self.remote_rejected(seq, kind, nonce);
                 return Err("that request isn't waiting on this device any more".into());
             };
+            let (uid, id) = (asked.session, asked.id);
             to_one = Some((
                 uid,
                 match &a {
                     Action::ApproveUnblock { minutes, .. } => ServiceToAgent::TemporaryAllow {
                         id,
-                        app: String::new(),
-                        domain: None,
+                        app: asked.app,
+                        domain: asked.domain,
                         until_ms: unix_ms() + i64::from(*minutes) * 60_000,
                     },
                     _ => ServiceToAgent::AskState {
