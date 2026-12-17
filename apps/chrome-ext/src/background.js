@@ -301,8 +301,12 @@ chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === 'update') checkUpdate().catch(() => {});
 });
 
+/** Chrome adds update_url to a copy from the Web Store, which updates itself. */
+const FROM_STORE = 'update_url' in chrome.runtime.getManifest();
+
 /** The newer release found, if it is still newer than this build. */
 async function pendingUpdate() {
+  if (FROM_STORE) return null;
   const { update } = await chrome.storage.local.get('update');
   const l = update?.latest;
   return l && isNewer(l.version, VERSION) ? l : null;
@@ -316,6 +320,7 @@ async function showUpdateBadge() {
 }
 
 async function checkUpdate() {
+  if (FROM_STORE) return showUpdateBadge();
   const { update } = await chrome.storage.local.get('update');
   const now = Date.now();
   if (update?.checked && now >= update.checked && now - update.checked < CHECK_EVERY_MS) return showUpdateBadge();
