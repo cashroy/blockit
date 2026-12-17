@@ -573,6 +573,50 @@ scenario('unblock requests: device asks, its partners decide, a command is queue
   assert.equal((await s.rows('select * from public.commands')).length, 1);
 });
 
+scenario('S25 unblock requests: the device withdraws the ones whose card went', async (s) => {
+  const a = await s.device('A');
+  const b = await s.device('B');
+  const p = await s.partner();
+  await s.pair(a, p);
+  await s.pair(b, p);
+
+  await s.as(b);
+  const { id: other } = await s.one("insert into public.unblock_requests (device_id, app_name) values ($1, 'chrome.exe') returning id", [b.deviceId]);
+  await s.as(a);
+  const ins = "insert into public.unblock_requests (device_id, app_name, domain) values ($1, 'chrome.exe', $2) returning id";
+  const { id: gone } = await s.one(ins, [a.deviceId, 'tube.example']);
+  const { id: waits } = await s.one(ins, [a.deviceId, 'video.example']);
+  await s.fails("update public.unblock_requests set status = 'withdrawn'", [], /permission denied/);
+
+  // Only the device itself; never a partner or anon.
+  await s.as(p);
+  await s.fails('select public.device_withdraw_unblocks($1)', [[]], /devices only/);
+  await s.as(null);
+  await s.fails('select public.device_withdraw_unblocks($1)', [[]], /permission denied/);
+
+  await s.as(a);
+  assert.equal((await s.one('select public.device_withdraw_unblocks($1) n', [[waits]])).n, 1);
+  assert.equal((await s.one('select public.device_withdraw_unblocks($1) n', [[waits]])).n, 0, 'idempotent');
+  const st = Object.fromEntries((await s.rows('select id, status from public.unblock_requests')).map((r) => [r.id, r.status]));
+  assert.deepEqual(st, { [gone]: 'withdrawn', [waits]: 'pending' });
+
+  // The partner can't approve a withdrawn one; the waiting one still works.
+  await s.ready(p);
+  const exp = Date.now() + 600e3;
+  await s.fails(DECIDE, [gone, true, 30, exp, SIG], /withdrawn/);
+  await s.rows(DECIDE, [waits, true, 30, exp, SIG]);
+  assert.equal((await s.rows("select * from public.commands where kind = 'approve_unblock'")).length, 1);
+
+  // A decided request isn't withdrawn later (null keep: withdraw all pending).
+  await s.as(a);
+  assert.equal((await s.one('select public.device_withdraw_unblocks(null) n')).n, 0);
+  assert.equal((await s.one('select status from public.unblock_requests where id = $1', [waits])).status, 'approved');
+  // The other device's request is untouched.
+  await s.as(b);
+  assert.equal((await s.one('select status from public.unblock_requests where id = $1', [other])).status, 'pending');
+  assert.equal((await s.one('select public.device_withdraw_unblocks($1) n', [[]])).n, 1);
+});
+
 scenario('every public table has RLS on, and anon has no grants (but S16d submit_improve)', async (s) => {
   await s.as('postgres');
   const noRls = await s.rows(`select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
