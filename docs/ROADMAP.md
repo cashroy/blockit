@@ -42,6 +42,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - ☑ **S19b Mac fixes** (2026-12-17, branch `mac-fixes`, on a real Mac): card draws, OCR under budget, pixel scanning + Mac game mode, .pkg with models installed and branded, Screen Recording kept across restarts and updates, menu bar icon, word blur, card stacked under other apps. Notes: HISTORY.
 - ☑ **S19c Mac follow-ups** (2026-12-17, branch `mac-fixes`): agent memory peak 77 → 41 MB (MallocSpaceEfficient), card re-placed on app activation, uninstall tested and fixed. Notes: HISTORY.
 - ☑ **S19d Mac settings** (2026-12-17, branch `mac-fixes`): menu bar Settings… (password, allow removal, stats), Accessibility how-to, fixed uninstall re-run clean. Notes: HISTORY.
+- ☑ **S24 Mac app** (2026-12-17, branch `claude/mac-app-08c365` on top of `mac-fixes`): the Tauri app on macOS in the .pkg (socket, permissions step, Mac wording, menu bar "Open block it."), pairing/check-in/commands on the Mac daemon, .pkg updates. Built on CI only. Notes: HISTORY.
 
 ## Still open from S0–S20 (read this; details in HISTORY)
 - **Site wording (S22):** owner should check the new copy (the signed "cashroy." notes, the "Sam's PC" sample). It says "content blocker", never "porn blocker" (owner decision 2026-12-16).
@@ -71,13 +72,21 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - Screen Recording grants now survive restarts and updates (fixed designated requirement, see HISTORY). **Installs from before that fix** must remove the block it. entries (–) under Screen Recording and Accessibility once and add them again (+): switching the old entry on keeps the old requirement. Notarisation still needs a paid Developer ID (≈$99 USD/yr, **flagged, not bought**).
 - **block it. is not installed on the test Mac** (uninstalled clean in S19d). The settings window and Accessibility panel are tested from dev builds only: rebuild the pkg from `mac-fixes`, install, set a password in Settings…, check Pause asks for it and the uninstall needs Allow removal. No partner reset on the Mac yet (a forgotten password means no Pause and no uninstall).
 - **Memory (S19c):** the agent runs with `MallocSpaceEfficient=1` (it re-execs itself; the plist sets it too); installed 35 MB footprint, peak 41 MB in 3 min. A peak during a real block (detector load) on the installed build not seen yet; watch `footprint -p` and `measure.sh` after model changes.
-- Mac Settings… covers password, allow removal and stats only; remote/partner features answer "not on Mac yet". Hosts/DNS protection is not on the Mac.
+- Hosts/DNS protection is not on the Mac (the app's Blocking page still shows those switches; the daemon answers "This isn't on Mac yet."). Dev-mode frames are not on the Mac either.
 - Card: re-placed as soon as any app activates (S19c). Owner to check by eye that the blocked app no longer flashes when switching back.
 - Snapchat false flag seen once (picture classifier); collect more examples (counts only) before tuning.
 - Local `build-pkg.sh` builds are arm64 only; CI packs universal binaries and the Installer allows the CPUs the binaries contain. Intel Macs never tested.
 - Game mode on the Mac: Games-category apps and Minecraft launchers (path list in `mac/watcher.rs`); fullscreen games often sit at window layer 25, which `context::is_app_window` accepts. Other launchers (Steam games without the category) fall back to the "pixels never block a fullscreen game alone" guard.
 - Mac test pre-release https://github.com/cashroy/blockit/releases/tag/v0.2.0-mac-test is out of date: replace it with a `vX.Y.Z-mac` release built from `mac-fixes` once the lead merges.
 - `cargo fmt --all` reformats ~20 files that were never fmt-clean (Windows files included); format only the files you edit (`rustfmt --edition 2024 <file>`).
+
+**After S24 (Mac app; branch `claude/mac-app-08c365`, not merged)**
+- **Merge order:** `mac-fixes` first, then this branch (it already contains `mac-fixes` up to S19d). S25 may touch `win/cloud.rs`, which the Mac daemon now shares (`#[path]`): on a conflict keep both sides' changes; the only S24 edits there are the cfg'd imports, `PLATFORM`, `random_seed` and `wait_for_work`.
+- **Nothing ran on a real Mac yet:** steps for the owner's Claude on the Mac are in `tools/mac/MAC-APP-TEST.md` (install, setup + permissions, menu bar, pairing as a "Mac" on the dashboard, uninstall from the app, idle numbers; text-only report).
+- The menu bar's Pause, I'm struggling and Settings… are still the agent's own (S19d); the app is opened by "Open block it.". No Quit item on purpose (launchd restarts the agent). The Settings… panel and the app both set the password: consider dropping the panel once the app is tested.
+- Mac update: the app downloads `blockit-X.Y.Z.pkg` from the newest `vX.Y.Z-mac` release (not a pre-release), checks its SHA-256 and opens it in Installer (no silent install). First real run needs two `-mac` releases. Release asset name must be `blockit-X.Y.Z.pkg`.
+- Not verified: the app's idle memory on a real Mac (CI step "app idle memory" logs it, WKWebView helpers counted separately), WebKit rendering of the pages (only Edge/WebView2 checked), Retina icon, the Installer reopening the app after an update.
+- `mac-fixes` leaves two unused-code warnings in the Windows agent build (`GOT_OUT_FOR`, `press_out` in `agent.rs`); `apps/chrome-ext/wasm/Cargo.lock` misses objc2 entries (a local `node build.mjs` adds them): both from before S24.
 
 **After S20 (Chromebook)**
 - **Chrome Web Store: one-time $5 USD developer fee, flagged, not paid.** Until it is listed: unpacked zip, manual updates, and Family Link can't lock it (force-install needs the store or a self-hosted .crx through the Admin console). Details: `docs/CHROMEBOOK.md`.
@@ -203,6 +212,7 @@ All done (S16–S17b, see Done above).
 - S19b done (see Done above).
 - S19c done (see Done above).
 - S19d done (see Done above).
+- S24 done (see Done above).
 
 ## Phase 6 — Chromebook
 **Owner goal (2026-12-13):** "Can we also pencil in for chromebooks too?"
