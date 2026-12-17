@@ -117,6 +117,7 @@ pub fn status(conn: &UiConn, st: &UiState<'_>) -> Status {
         paired: st.config.remote.enabled && !st.config.remote.partners.is_empty(),
         agents_connected: st.agents_connected,
         pause_phone_only: st.config.protection.phone_pause_only,
+        permissions: None,
     }
 }
 

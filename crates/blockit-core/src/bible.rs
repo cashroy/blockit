@@ -108,6 +108,16 @@ pub fn default_path() -> Option<PathBuf> {
     if next.is_file() {
         return Some(next);
     }
+    // macOS app bundle (S24): `Contents/MacOS/blockit` → `Contents/Resources`.
+    if cfg!(target_os = "macos")
+        && let Some(res) = exe
+            .parent()
+            .and_then(Path::parent)
+            .map(|c| c.join("Resources").join(PACK_FILE))
+        && res.is_file()
+    {
+        return Some(res);
+    }
     let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/bible/web.pack");
     dev.is_file().then_some(dev)
 }

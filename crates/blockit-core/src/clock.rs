@@ -25,12 +25,24 @@ unsafe extern "C" {
 }
 
 fn now() -> Option<Tm> {
-    // SAFETY: plain libc calls with out-pointers to locals; `Tm` is plain
+    // SAFETY: plain libc call.
+    at(unsafe { time(std::ptr::null_mut()) })
+}
+
+fn at(t: i64) -> Option<Tm> {
+    // SAFETY: plain libc call with out-pointers to locals; `Tm` is plain
     // data (a null zone pointer is a valid zeroed value).
     unsafe {
-        let t = time(std::ptr::null_mut());
         let mut tm: Tm = std::mem::zeroed();
         (!localtime_r(&t, &mut tm).is_null()).then_some(tm)
+    }
+}
+
+/// Local "HH:MM" for a Unix time in ms (the Mac menu bar's "Paused until").
+pub fn local_hhmm(unix_ms: i64) -> String {
+    match at(unix_ms.div_euclid(1000)) {
+        Some(tm) => format!("{:02}:{:02}", tm.hour, tm.min),
+        None => "--:--".into(),
     }
 }
 
@@ -54,11 +66,9 @@ pub fn local_clock() -> (Weekday, u16) {
 /// Today as days since 1970-01-01 in local time ([`crate::stats`]).
 pub fn local_day() -> i32 {
     match now() {
-        Some(tm) => crate::stats::days_from_civil(
-            tm.year + 1900,
-            (tm.mon + 1) as u32,
-            tm.mday as u32,
-        ),
+        Some(tm) => {
+            crate::stats::days_from_civil(tm.year + 1900, (tm.mon + 1) as u32, tm.mday as u32)
+        }
         None => 0,
     }
 }

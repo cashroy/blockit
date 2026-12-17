@@ -141,6 +141,17 @@ pub enum AgentToService {
     /// S16d "Help improve block it.": numbers only. Sent on only while
     /// sharing is on.
     Improve(crate::dev::ImproveSample),
+    /// S24, macOS: whether this user has allowed the agent Screen Recording
+    /// and Accessibility (sent on connect and when either changes), so the
+    /// app's setup can say what's left.
+    Permissions(Permissions),
+}
+
+/// S24, macOS: the agent's two permissions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Permissions {
+    pub screen: bool,
+    pub accessibility: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -439,6 +450,10 @@ pub struct Status {
     /// S17c: Parent mode, Pause only from the parent's phone.
     #[serde(default)]
     pub pause_phone_only: bool,
+    /// S24, macOS: the agent's permissions for the user at the screen
+    /// (`None` on Windows or before the agent said).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<Permissions>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

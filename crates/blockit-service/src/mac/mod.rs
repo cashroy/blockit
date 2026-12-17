@@ -6,9 +6,12 @@
 //! unlike Windows the service doesn't supervise them; it only checks that
 //! a connecting agent is the installed binary.
 //!
-//! Not on macOS yet (see ROADMAP "Still open"): cloud sync and partners,
-//! hosts/DNS protection, dev frames, the Storage page.
+//! Online features (S24) run the Windows cloud worker's own file
+//! ([`cloud`]). Not on macOS yet (see ROADMAP "Still open"): hosts/DNS
+//! protection, dev frames, the Storage page.
 
+#[path = "../win/cloud.rs"]
+pub mod cloud;
 pub mod run;
 pub mod store;
 
@@ -51,6 +54,38 @@ const SIGTERM: std::ffi::c_int = 15;
 
 pub fn stopping() -> bool {
     STOP.load(Ordering::Relaxed)
+}
+
+/// A manual-reset flag a thread can sleep on (the Windows event's job).
+#[derive(Debug, Default)]
+pub struct Signal {
+    on: std::sync::Mutex<bool>,
+    cv: std::sync::Condvar,
+}
+
+impl Signal {
+    fn guard(&self) -> std::sync::MutexGuard<'_, bool> {
+        self.on.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn set(&self) {
+        *self.guard() = true;
+        self.cv.notify_all();
+    }
+
+    pub fn reset(&self) {
+        *self.guard() = false;
+    }
+
+    pub fn is_set(&self) -> bool {
+        *self.guard()
+    }
+
+    /// Until set or `d` passes.
+    pub fn wait(&self, d: std::time::Duration) {
+        let g = self.guard();
+        let _ = self.cv.wait_timeout_while(g, d, |on| !*on);
+    }
 }
 
 /// Run until SIGTERM (launchd stop) or Ctrl+C. `console`: data in the temp

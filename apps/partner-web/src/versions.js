@@ -25,8 +25,8 @@ export function isNewer(candidate, current) {
 /**
  * Newest release per device platform (the `devices.platform` values) from
  * GitHub's releases list. Windows: plain `vX.Y.Z` full releases. Chromebook:
- * `vX.Y.Z-chromebook` (may be marked pre-release). Mac: none yet (its test
- * packs don't count); the key is there for when it ships.
+ * `vX.Y.Z-chromebook` (may be marked pre-release). Mac: `vX.Y.Z-mac` full
+ * releases (S24; its test packs don't count).
  */
 export function newestByPlatform(releases) {
   const out = { windows: null, chromeos: null, macos: null };
@@ -48,7 +48,7 @@ export function newestByPlatform(releases) {
 const STEPS = {
   windows: () => "Open block it. on the PC: its home page shows the update. Press Update (older versions: follow the steps there). It asks for the block it. password.",
   chromeos: (v) => `On the Chromebook, download blockit-chromebook-${v}.zip from the release page, unzip it over the same folder and press the reload arrow on chrome://extensions. Settings and partners stay.`,
-  macos: () => 'Install the new version from the release page on the Mac.',
+  macos: () => "Open block it. on the Mac: its home page shows the update. Press Update, type the block it. password, then finish in the macOS Installer that opens.",
 };
 
 /**

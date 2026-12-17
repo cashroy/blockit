@@ -23,21 +23,29 @@
 //!
 //! Idle cost: one wait per 25 s while the socket is up (its heartbeat), a
 //! check-in every 5 min; nothing at all while online features are off.
+//!
+//! S24: the macOS daemon runs this same file (`mac::cloud`); the few
+//! OS-specific lines are `cfg`-gated below.
 
 use crate::cloud::{self as logic, Creds, load_creds, save_creds};
 use crate::slog;
 use crate::state::{Record, unix_ms};
-use crate::win::run::Ctx;
+use super::run::Ctx;
 use blockit_cloud::client::{Checkin, Client, Pending, Project};
 use blockit_cloud::command::{Decision, decide};
 use blockit_cloud::http::{NetError, WebSocket, WsConnect};
 use blockit_cloud::keys::{DeviceKey, b64_decode, b64_encode};
 use blockit_cloud::realtime::{self, Incoming};
 use blockit_cloud::report::fold_blocks;
-use blockit_cloud::winhttp::WinHttp;
+#[cfg(target_os = "macos")]
+use blockit_cloud::machttp::MacHttp as OsHttp;
+#[cfg(windows)]
+use blockit_cloud::winhttp::WinHttp as OsHttp;
 use blockit_core::config::{Partner, PartnerRole};
-use blockit_core::dpapi::Dpapi;
+#[cfg(windows)]
+use blockit_core::dpapi::Dpapi as Sealer;
 use blockit_core::ipc::{RemoteView, ServiceToUi, UiErrorCode, UiToService};
+#[cfg(windows)]
 use blockit_core::pipe::{Waited, wait_any};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -47,6 +55,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 use zeroize::Zeroizing;
+
+#[cfg(target_os = "macos")]
+use super::store::RootDir as Sealer;
+#[cfg(target_os = "macos")]
+const PLATFORM: &str = "macos";
+#[cfg(windows)]
+const PLATFORM: &str = "windows";
 
 /// Poll this often while Realtime isn't live.
 const POLL_FALLBACK: Duration = Duration::from_secs(60);
@@ -231,12 +246,36 @@ fn net_err(e: &NetError) -> ServiceToUi {
 }
 
 /// 32 bytes from the OS CSPRNG.
+#[cfg(windows)]
 fn random_seed() -> Option<Zeroizing<[u8; 32]>> {
     use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
     let mut seed = Zeroizing::new([0u8; 32]);
     // SAFETY: writes exactly the slice we pass.
     let st = unsafe { BCryptGenRandom(None, &mut seed[..], BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
     st.is_ok().then_some(seed)
+}
+
+/// 32 bytes from the OS CSPRNG.
+#[cfg(target_os = "macos")]
+fn random_seed() -> Option<Zeroizing<[u8; 32]>> {
+    use std::io::Read;
+    let mut seed = Zeroizing::new([0u8; 32]);
+    let mut f = std::fs::File::open("/dev/urandom").ok()?;
+    f.read_exact(&mut seed[..]).ok()?;
+    Some(seed)
+}
+
+/// Sleep until there's work, the stop signal, or `wait_ms` passes. `false`:
+/// waiting failed (back off a little).
+#[cfg(windows)]
+fn wait_for_work(ctx: &Ctx, wait_ms: u32) -> bool {
+    wait_any(&[ctx.cloud_stop.raw(), ctx.cloud_wake.raw()], wait_ms) != Waited::Failed
+}
+
+#[cfg(target_os = "macos")]
+fn wait_for_work(ctx: &Ctx, wait_ms: u32) -> bool {
+    ctx.cloud_wake.wait(Duration::from_millis(u64::from(wait_ms)));
+    true
 }
 
 /// The Realtime connection, shared with its reader thread.
@@ -278,7 +317,7 @@ struct Worker {
     /// S16d: last "Help improve" send.
     last_improve: Option<Instant>,
     ctx: Arc<Ctx>,
-    http: Arc<WinHttp>,
+    http: Arc<OsHttp>,
     project: Project,
     creds: Creds,
     /// Access token and when to refresh it.
@@ -309,7 +348,7 @@ pub fn run(ctx: Arc<Ctx>) {
     let Some(rx) = lock(&ctx.cloud.rx).take() else {
         return;
     };
-    let http = match WinHttp::new() {
+    let http = match OsHttp::new() {
         Ok(h) => Arc::new(h),
         Err(e) => {
             slog!("online features unavailable: {e}");
@@ -317,7 +356,7 @@ pub fn run(ctx: Arc<Ctx>) {
         }
     };
     let now = Instant::now();
-    let creds = load_creds(&ctx.data, &Dpapi).unwrap_or_default();
+    let creds = load_creds(&ctx.data, &Sealer).unwrap_or_default();
     let mut w = Worker {
         ctx: ctx.clone(),
         http,
@@ -343,11 +382,11 @@ pub fn run(ctx: Arc<Ctx>) {
     };
     loop {
         let wait = w.next_wait();
-        let r = wait_any(&[ctx.cloud_stop.raw(), ctx.cloud_wake.raw()], wait);
+        let ok = wait_for_work(&ctx, wait);
         if ctx.cloud_stop.is_set() {
             break;
         }
-        if r == Waited::Failed {
+        if !ok {
             std::thread::sleep(Duration::from_secs(5));
         }
         ctx.cloud_wake.reset();
@@ -497,7 +536,7 @@ impl Worker {
     }
 
     fn save(&self) {
-        if let Err(e) = save_creds(&self.ctx.data, &Dpapi, &self.creds) {
+        if let Err(e) = save_creds(&self.ctx.data, &Sealer, &self.creds) {
             slog!("cloud.dat: {e}");
         }
     }
@@ -1123,7 +1162,7 @@ impl Worker {
                 "register_device",
                 json!({
                     "p_name": name,
-                    "p_platform": "windows",
+                    "p_platform": PLATFORM,
                     "p_mode": mode,
                     "p_public_key": key.public_b64(),
                     "p_app_version": blockit_core::VERSION,
@@ -1163,7 +1202,7 @@ impl Worker {
         if !self.online() {
             return;
         }
-        if let Ok(h) = WinHttp::with_timeout(3000) {
+        if let Ok(h) = OsHttp::with_timeout(3000) {
             self.http = Arc::new(h);
         }
         match self.upload() {

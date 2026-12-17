@@ -8,6 +8,7 @@
 // 3. "Show Bible verses?" (Yes / No, nothing pre-chosen; changeable later
 //    without the password).
 // 4. The block it. password.
+// 5. macOS only (S24): Screen Recording and Accessibility for the checker.
 // Before a password exists the service lets the app set these up.
 "use strict";
 
@@ -33,7 +34,7 @@ function showSetup(step) {
   $("support").hidden = true;
   const root = $("setup");
   root.hidden = false;
-  const view = { connect: setupConnect, mode: setupMode, verses: setupVerses, password: setupPassword }[setup.step]();
+  const view = { connect: setupConnect, mode: setupMode, verses: setupVerses, password: setupPassword, permissions: setupPermissions }[setup.step]();
   root.replaceChildren(
     h("div", { class: "brand setup-brand" }, "block it", h("span", { class: "dot" }, ".")),
     view);
@@ -168,7 +169,7 @@ function setupConnect() {
   (async () => {
     let v = await loadRemote();
     if (v && !v.enabled) {
-      let name = "Windows PC";
+      let name = MAC ? "Mac" : "Windows PC";
       try { name = await invoke("computer_name"); } catch { /* default */ }
       const r = await call({ type: "enable_remote", device_name: name });
       if (isErr(r)) {
@@ -297,6 +298,7 @@ function setupPassword() {
       if (r.code === "password_already_set") return start();
       return (err.textContent = r.message);
     }
+    if (permissionsMissing()) return showSetup("permissions");
     $("setup").hidden = true;
     await openApp();
     toast("Password set. block it. is protecting this PC.");
@@ -315,4 +317,67 @@ function setupPassword() {
     err,
     h("div", {}, h("button", { class: "btn primary", type: "submit" }, "Set password")));
   return form;
+}
+
+// ---------- 5. macOS: two permissions (S24) ----------
+// The screen checker (blockit-agent) needs Screen Recording to see the
+// screen and Accessibility to read the browser's address and place its
+// cards. Only the user can allow them, in System Settings; the agent tells
+// the service, so these rows tick themselves.
+
+/** True on a Mac whose screen checker is still missing a permission. */
+function permissionsMissing() {
+  const p = status && status.permissions;
+  return !!(MAC && p && !(p.screen && p.accessibility));
+}
+
+const PERMISSIONS = [
+  ["screen", "Screen Recording", "So it can check what's on screen. Nothing is saved or sent."],
+  ["accessibility", "Accessibility", "So it can read the address in your browser and put its cards over the right window."],
+];
+
+/** The two rows with their buttons; refreshes itself every 2 s while shown. */
+function permissionsPanel(onAll) {
+  const rows = h("div", { class: "perm-rows" });
+  const paint = () => {
+    const p = (status && status.permissions) || {};
+    rows.replaceChildren(...PERMISSIONS.map(([key, name, why]) => h("div", { class: "perm-row" },
+      h("div", {}, h("b", {}, name), h("p", { class: "muted" }, why)),
+      p[key]
+        ? h("span", { class: "perm-ok" }, "Allowed")
+        : h("button", { class: "btn ghost", type: "button", onclick: () => openPermission(key) }, "Open settings"))));
+  };
+  paint();
+  const t = setInterval(async () => {
+    if (!rows.isConnected) return clearInterval(t);
+    const r = await call({ type: "get_status" });
+    if (isErr(r)) return;
+    status = strip(r);
+    paint();
+    if (!permissionsMissing() && onAll) { clearInterval(t); onAll(); }
+  }, 2000);
+  return h("div", { class: "perm" },
+    rows,
+    h("p", { class: "hint" }, "In System Settings › Privacy & Security, open the page, turn on blockit-agent (add it with + if it isn't listed: it's in /Library/Application Support/blockit/bin) and come back. If macOS asks, let it quit and reopen."));
+}
+
+async function openPermission(which) {
+  try { await window.__TAURI__.core.invoke("open_permission", { which }); }
+  catch (e) { toast(String(e), true); }
+}
+
+function setupPermissions() {
+  const done = async () => {
+    setupClearTimers();
+    $("setup").hidden = true;
+    await openApp();
+    toast(permissionsMissing()
+      ? "Password set. Allow the two permissions to finish: Home shows what's left."
+      : "Password set. block it. is protecting this Mac.");
+  };
+  return h("div", { class: "setup-step" },
+    h("h1", {}, "Two permissions"),
+    h("p", { class: "lead" }, "macOS asks you to allow block it.'s screen checker yourself. It checks the screen on this Mac only."),
+    permissionsPanel(done),
+    h("div", {}, h("button", { class: "textlink", type: "button", onclick: done }, "Later")));
 }

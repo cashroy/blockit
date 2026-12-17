@@ -269,3 +269,12 @@ h4 { margin: 6px 0 0; font-size: 15px; font-weight: 800; letter-spacing: .02em; 
 .bc-btn { display: flex; align-items: center; justify-content: center; height: 56px; border-radius: 28px; box-shadow: inset 0 0 0 2px var(--ink); font-size: 17px; font-weight: 800; letter-spacing: -0.01em; }
 .bc-btn.primary { background: var(--red); color: var(--paper); box-shadow: none; }
 .bc .bc-hint { margin-top: 16px; font-size: 14px; font-weight: 500; line-height: 1.3; color: var(--soft); }
+
+/* S24: macOS Screen Recording / Accessibility rows (setup and Home) */
+.perm { display: flex; flex-direction: column; gap: 14px; }
+.perm-rows { display: flex; flex-direction: column; gap: 12px; }
+.perm-row { display: flex; gap: 16px; align-items: center; justify-content: space-between; }
+.perm-row p { margin: 2px 0 0; }
+.perm-ok { flex: none; font-weight: 700; color: var(--ink); }
+.perm-ok::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--red); margin-right: 8px; vertical-align: middle; }
+.perm .hint { margin: 0; }

@@ -11,7 +11,6 @@
 
 use blockit_cloud::client::{Client, Tokens};
 use blockit_cloud::http::NetError;
-use blockit_cloud::winhttp::WinHttp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
@@ -19,6 +18,8 @@ use std::net::TcpListener;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
+
+use crate::os::{self, Net};
 
 /// How long the Google sign-in may take in the browser.
 const GOOGLE_TIMEOUT: Duration = Duration::from_secs(300);
@@ -136,8 +137,8 @@ pub fn account_pair_cancel() {
     }
 }
 
-fn http() -> Result<WinHttp, String> {
-    WinHttp::new().map_err(|e| format!("Couldn't start a connection: {e}"))
+fn http() -> Result<Net, String> {
+    os::http()
 }
 
 /// Sign in with email + password and pair this PC to that account.
@@ -169,24 +170,8 @@ pub fn account_sign_up(email: String, password: String) -> Result<(), String> {
         .map_err(|e| words(&e))
 }
 
-fn random_bytes<const N: usize>() -> Result<Zeroizing<[u8; N]>, String> {
-    use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
-    let mut b = Zeroizing::new([0u8; N]);
-    // SAFETY: writes exactly the slice we pass.
-    unsafe { BCryptGenRandom(None, &mut b[..], BCRYPT_USE_SYSTEM_PREFERRED_RNG) }
-        .ok()
-        .map_err(|e| e.to_string())?;
-    Ok(b)
-}
-
 fn sha256(data: &[u8]) -> Result<[u8; 32], String> {
-    use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
-    let mut out = [0u8; 32];
-    // SAFETY: pseudo-handle algorithm, no secret, output sized for SHA-256.
-    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut out) }
-        .ok()
-        .map_err(|e| e.to_string())?;
-    Ok(out)
+    blockit_cloud::update::sha256(data)
 }
 
 /// Base64url without padding (RFC 7636).
@@ -198,20 +183,11 @@ pub fn b64url(data: &[u8]) -> String {
 }
 
 fn open_browser(url: &str) -> Result<(), String> {
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    use windows::core::HSTRING;
     // Only our own Supabase sign-in page is ever opened here.
-    if !url.starts_with(blockit_cloud::PROJECT_URL) {
+    if !url.starts_with(blockit_cloud::PROJECT_URL) || url.contains(['"', ' ', '\\']) {
         return Err("unexpected address".into());
     }
-    let (verb, file) = (HSTRING::from("open"), HSTRING::from(url));
-    // SAFETY: valid strings that outlive the call.
-    let r = unsafe { ShellExecuteW(None, &verb, &file, None, None, SW_SHOWNORMAL) };
-    if (r.0 as isize) <= 32 {
-        return Err("Couldn't open the web browser.".into());
-    }
-    Ok(())
+    os::open_url(url)
 }
 
 /// Value of `key` in a query string (percent-decoded).
@@ -248,13 +224,13 @@ const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>block it.</ti
 <body style=\"font-family:'LT Superior','Segoe UI',system-ui,sans-serif;color:#0b0b0b;\
 display:grid;place-items:center;min-height:90vh;margin:0\"><div style=\"text-align:center\">\
 <h1 style=\"font-weight:900;letter-spacing:-.03em\">You're signed in<span style=\"color:#e10600\">.</span></h1>\
-<p style=\"opacity:.64\">Go back to block it. on your PC. You can close this tab.</p></div>";
+<p style=\"opacity:.64\">Go back to block it. on your computer. You can close this tab.</p></div>";
 
 const FAIL_PAGE: &str = "<!doctype html><meta charset=utf-8><title>block it.</title>\
 <body style=\"font-family:'LT Superior','Segoe UI',system-ui,sans-serif;color:#0b0b0b;\
 display:grid;place-items:center;min-height:90vh;margin:0\"><div style=\"text-align:center\">\
 <h1 style=\"font-weight:900;letter-spacing:-.03em\">That didn't work<span style=\"color:#e10600\">.</span></h1>\
-<p style=\"opacity:.64\">Go back to block it. on your PC and try again.</p></div>";
+<p style=\"opacity:.64\">Go back to block it. on your computer and try again.</p></div>";
 
 /// Wait for the browser to come back to `/callback`; returns its query.
 fn wait_for_callback(l: &TcpListener, deadline: Instant) -> Result<String, String> {
@@ -306,7 +282,7 @@ fn wait_for_callback(l: &TcpListener, deadline: Instant) -> Result<String, Strin
 pub fn google_pair(code: String) -> Result<PairOutcome, String> {
     let l = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
     let port = l.local_addr().map_err(|e| e.to_string())?.port();
-    let verifier = b64url(&random_bytes::<32>()?[..]);
+    let verifier = b64url(&os::random_bytes::<32>()?[..]);
     let challenge = b64url(&sha256(verifier.as_bytes())?);
     let redirect = format!("http://127.0.0.1:{port}/callback");
     let url = format!(
@@ -329,13 +305,12 @@ pub fn google_pair(code: String) -> Result<PairOutcome, String> {
     pair_or_ask(&c, t, &code)
 }
 
-/// This PC's name (the default name partners see).
+/// This computer's name (the default name partners see).
 #[tauri::command]
 pub fn computer_name() -> String {
-    std::env::var("COMPUTERNAME")
-        .ok()
+    os::computer_name()
         .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| "Windows PC".into())
+        .unwrap_or_else(|| os::COMPUTER.into())
         .chars()
         .take(64)
         .collect()

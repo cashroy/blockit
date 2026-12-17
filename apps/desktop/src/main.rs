@@ -8,27 +8,35 @@
 //! process (`blockit-tray.exe`, S17), which opening the app starts if it
 //! isn't running. Everything it shows or changes goes through the
 //! service ([`link`]); the app itself stores nothing.
+//!
+//! macOS (S24): the same window and pages over the service's Unix socket.
+//! The menu bar icon is the agent's (it opens this app); the first-run
+//! setup also asks for Screen Recording and Accessibility.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod account;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod content;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod link;
-#[cfg(windows)]
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(any(windows, target_os = "macos"))]
+mod os;
+#[cfg(any(windows, target_os = "macos"))]
 mod storage;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod update;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use blockit_core::ipc::{ServiceToUi, UiErrorCode, UiToService};
 
 /// The UI's one command: a [`UiToService`] request as JSON in, the
 /// service's [`ServiceToUi`] answer as JSON out. Runs off the main thread
 /// (`async`): an unlock spends ~50 ms hashing in the service.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[tauri::command(async)]
 fn service(link: tauri::State<'_, link::Link>, req: serde_json::Value) -> serde_json::Value {
     let reply = match serde_json::from_value::<UiToService>(req) {
@@ -86,7 +94,7 @@ fn installed_product_code() -> Option<String> {
 /// Started by Windows' "Uninstall" (Settings > Apps): the installer points
 /// the Apps entry at `blockit.exe --uninstall`, so people land on the
 /// password form instead of a raw msiexec that would only refuse.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[tauri::command]
 fn launched_for_uninstall() -> bool {
     std::env::args().skip(1).any(|a| a == "--uninstall")
@@ -94,14 +102,14 @@ fn launched_for_uninstall() -> bool {
 
 /// S15: started by a block card's "I'm struggling" button: open straight
 /// on the support screen (no password).
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[tauri::command]
 fn launched_for_struggling() -> bool {
     std::env::args().skip(1).any(|a| a == "--struggling")
 }
 
 /// S17: started by the tray's "Pause…": the unlock screen says why.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[tauri::command]
 fn launched_for_pause() -> bool {
     std::env::args().skip(1).any(|a| a == "--pause")
@@ -171,14 +179,16 @@ fn run_uninstaller(app: tauri::AppHandle, keep_stats: Option<bool>) -> Result<()
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn main() {
     // S16d: the Storage page asked to clear the window's cache (in use
     // while the window was open).
     storage::clear_pending();
     // S21: an installer downloaded by an earlier Update.
     update::clear_leftovers();
-    // S17: opening the app undoes the tray's "Quit" and brings it back.
+    // S17: opening the app undoes the tray's "Quit" and brings it back
+    // (Windows; on macOS the menu bar icon is the agent's, always there).
+    #[cfg(windows)]
     if !launched_for_uninstall()
         && let Some(dir) = std::env::current_exe()
             .ok()
@@ -195,6 +205,8 @@ fn main() {
             launched_for_uninstall,
             launched_for_struggling,
             launched_for_pause,
+            os::platform,
+            open_permission,
             account::account_pair,
             account::account_pair_finish,
             account::account_pair_cancel,
@@ -221,7 +233,30 @@ fn main() {
     }
 }
 
-#[cfg(not(windows))]
+/// macOS: run the uninstaller as an administrator (macOS asks for an
+/// administrator's password; the service approved it a moment ago).
+#[cfg(target_os = "macos")]
+#[tauri::command(async)]
+fn run_uninstaller(app: tauri::AppHandle, keep_stats: Option<bool>) -> Result<(), String> {
+    mac::uninstall(keep_stats == Some(true))?;
+    app.exit(0);
+    Ok(())
+}
+
+/// S24: open the System Settings page for one permission.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn open_permission(which: String) -> Result<(), String> {
+    mac::open_permission(&which)
+}
+
+#[cfg(windows)]
+#[tauri::command]
+fn open_permission(_which: String) -> Result<(), String> {
+    Err("Windows doesn't need this.".into())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn main() {
-    eprintln!("blockit: only Windows is supported so far");
+    eprintln!("blockit: only Windows and macOS are supported so far");
 }
