@@ -85,7 +85,7 @@ Full notes, measurements and old prompts for finished milestones are in `docs/HI
 - **Nothing ran on a real Mac yet:** steps for the owner's Claude on the Mac are in `tools/mac/MAC-APP-TEST.md` (install, setup + permissions, menu bar, pairing as a "Mac" on the dashboard, uninstall from the app, idle numbers; text-only report).
 - The menu bar's Pause, I'm struggling and Settings… are still the agent's own (S19d); the app is opened by "Open block it.". No Quit item on purpose (launchd restarts the agent). The Settings… panel and the app both set the password: consider dropping the panel once the app is tested.
 - Mac update: the app downloads `blockit-X.Y.Z.pkg` from the newest `vX.Y.Z-mac` release (not a pre-release), checks its SHA-256 and opens it in Installer (no silent install). First real run needs two `-mac` releases. Release asset name must be `blockit-X.Y.Z.pkg`.
-- Not verified: the app's idle memory on a real Mac (CI step "app idle memory" logs it, WKWebView helpers counted separately), WebKit rendering of the pages (only Edge/WebView2 checked), Retina icon, the Installer reopening the app after an update.
+- App open and idle on the CI Mac: 94.5 MB RSS + 80.8 MB in 2 WebKit helpers, 0.0% CPU. It's not a background part (it exits when closed), but a lighter first screen would help. Not verified: those numbers on a real Mac, WebKit rendering of the pages (only Edge/WebView2 checked), Retina icon, the Installer reopening the app after an update.
 - `mac-fixes` leaves two unused-code warnings in the Windows agent build (`GOT_OUT_FOR`, `press_out` in `agent.rs`); `apps/chrome-ext/wasm/Cargo.lock` misses objc2 entries (a local `node build.mjs` adds them): both from before S24.
 
 **After S20 (Chromebook)**
