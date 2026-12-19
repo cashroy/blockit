@@ -4,6 +4,7 @@
 // the owner. Public reviews show here at once; the owner can hide one from
 // /stats. No supabase-js here: two plain requests.
 import './track.js';
+import './star.js'; // star count + after-download note
 import { redirectIfOldAddress } from './redirect.js';
 import { SITE } from './site.gen.js';
 import { starText, summary, niceDate } from './stars.js';

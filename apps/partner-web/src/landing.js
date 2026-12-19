@@ -1,6 +1,7 @@
 // Home and privacy page script: the old-address redirect, and the hero's
 // Download button names this device ("Download for Mac").
 import './track.js'; // visit + download counts (owner-only /stats)
+import './star.js'; // star count + after-download note
 import { redirectIfOldAddress } from './redirect.js';
 import { LABELS, detectPlatform } from './platform.js';
 

@@ -3,6 +3,7 @@
 // box if the address ever stops being a Buy Me a Coffee page. No payment
 // code and no third-party script: the button is a plain link.
 import './track.js'; // visit + download counts (owner-only /stats)
+import './star.js'; // star count + after-download note
 import { redirectIfOldAddress } from './redirect.js';
 import { BMC_URL } from './support-config.js';
 

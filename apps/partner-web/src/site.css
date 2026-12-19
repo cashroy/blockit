@@ -243,3 +243,14 @@ body.site main { display: block; }
 .protect .aside { padding: 14px 18px; border-radius: 14px; background: var(--tint); font-size: 15px; margin: 0; }
 .support .body { padding-bottom: 8px; }
 .sig-line { margin-top: 40px !important; font-weight: 800; font-size: 18px; }
+
+/* ---------- star on GitHub (owner request 2026-12-19) ---------- */
+.star-btn { min-height: 44px; padding: 0 20px; font-size: 15px; gap: 10px; }
+.star-btn .glyph { width: 20px; height: 20px; }
+.star-n { padding-left: 10px; border-left: 1.5px solid currentColor; font-variant-numeric: tabular-nums; }
+.star-ask { margin-top: 24px; padding: 20px; border: 1.5px solid var(--ink); border-radius: 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; }
+.star-ask p { margin: 0; flex: 1 1 18em; }
+.star-ask[hidden] { display: none; }
+.site-footer .star-line { font-size: 14px; }
+.site .site-footer a.star-btn { align-self: flex-start; background: transparent; border-color: rgba(255, 255, 255, .86); color: var(--paper); text-decoration: none; }
+.site .site-footer a.star-btn:hover { background: var(--paper); border-color: var(--paper); color: var(--ink); text-decoration: none; }

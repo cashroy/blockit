@@ -5,6 +5,7 @@
 // The release links and sizes live in download.html only (the cards); the
 // hero copies them from the card, so a release updates one place.
 import './track.js'; // visit + download counts (owner-only /stats)
+import './star.js'; // star count + after-download note
 import { redirectIfOldAddress } from './redirect.js';
 import { PLATFORMS, LABELS, detectPlatform } from './platform.js';
 
