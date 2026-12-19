@@ -50,6 +50,10 @@ export function loadSite() {
     // S14b Web Push: the public VAPID key (the private half is a function
     // secret, set by tools/vapid-keys.mjs). Empty: push is off.
     vapidPublicKey: site.vapid_public_key ?? '',
+    // Reviews (site): the Cloudflare Turnstile site key (public). Empty: the
+    // reviews form relies on its honeypot and the hourly cap only.
+    turnstileSiteKey: site.turnstile_site_key ?? '',
+    reviewsUrl: `${project.url}/functions/v1/reviews`,
   };
 }
 

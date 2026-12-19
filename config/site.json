@@ -14,5 +14,6 @@
   "google_sign_in": true,
   "auth_email_sender": "blockit@cashroy.uk",
   "pages_project": "blockit-app",
-  "vapid_public_key": "BLmOfwG-RfAFrJTb_3TuczOJ-VAdrtxoHI0Swu4kEfvsOrHrODK00ySLA06BDc8WaWRjDbM59s4GiBc-XAoPQsU"
+  "vapid_public_key": "BLmOfwG-RfAFrJTb_3TuczOJ-VAdrtxoHI0Swu4kEfvsOrHrODK00ySLA06BDc8WaWRjDbM59s4GiBc-XAoPQsU",
+  "turnstile_site_key": ""
 }

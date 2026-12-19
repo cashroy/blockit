@@ -1671,3 +1671,88 @@ scenario('S17c set_wrong_policy is a signed partner command; weekly summary coun
   const out = await s.rows("select detail from private.push_outbox where device_id = $1 and kind = 'summary' order by id", [a.deviceId]);
   assert.deepEqual(out.map((r) => r.detail), ['blocks=4,streak=2,struggling=0,wrong=5', 'blocks=1,streak=2,struggling=0,wrong=0']);
 });
+
+// ------------------------------------------- site stats + reviews (site)
+
+scenario('visit and download counters: anyone counts, only known pages and real versions', async (s) => {
+  await s.as(null);
+  assert.equal((await s.one("select public.count_visit('/') as ok")).ok, true);
+  assert.equal((await s.one("select public.count_visit('/') as ok")).ok, true);
+  assert.equal((await s.one("select public.count_visit('/reviews') as ok")).ok, true);
+  assert.equal((await s.one("select public.count_visit('/wp-admin') as ok")).ok, false);
+  assert.equal((await s.one("select public.count_download('windows', '1.0.0') as ok")).ok, true);
+  assert.equal((await s.one("select public.count_download('linux', '1.0.0') as ok")).ok, false);
+  assert.equal((await s.one("select public.count_download('mac', 'latest') as ok")).ok, false);
+  await s.fails('select * from private.page_views', [], /permission denied/);
+  await s.as('postgres');
+  const v = await s.rows('select path, n from private.page_views order by path');
+  assert.deepEqual(v.map((r) => [r.path, r.n]), [['/', 2], ['/reviews', 1]]);
+});
+
+scenario('reviews: only the service role stores them; anyone reads public, not hidden ones', async (s) => {
+  await s.as(null);
+  await s.fails("select public.submit_review(5, 'great', null, true)", [], /permission denied/);
+  const u = await s.user();
+  await s.as(u);
+  await s.fails("select public.submit_review(5, 'great', null, true)", [], /permission denied/);
+
+  await s.as('service');
+  await s.fails("select public.submit_review(6, 'x', null, true)", [], /stars/);
+  await s.fails("select public.submit_review(3, '   ', null, true)", [], /1 to 1000/);
+  await s.fails('select public.submit_review(3, $1, null, true)', ['x'.repeat(1001)], /1 to 1000/);
+  const pub = (await s.one("select public.submit_review(5, '  Really   helps. ', '  Sam ', true) as id")).id;
+  await s.one("select public.submit_review(2, 'just for you', '', false) as id");
+  await s.one('select public.mark_review_emailed($1)', [pub]);
+
+  await s.as(null);
+  const shown = await s.rows('select * from public.public_reviews()');
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].body, 'Really helps.');
+  assert.equal(shown[0].name, 'Sam');
+  assert.equal(shown[0].id, undefined);
+  await s.fails('select * from private.reviews', [], /permission denied/);
+});
+
+scenario('reviews: the hourly cap stops a flood', async (s) => {
+  await s.as('service');
+  for (let i = 0; i < 30; i++) await s.one("select public.submit_review(4, 'ok', null, false)");
+  await s.fails("select public.submit_review(4, 'ok', null, false)", [], /busy/);
+});
+
+scenario('owner: only a listed owner sees stats and every review and hides public ones', async (s) => {
+  const owner = await s.user();
+  const other = await s.user();
+  const dev = await s.device();
+  await s.as('postgres');
+  await s.rows('insert into private.site_owners (user_id) values ($1)', [owner.id]);
+  await s.as('service');
+  const id = (await s.one("select public.submit_review(1, 'bad', null, true) as id")).id;
+  await s.one("select public.submit_review(5, 'secret', null, false)");
+  await s.as(null);
+  await s.one("select public.count_visit('/download')");
+  await s.one("select public.count_download('mac', '1.0.0')");
+
+  for (const who of [other, dev]) {
+    await s.as(who);
+    assert.equal((await s.one('select public.am_site_owner() as ok')).ok, false);
+    await s.fails('select public.owner_site_stats()', [], /owner only/);
+    await s.fails('select * from public.owner_reviews()', [], /owner only/);
+    await s.fails('select public.owner_set_review_hidden($1, true)', [id], /owner only/);
+  }
+  await s.as(null);
+  await s.fails('select public.am_site_owner()', [], /permission denied/);
+  await s.fails('select public.owner_site_stats()', [], /permission denied/);
+
+  await s.as(owner);
+  assert.equal((await s.one('select public.am_site_owner() as ok')).ok, true);
+  const st = (await s.one('select public.owner_site_stats() as s')).s;
+  assert.deepEqual(st.visits.map((r) => [r[1], r[2]]), [['/download', 1]]);
+  assert.deepEqual(st.downloads.map((r) => [r[1], r[2], r[3]]), [['mac', '1.0.0', 1]]);
+  const all = await s.rows('select * from public.owner_reviews()');
+  assert.equal(all.length, 2);
+  assert.equal((await s.rows('select * from public.public_reviews()')).length, 1);
+  await s.one('select public.owner_set_review_hidden($1, true)', [id]);
+  assert.equal((await s.rows('select * from public.public_reviews()')).length, 0);
+  await s.one('select public.owner_set_review_hidden($1, false)', [id]);
+  assert.equal((await s.rows('select * from public.public_reviews()')).length, 1);
+});
