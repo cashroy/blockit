@@ -54,3 +54,13 @@ Passkey sign-in and recovery codes for partner accounts: `functions/auth-extra` 
 ```powershell
 npx.cmd supabase@3.1.0 functions deploy auth-extra --no-verify-jwt --use-api --yes
 ```
+
+## Edge Function `reviews` (site reviews, 2026-12-19)
+
+Takes a review from the site's /reviews page: spam checks (honeypot, minimum form time, optional Turnstile, DB cap of 30 an hour), `private.submit_review`, then an email to the owner through Resend (`mark_review_emailed` on success). Logic in `functions/reviews/handler.ts`, tests in `tests/reviews.test.mjs`. Secrets (owner OK first, never in the repo): `OWNER_EMAIL` (where reviews go), `RESEND_API_KEY` (a key allowed to send from the site's domain), optional `TURNSTILE_SECRET`. Deploy:
+
+```powershell
+npx.cmd supabase@3.1.0 functions deploy reviews --no-verify-jwt --use-api --yes
+```
+
+The stats and owner RPCs (`owner_site_stats`, `owner_reviews`, `owner_set_review_hidden`, `am_site_owner`) check `private.site_owners`, filled by hand (see `docs/SITE.md`).

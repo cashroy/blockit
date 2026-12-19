@@ -4,6 +4,7 @@
 // hero offers Windows and every card and step list is still there.
 // The release links and sizes live in download.html only (the cards); the
 // hero copies them from the card, so a release updates one place.
+import './track.js'; // visit + download counts (owner-only /stats)
 import { redirectIfOldAddress } from './redirect.js';
 import { PLATFORMS, LABELS, detectPlatform } from './platform.js';
 

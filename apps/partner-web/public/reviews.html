@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Reviews · block it.</title>
+  <meta name="description" content="What people say about block it., the free content blocker. Leave a review, public or private.">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/icon-180.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/site.css">
+  <link rel="stylesheet" href="/reviews.css">
+  <script type="module" src="/reviews.js"></script>
+</head>
+<body class="site">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="container">
+      <a href="/" class="wordmark" aria-label="block it. home"><span class="brand">block it<span class="dot">.</span></span></a>
+      <nav class="site-nav" aria-label="Main">
+        <a href="/download">Download</a>
+        <a href="/#how">How it works</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/reviews" aria-current="page">Reviews</a>
+        <a href="/support">Support</a>
+      </nav>
+      <div class="header-actions">
+        <a class="btn" href="/app/">Sign in</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="reviews">
+    <section class="doc-hero" aria-labelledby="reviews-title">
+      <div class="container narrow">
+        <h1 id="reviews-title">Reviews.</h1>
+        <p class="lead">What people say about block it. Tried it? Tell me how it went, good or bad.</p>
+        <p class="rv-summary" id="rv-summary" hidden></p>
+      </div>
+    </section>
+
+    <div class="container narrow">
+      <ol class="rv-list" id="rv-list" aria-live="polite">
+        <li class="rv-empty muted" id="rv-loading">Loading reviews…</li>
+      </ol>
+      <noscript><p class="muted">Reviews need JavaScript.</p></noscript>
+    </div>
+
+    <section class="section rv-write" aria-labelledby="write-title">
+      <div class="container narrow">
+        <div class="section-head">
+          <h2 id="write-title">Leave a review.</h2>
+          <p class="muted">No account and no email address. Choose whether it shows here or only goes to me.</p>
+        </div>
+
+        <form class="rv-form" id="rv-form" novalidate>
+          <fieldset class="rv-stars" id="rv-stars">
+            <legend class="label">Your rating</legend>
+            <div class="rv-star-row">
+              <input type="radio" name="stars" id="s5" value="5"><label for="s5" title="5 out of 5"><span class="visually-hidden">5 stars</span></label>
+              <input type="radio" name="stars" id="s4" value="4"><label for="s4" title="4 out of 5"><span class="visually-hidden">4 stars</span></label>
+              <input type="radio" name="stars" id="s3" value="3"><label for="s3" title="3 out of 5"><span class="visually-hidden">3 stars</span></label>
+              <input type="radio" name="stars" id="s2" value="2"><label for="s2" title="2 out of 5"><span class="visually-hidden">2 stars</span></label>
+              <input type="radio" name="stars" id="s1" value="1"><label for="s1" title="1 out of 5"><span class="visually-hidden">1 star</span></label>
+            </div>
+          </fieldset>
+
+          <div class="field">
+            <label class="label" for="rv-body">Your review</label>
+            <textarea id="rv-body" name="body" maxlength="1000" rows="5" required></textarea>
+            <span class="hint" id="rv-count">0 / 1000</span>
+          </div>
+
+          <div class="field">
+            <label class="label" for="rv-name">Name to show <span class="muted">(optional)</span></label>
+            <input type="text" id="rv-name" name="name" maxlength="40" autocomplete="nickname">
+            <span class="hint">A first name or a nickname. Leave it empty to stay anonymous.</span>
+          </div>
+
+          <fieldset class="choices rv-vis">
+            <legend class="label">Who sees it</legend>
+            <label class="choice"><input type="radio" name="vis" value="public"><span><b>Public</b><span class="hint">Shown on this page, with the name above.</span></span></label>
+            <label class="choice"><input type="radio" name="vis" value="private"><span><b>Private</b><span class="hint">Only sent to me. Never shown on the site.</span></span></label>
+          </fieldset>
+
+          <div class="rv-hp" aria-hidden="true">
+            <label for="rv-website">Leave this empty</label>
+            <input type="text" id="rv-website" name="website" tabindex="-1" autocomplete="off">
+          </div>
+
+          <div id="rv-turnstile"></div>
+          <p class="rv-error" id="rv-error" role="alert" hidden></p>
+          <div class="btn-row">
+            <button class="btn primary lg" type="submit" id="rv-send">Send review</button>
+          </div>
+          <p class="small muted">Nothing else is collected: no email address, no IP address. See <a href="/privacy">Privacy</a>.</p>
+        </form>
+
+        <div class="rv-thanks" id="rv-thanks" hidden tabindex="-1">
+          <h3>Thank you<span class="red">.</span></h3>
+          <p id="rv-thanks-text"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="cols">
+        <div class="about">
+          <span class="brand">block it<span class="dot">.</span></span>
+          <p>A free content blocker that works on the device itself. No ads, no tracking.</p>
+        </div>
+        <nav aria-labelledby="f-product"><h2 id="f-product">Product</h2><ul>
+          <li><a href="/download">Download</a></li><li><a href="/#how">How it works</a></li><li><a href="/app/">Dashboard</a></li>
+        </ul></nav>
+        <nav aria-labelledby="f-project"><h2 id="f-project">Project</h2><ul>
+          <li><a href="/support">Support</a></li><li><a href="/reviews">Reviews</a></li><li><a href="https://buymeacoffee.com/cashroy" target="_blank" rel="noopener">Buy me a coffee</a></li><li><a href="https://github.com/cashroy/blockit" rel="noopener">Source code</a></li><li><a href="https://github.com/cashroy/blockit/releases" rel="noopener">Releases</a></li><li><a href="https://github.com/cashroy/blockit/blob/main/LICENSE" rel="noopener">AGPL-3.0 licence</a></li>
+        </ul></nav>
+        <nav aria-labelledby="f-help"><h2 id="f-help">Help</h2><ul>
+          <li><a href="/privacy">Privacy</a></li><li><a href="https://github.com/cashroy/blockit/issues" rel="noopener">Report a problem</a></li>
+        </ul></nav>
+      </div>
+      <div class="legal">
+        <p>Windows is a trademark of Microsoft. Apple, the Apple logo, Mac, iPhone and iPad are trademarks of Apple Inc. Chrome, Chromebook and Android are trademarks of Google. block it. isn't made or endorsed by them.</p>
+        <p>The Android robot is reproduced or modified from work created and shared by Google and used according to terms described in the Creative Commons 3.0 Attribution License.</p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

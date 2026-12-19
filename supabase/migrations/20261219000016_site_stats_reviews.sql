@@ -24,6 +24,8 @@ language sql stable security definer set search_path = '' as $$
   select not private.is_anonymous()
      and exists (select 1 from private.site_owners o where o.user_id = (select auth.uid()))
 $$;
+-- Only called from the security definer functions below.
+revoke all on function private.is_site_owner() from public, anon, authenticated;
 
 -- --------------------------------------------------------------- counters
 
@@ -49,6 +51,7 @@ language sql immutable set search_path = '' as $$
   select p in ('/', '/download', '/download/iphone', '/download/android', '/privacy',
                '/support', '/reviews', '/app/')
 $$;
+revoke all on function private.counted_path(text) from public, anon, authenticated;
 
 create function public.count_visit(p_path text) returns boolean
 language plpgsql volatile security definer set search_path = '' as $$

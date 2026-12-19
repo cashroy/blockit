@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pub = (f) => readFileSync(path.join(here, '..', 'public', f), 'utf8');
-const PAGES = ['index.html', 'download.html', 'privacy.html', 'download/iphone.html', 'download/android.html', 'support.html'];
+const PAGES = ['index.html', 'download.html', 'privacy.html', 'download/iphone.html', 'download/android.html', 'support.html', 'reviews.html', 'stats.html'];
 
 test('public pages: no inline scripts or styles, nothing from other hosts', () => {
   for (const f of PAGES) {

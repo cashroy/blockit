@@ -25,13 +25,15 @@ cpSync(path.join(here, 'public'), dist, { recursive: true });
 cpSync(path.join(repo, 'design', 'theme.css'), path.join(dist, 'theme.css'));
 cpSync(path.join(here, 'src', 'app.css'), path.join(dist, 'app.css'));
 cpSync(path.join(here, 'src', 'site.css'), path.join(dist, 'site.css')); // S22: public pages only
+cpSync(path.join(here, 'src', 'reviews.css'), path.join(dist, 'reviews.css')); // /reviews and /stats
 const fonts = path.join(repo, 'design', 'fonts');
 if (existsSync(fonts) && readdirSync(fonts).some((f) => /\.(ttf|woff2)$/.test(f))) {
   cpSync(fonts, path.join(dist, 'fonts'), { recursive: true, filter: (p) => statSync(p).isDirectory() || /\.(ttf|woff2)$/.test(p) });
 }
 
 await build({
-  entryPoints: { app: path.join(here, 'src', 'app.js'), landing: path.join(here, 'src', 'landing.js'), download: path.join(here, 'src', 'download.js'), support: path.join(here, 'src', 'support.js') },
+  entryPoints: { app: path.join(here, 'src', 'app.js'), landing: path.join(here, 'src', 'landing.js'), download: path.join(here, 'src', 'download.js'), support: path.join(here, 'src', 'support.js'),
+    reviews: path.join(here, 'src', 'reviews.js'), stats: path.join(here, 'src', 'stats.js') },
   outdir: dist,
   bundle: true,
   format: 'esm',
@@ -190,8 +192,11 @@ writeFileSync(path.join(dist, 'icons', 'icon.svg'),
 const supa = new URL(SITE.supabaseUrl).host;
 const csp = [
   "default-src 'self'",
-  "script-src 'self' 'wasm-unsafe-eval'",
-  `connect-src 'self' https://${supa} wss://${supa}`,
+  // Turnstile (the reviews form, once its key is set) and GitHub's release
+  // counts (the owner's /stats page).
+  "script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com",
+  "frame-src https://challenges.cloudflare.com",
+  `connect-src 'self' https://${supa} wss://${supa} https://api.github.com`,
   "img-src 'self' data:",
   "style-src 'self'",
   "font-src 'self'",
@@ -237,6 +242,24 @@ writeFileSync(path.join(dist, '_headers'), `/*
 /support.js
   Cache-Control: no-cache
 
+/reviews.js
+  Cache-Control: no-cache
+
+/reviews.css
+  Cache-Control: no-cache
+
+/stats.js
+  Cache-Control: no-cache
+
+# The owner's page: never cached, never indexed.
+/stats
+  Cache-Control: no-store
+  X-Robots-Tag: noindex, nofollow
+
+/stats.html
+  Cache-Control: no-store
+  X-Robots-Tag: noindex, nofollow
+
 /app.js
   Cache-Control: no-cache
 
@@ -256,7 +279,7 @@ writeFileSync(path.join(dist, '_headers'), `/*
   Cache-Control: public, max-age=604800
 `);
 
-const shell = ['/', '/app/', '/privacy.html', '/download.html', '/download/iphone.html', '/download/android.html', '/support.html', '/app.js', '/landing.js', '/download.js', '/support.js', '/app.css', '/site.css', '/glyphs.svg', '/theme.css', '/manifest.webmanifest',
+const shell = ['/', '/app/', '/privacy.html', '/download.html', '/download/iphone.html', '/download/android.html', '/support.html', '/reviews.html', '/app.js', '/landing.js', '/download.js', '/support.js', '/reviews.js', '/app.css', '/site.css', '/reviews.css', '/glyphs.svg', '/theme.css', '/manifest.webmanifest',
   '/icons/icon.svg', '/icons/icon-180.png', '/icons/icon-192.png', '/icons/icon-512.png',
   // Shared chunks the pages import (and jsQR, so scanning works offline too).
   ...readdirSync(path.join(dist, 'chunks')).map((f) => `/chunks/${f}`)];
@@ -278,10 +301,10 @@ await build({
 // Public pages: stamp this build's version on their CSS/JS links, so a
 // browser (or an older service worker) holding last deploy's copy fetches
 // the new one at once. Source HTML keeps plain links.
-const PUBLIC = ['index.html', 'download.html', 'privacy.html', 'support.html', 'download/iphone.html', 'download/android.html'];
+const PUBLIC = ['index.html', 'download.html', 'privacy.html', 'support.html', 'download/iphone.html', 'download/android.html', 'reviews.html', 'stats.html'];
 for (const p of PUBLIC) {
   const f = path.join(dist, p);
-  const html = readFileSync(f, 'utf8').replace(/((?:href|src)="\/(?:theme|app|site)\.css|src="\/(?:landing|download|support)\.js)"/g, `$1?v=${version}"`);
+  const html = readFileSync(f, 'utf8').replace(/((?:href|src)="\/(?:theme|app|site|reviews)\.css|src="\/(?:landing|download|support|reviews|stats)\.js)"/g, `$1?v=${version}"`);
   writeFileSync(f, html);
 }
 

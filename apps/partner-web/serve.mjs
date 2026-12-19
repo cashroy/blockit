@@ -15,6 +15,8 @@ const server = async (req, res) => {
   let p = path.normalize(path.join(dist, decodeURIComponent(url.pathname)));
   if (!p.startsWith(dist)) return res.writeHead(403).end();
   try {
+    // Like Cloudflare Pages: /reviews serves reviews.html.
+    if (!path.extname(p)) await stat(`${p}.html`).then(() => { p = `${p}.html`; }, () => {});
     if ((await stat(p)).isDirectory()) p = path.join(p, 'index.html');
     const body = await readFile(p);
     res.writeHead(200, { 'content-type': types[path.extname(p)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });

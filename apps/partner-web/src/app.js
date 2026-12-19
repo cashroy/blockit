@@ -1,5 +1,6 @@
 // block it. dashboard for parents and accountability partners (single page, hash routes, no framework).
 
+import './track.js'; // visit + download counts (owner-only /stats)
 import * as api from './api.js';
 import { SITE } from './site.gen.js';
 import { h, brand, toast, field, busy, friendly, fmtDate, ask, askText, pillChoice, pinPad } from './ui.js';

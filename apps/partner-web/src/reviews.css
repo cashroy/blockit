@@ -1,0 +1,61 @@
+/* /reviews and the owner's /stats. Kept out of site.css on purpose (another
+   branch appends to that file). Theme tokens come from design/theme.css. */
+
+/* ------------------------------------------------------------ list */
+.rv-summary { display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; margin: 0; font-size: 18px; }
+.rv-stars-shown { color: var(--red); letter-spacing: .08em; font-size: 20px; line-height: 1; }
+.rv-list { list-style: none; margin: 0; padding: 0; border-top: 2px solid var(--ink); }
+.rv-item { display: flex; flex-direction: column; gap: 8px; padding: 24px 0; border-bottom: 1px solid var(--line); }
+.rv-body { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.rv-meta { margin: 0; font-size: var(--fs-small); color: var(--soft); }
+.rv-meta b { color: var(--ink); }
+.rv-empty { padding: 24px 0; }
+
+/* ------------------------------------------------------------ form */
+.rv-form { display: flex; flex-direction: column; gap: 24px; padding: 32px; border: var(--border); border-radius: var(--radius-card); }
+@media (max-width: 520px) { .rv-form { padding: 20px; } }
+.rv-form fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.rv-form .choices { display: flex; flex-direction: column; gap: 10px; }
+
+/* Five stars: the radios come 5..1 in the HTML and the row is reversed, so
+   "~" lights the chosen star and every star before it. */
+.rv-star-row { display: inline-flex; flex-direction: row-reverse; justify-content: flex-end; gap: 4px; margin-top: 6px; }
+.rv-star-row input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.rv-star-row label { cursor: pointer; font-size: 40px; line-height: 1; color: var(--line); transition: color .12s var(--ease), transform .12s var(--ease); }
+.rv-star-row label::before { content: "★"; }
+.rv-star-row input:checked ~ label,
+.rv-star-row label:hover, .rv-star-row label:hover ~ label { color: var(--red); }
+.rv-star-row:hover input:checked ~ label:not(:hover):not(:hover ~ label) { color: var(--line); }
+.rv-star-row label:hover { transform: scale(1.1); }
+.rv-star-row input:focus-visible + label { outline: 3px solid var(--red); outline-offset: 3px; border-radius: 6px; }
+
+/* The honeypot: off screen, not display:none (some bots skip hidden fields). */
+.rv-hp { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
+
+.rv-error { margin: 0; padding: 12px 16px; border-radius: var(--radius-icon); background: var(--tint); color: var(--red-deep); font-weight: 700; }
+.rv-thanks { padding: 32px; border: var(--border); border-radius: var(--radius-card); background: var(--tint); }
+.rv-thanks h3 { margin: 0 0 8px; font-size: var(--fs-h3); font-weight: 900; }
+.rv-thanks p { margin: 0; }
+
+/* ----------------------------------------------------------- stats */
+.st-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0 0 32px; }
+.st-tile { padding: 18px 20px; border: var(--border); border-radius: var(--radius-card); }
+.st-tile b { display: block; font-size: 34px; font-weight: 900; line-height: 1.1; }
+.st-tile span { font-size: var(--fs-small); color: var(--soft); }
+.st-table { width: 100%; border-collapse: collapse; margin: 0 0 32px; font-size: 15px; }
+.st-table caption { text-align: left; font-weight: 900; font-size: var(--fs-h3); padding-bottom: 8px; }
+.st-table th, .st-table td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.st-table thead th { border-bottom: 2px solid var(--ink); font-size: 13px; text-transform: uppercase; letter-spacing: .08em; }
+.st-table td.n, .st-table th.n { text-align: right; font-variant-numeric: tabular-nums; }
+.st-table tfoot td { font-weight: 800; border-bottom: 0; }
+.st-wrap { overflow-x: auto; }
+.st-tag { display: inline-block; padding: 1px 10px; border-radius: var(--radius-pill); border: 1px solid var(--ink); font-size: 12px; font-weight: 700; margin-right: 4px; }
+.st-tag.private { background: var(--ink); color: var(--paper); }
+.st-tag.hidden { border-color: var(--red); color: var(--red); }
+.st-review { display: flex; flex-direction: column; gap: 6px; padding: 20px 0; border-bottom: 1px solid var(--line); }
+.st-review .btn { align-self: flex-start; }
+.st-note { margin: 0 0 24px; }
+.st-page { padding-bottom: 96px; }
+.st-page h2 { margin: 48px 0 16px; }
+.st-page h2:first-child { margin-top: 0; }
+.st-table tr.st-sub th { padding-left: 20px; font-weight: 400; color: var(--soft); }

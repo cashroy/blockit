@@ -2,6 +2,7 @@
 // this keeps it in step with BMC_URL (src/support-config.js) and hides the
 // box if the address ever stops being a Buy Me a Coffee page. No payment
 // code and no third-party script: the button is a plain link.
+import './track.js'; // visit + download counts (owner-only /stats)
 import { redirectIfOldAddress } from './redirect.js';
 import { BMC_URL } from './support-config.js';
 

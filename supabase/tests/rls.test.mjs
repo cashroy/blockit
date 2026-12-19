@@ -617,7 +617,7 @@ scenario('S25 unblock requests: the device withdraws the ones whose card went', 
   assert.equal((await s.one('select public.device_withdraw_unblocks($1) n', [[]])).n, 1);
 });
 
-scenario('every public table has RLS on, and anon has no grants (but S16d submit_improve)', async (s) => {
+scenario('every public table has RLS on, and anon has no grants (but S16d submit_improve and the site counters/reviews)', async (s) => {
   await s.as('postgres');
   const noRls = await s.rows(`select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity`);
@@ -627,7 +627,8 @@ scenario('every public table has RLS on, and anon has no grants (but S16d submit
   assert.deepEqual(anonGrants, []);
   const anonFns = await s.rows(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname in ('public', 'private') and has_function_privilege('anon', p.oid, 'execute')`);
-  assert.deepEqual(anonFns, [{ proname: 'submit_improve' }]);
+  // submit_improve (S16d); the site's visit/download counters and public reviews (site stats).
+  assert.deepEqual(anonFns.map((f) => f.proname).sort(), ['count_download', 'count_visit', 'public_reviews', 'submit_improve']);
 });
 
 // ------------------------------------------------------------------- S13
