@@ -378,6 +378,10 @@ pub fn apply_to_config(a: &Action, c: &mut Config) -> Vec<&'static str> {
             c.wrong = w.clamped();
             vec!["wrong"]
         }
+        Action::SetAllowYoutube(on) => {
+            c.protection.allow_youtube = *on;
+            vec!["protection"]
+        }
         Action::Pause { .. }
         | Action::Resume
         | Action::ApproveUnblock { .. }
@@ -562,6 +566,10 @@ mod tests {
         );
         assert_eq!(c.allowlist.apps, vec!["blender.exe"]);
         let t = blockit_core::config::UninstallToken { hash: "$argon2id$x".into(), expires_at_ms: 9 };
+        assert_eq!(apply_to_config(&Action::SetAllowYoutube(true), &mut c), vec!["protection"]);
+        assert!(c.protection.allow_youtube && c.protection.safe_search);
+        apply_to_config(&Action::SetAllowYoutube(false), &mut c);
+        assert!(!c.protection.allow_youtube);
         apply_to_config(&Action::ResetPassword(t.clone()), &mut c);
         assert_eq!(c.security.password_hash.as_deref(), Some("$argon2id$x"));
         apply_to_config(&Action::UninstallToken(t.clone()), &mut c);

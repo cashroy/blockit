@@ -55,6 +55,8 @@ pub enum Action {
     DenyUnblock { request_id: Uuid },
     /// S17c: how "This is wrong" works (wait, uses a day, tell or ask).
     SetWrongPolicy(WrongPolicy),
+    /// Leave YouTube out of SafeSearch (true) or restrict it again.
+    SetAllowYoutube(bool),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -218,6 +220,9 @@ fn parse(kind: &str, p: &Value, now_ms: i64) -> Result<Action, String> {
                 ask: field(p, "ask").and_then(Value::as_bool).ok_or("ask missing")?,
             })
         }
+        "set_allow_youtube" => Action::SetAllowYoutube(
+            field(p, "allow").and_then(Value::as_bool).ok_or("allow missing")?,
+        ),
         _ => return Err("unknown command".into()),
     })
 }
@@ -319,6 +324,15 @@ mod tests {
         }
         assert!(matches!(d(&cmd(1, "explode", json!({})), 0), Decision::Reject(_)));
         assert!(matches!(d(&cmd(1, "resume", json!([1])), 0), Decision::Reject(_)));
+        for allow in [true, false] {
+            assert_eq!(
+                d(&cmd(1, "set_allow_youtube", json!({"allow": allow})), 0),
+                Decision::Apply(Action::SetAllowYoutube(allow))
+            );
+        }
+        for bad in [json!({}), json!({"allow": "yes"}), json!({"allow": 1})] {
+            assert!(matches!(d(&cmd(1, "set_allow_youtube", bad), 0), Decision::Reject(_)));
+        }
     }
 
     #[test]

@@ -803,6 +803,7 @@ function locks() {
     subHead("Browser and DNS locks", "Locks around the browser so the filter can't be stepped around."),
     panel("Search and DNS",
       row("SafeSearch", "Force SafeSearch on Google, Bing, DuckDuckGo and YouTube (YouTube is strict on Strict, moderate otherwise).", toggle(() => pr.safe_search, (v) => (pr.safe_search = v))),
+      row("Allow YouTube", "Leave YouTube out of SafeSearch, so live streams and live chat work. Your other searches stay safe.", toggle(() => pr.allow_youtube, (v) => (pr.allow_youtube = v))),
       row("Family DNS", "Use Cloudflare for Families (1.1.1.3) for the whole device. Turning it off puts your old DNS back.", toggle(() => pr.family_dns, (v) => (pr.family_dns = v)))),
     panel("Browsers",
       row("Turn off secure DNS in browsers", "Browsers' own DNS would skip the checks above.", toggle(() => pr.disable_browser_doh, (v) => (pr.disable_browser_doh = v))),

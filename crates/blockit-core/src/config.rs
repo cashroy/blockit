@@ -444,6 +444,10 @@ impl Default for Performance {
 #[serde(default)]
 pub struct Protection {
     pub safe_search: bool,
+    /// Leave YouTube out of SafeSearch (its Restricted Mode hides live
+    /// streams and chat, your own included). Off by default; changed with
+    /// the password or by a partner's signed `set_allow_youtube`.
+    pub allow_youtube: bool,
     pub family_dns: bool,
     /// Turn off DNS-over-HTTPS in browsers so DNS filtering holds.
     pub disable_browser_doh: bool,
@@ -459,6 +463,7 @@ impl Default for Protection {
     fn default() -> Self {
         Self {
             safe_search: true,
+            allow_youtube: false,
             family_dns: false,
             disable_browser_doh: true,
             block_incognito: false,

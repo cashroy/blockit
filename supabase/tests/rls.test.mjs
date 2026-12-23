@@ -1028,7 +1028,7 @@ scenario('S14b signed commands: key + signature always, fresh check for sensitiv
   await s.cmd(a.deviceId, 'resume');
   for (const [kind, payload] of [['pause', { minutes: 5 }], ['set_strictness', { strictness: 'relaxed' }],
     ['add_allow', { app: 'x.exe' }], ['uninstall_token', { hash: '$argon2id$x', expires_at_ms: 1 }],
-    ['reset_password', { hash: '$argon2id$x', expires_at_ms: 1 }]]) {
+    ['reset_password', { hash: '$argon2id$x', expires_at_ms: 1 }], ['set_allow_youtube', { allow: true }]]) {
     await s.cmdFails(a.deviceId, kind, payload, /confirm it's you/);
   }
   await s.as(a);
@@ -1646,6 +1646,20 @@ scenario('S17c "This is wrong": tell pushes (burst when 2+ in 10 min), ask only 
   // partners see the events, counts and app names only
   await s.as(p);
   assert.equal((await s.rows("select 1 from public.device_events where kind = 'marked_wrong'")).length, 4);
+});
+
+scenario('set_allow_youtube is a signed partner command; the device can\'t send it to itself', async (s) => {
+  const a = await s.device('A');
+  const p = await s.partner();
+  const q = await s.partner();
+  await s.pair(a, p);
+  await s.ready(p);
+  const c = await s.cmd(a.deviceId, 'set_allow_youtube', { allow: true });
+  assert.equal(c.kind, 'set_allow_youtube');
+  await s.ready(q);
+  await s.cmdFails(a.deviceId, 'set_allow_youtube', { allow: true }, /not a partner/);
+  await s.as(a);
+  await s.cmdFails(a.deviceId, 'set_allow_youtube', { allow: true }, /not a partner/);
 });
 
 scenario('S17c set_wrong_policy is a signed partner command; weekly summary counts uses', async (s) => {

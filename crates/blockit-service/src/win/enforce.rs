@@ -207,6 +207,7 @@ impl Enforcer {
     pub fn clear(&mut self) {
         let off = Protection {
             safe_search: false,
+            allow_youtube: false,
             family_dns: false,
             disable_browser_doh: false,
             block_incognito: false,

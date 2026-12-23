@@ -68,7 +68,7 @@ test('S15b unlock methods are cached per account and checked', async () => {
 });
 
 test('loosening commands are sensitive (match private.command_is_sensitive)', () => {
-  assert.deepEqual([...SENSITIVE].sort(), ['add_allow', 'approve_unblock', 'pause', 'reset_password', 'set_strictness', 'uninstall_token']);
+  assert.deepEqual([...SENSITIVE].sort(), ['add_allow', 'approve_unblock', 'pause', 'reset_password', 'set_allow_youtube', 'set_strictness', 'uninstall_token']);
   assert.equal(opIsSensitive({ t: 'cmd', kind: 'resume' }), false);
   assert.equal(opIsSensitive({ t: 'decide', approve: false }), false);
   assert.equal(opIsSensitive({ t: 'decide', approve: true }), true);

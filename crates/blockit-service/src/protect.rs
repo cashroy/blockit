@@ -149,14 +149,16 @@ pub fn hosts_entries(p: &Protection, s: Strictness) -> Vec<(String, Target)> {
     } else {
         Target::YouTubeModerate
     };
-    for n in [
-        "www.youtube.com",
-        "m.youtube.com",
-        "youtubei.googleapis.com",
-        "youtube.googleapis.com",
-        "www.youtube-nocookie.com",
-    ] {
-        v.push((n.into(), yt));
+    if !p.allow_youtube {
+        for n in [
+            "www.youtube.com",
+            "m.youtube.com",
+            "youtubei.googleapis.com",
+            "youtube.googleapis.com",
+            "www.youtube-nocookie.com",
+        ] {
+            v.push((n.into(), yt));
+        }
     }
     v.push(("www.bing.com".into(), Target::Bing));
     for n in [
@@ -342,7 +344,9 @@ pub fn policies(p: &Protection, s: Strictness) -> Vec<Policy> {
         let yt = if s == Strictness::Strict { 2 } else { 1 };
         for k in [CHROME, EDGE, BRAVE] {
             v.push(pol(k, "ForceGoogleSafeSearch", Dword(1)));
-            v.push(pol(k, "ForceYouTubeRestrict", Dword(yt)));
+            if !p.allow_youtube {
+                v.push(pol(k, "ForceYouTubeRestrict", Dword(yt)));
+            }
         }
         // 2 = strict.
         v.push(pol(EDGE, "ForceBingSafeSearch", Dword(2)));
@@ -356,6 +360,7 @@ pub fn policies(p: &Protection, s: Strictness) -> Vec<Policy> {
 pub fn managed_policies() -> BTreeMap<(&'static str, &'static str), BTreeSet<RegValue>> {
     let all = Protection {
         safe_search: true,
+        allow_youtube: false,
         family_dns: false,
         disable_browser_doh: true,
         block_incognito: true,
@@ -463,6 +468,7 @@ mod tests {
     fn on() -> Protection {
         Protection {
             safe_search: true,
+            allow_youtube: false,
             family_dns: true,
             disable_browser_doh: true,
             block_incognito: true,
@@ -620,9 +626,43 @@ mod tests {
     }
 
     #[test]
+    fn allow_youtube_frees_only_youtube() {
+        let yt = Protection {
+            allow_youtube: true,
+            ..on()
+        };
+        for s in [Strictness::Relaxed, Strictness::Standard, Strictness::Strict] {
+            let (before, after) = (hosts_entries(&on(), s), hosts_entries(&yt, s));
+            assert!(!after.iter().any(|(n, _)| n.contains("youtube")));
+            let rest: Vec<_> = before
+                .into_iter()
+                .filter(|(n, _)| !n.contains("youtube"))
+                .collect();
+            assert_eq!(after, rest, "every other name stays forced");
+            let p = policies(&yt, s);
+            assert!(!p.iter().any(|x| x.name == "ForceYouTubeRestrict"));
+            assert!(p.iter().any(|x| x.name == "ForceGoogleSafeSearch"));
+            assert!(p.iter().any(|x| x.name == "ForceBingSafeSearch"));
+        }
+        // Still ours to remove from the registry, and to clean from hosts.
+        assert!(managed_policies().contains_key(&(CHROME, "ForceYouTubeRestrict")));
+        assert!(all_managed_names().contains("www.youtube.com"));
+        // Switching takes our YouTube lines out and leaves the rest.
+        let merge = |old: &str, p: &Protection| {
+            let e = hosts_entries(p, Strictness::Standard);
+            merge_hosts(old, render_block(&e, ips, "\r\n").as_deref(), &managed_names(&e))
+        };
+        let held = merge("", &on());
+        let freed = merge(&held, &yt);
+        assert!(held.contains("www.youtube.com") && !freed.contains("youtube"));
+        assert!(freed.contains("www.google.com"));
+    }
+
+    #[test]
     fn policies_follow_toggles() {
         let none = Protection {
             safe_search: false,
+            allow_youtube: false,
             family_dns: false,
             disable_browser_doh: false,
             block_incognito: false,

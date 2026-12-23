@@ -721,6 +721,10 @@ function renderControls(el, d, w, refresh) {
           const payload = v.endsWith('.exe') ? { app: v } : { domain: v };
           return sendCmd(d, 'add_allow', payload, `Allow ${v}`, refresh)(e);
         } }, 'Allow')),
+      ['macos', 'chromeos'].includes(d.platform) ? null : lrowStack('YouTube',
+        'SafeSearch puts YouTube in Restricted Mode, which hides live streams and live chat. Allow turns that off for YouTube only: Google, Bing and DuckDuckGo stay on SafeSearch.',
+        h('button', { class: 'btn small', onclick: sendCmd(d, 'set_allow_youtube', { allow: true }, 'Allow YouTube', refresh) }, 'Allow YouTube'),
+        h('button', { class: 'btn small', onclick: sendCmd(d, 'set_allow_youtube', { allow: false }, 'Restrict YouTube', refresh) }, 'Restrict again')),
       wrongPolicy(d, w, refresh),
       lrowStack('Removal and passwords', 'Each code works once and is shown only here.',
         h('button', { class: 'btn small', onclick: secret('uninstall_token', 'Uninstall token', w.tokenHint) }, 'Make uninstall token'),
@@ -754,6 +758,7 @@ const CMD_LABEL = {
   pause: (p) => `Pause ${minLabel(p.minutes)}`, resume: () => 'Resume', set_strictness: (p) => `Strictness: ${p.strictness}`,
   add_allow: (p) => `Allow ${p.app ?? p.domain}`, uninstall_token: () => 'Uninstall token', reset_password: () => 'Password reset',
   approve_unblock: (p) => `Approve request (${minLabel(p.minutes)})`, deny_unblock: () => 'Keep blocked',
+  set_allow_youtube: (p) => (p.allow ? 'Allow YouTube' : 'Restrict YouTube'),
   set_wrong_policy: (p) => `"This is wrong": ${p.ask ? 'ask me' : 'tell me'}, ${p.wait_secs} s, ${p.daily_limit} a day`,
 };
 

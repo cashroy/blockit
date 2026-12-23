@@ -425,11 +425,11 @@ export const renameMe = (displayName) => setMyName(displayName);
 // ------------------------------------------- writes that may be queued
 
 // How long the device has to pick a command up (server rule: 10 s .. 7 days).
-const TTL = { pause: 1800, resume: 1800, set_strictness: 86400, add_allow: 86400, uninstall_token: 86400, reset_password: 86400, set_wrong_policy: 86400 };
+const TTL = { pause: 1800, resume: 1800, set_strictness: 86400, add_allow: 86400, uninstall_token: 86400, reset_password: 86400, set_wrong_policy: 86400, set_allow_youtube: 86400 };
 
 // What loosens protection needs a fresh check (same list as the database's
 // private.command_is_sensitive) and is never queued offline.
-export const SENSITIVE = new Set(['pause', 'set_strictness', 'add_allow', 'uninstall_token', 'reset_password', 'approve_unblock']);
+export const SENSITIVE = new Set(['pause', 'set_strictness', 'add_allow', 'uninstall_token', 'reset_password', 'approve_unblock', 'set_allow_youtube']);
 export const opIsSensitive = (op) => (op.t === 'cmd' && SENSITIVE.has(op.kind)) || (op.t === 'decide' && op.approve);
 
 export async function runOp(op) {
