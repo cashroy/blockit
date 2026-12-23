@@ -1,0 +1,62 @@
+# Builds the Windows installer on a clean machine and tries it: a fresh
+# install and an upgrade over the last release. It only uploads an artifact;
+# publishing a release stays a separate, deliberate step.
+# Push a branch named release/X.Y.Z to run it.
+name: release
+
+on:
+  push:
+    branches: ["release/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  msi:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # The models aren't in git: the same files the last release shipped.
+      - name: Models (from the 1.0.0 installer)
+        shell: pwsh
+        run: |
+          gh release download v1.0.0 -p "blockit-1.0.0-x64.msi" -D $env:RUNNER_TEMP
+          $x = "$env:RUNNER_TEMP\x"
+          $p = Start-Process msiexec -ArgumentList "/a `"$env:RUNNER_TEMP\blockit-1.0.0-x64.msi`" /qn TARGETDIR=`"$x`"" -Wait -PassThru
+          if ($p.ExitCode) { throw "extract: $($p.ExitCode)" }
+          foreach ($n in 'onnxruntime.dll', 'DirectML.dll', 'nsfw_mobilenet_v2_140_224.int8.onnx', 'nudenet_320n.int8.onnx', 'nsfw_checker.int8.onnx') {
+            $f = Get-ChildItem $x -Recurse -File -Filter $n | Select-Object -First 1
+            if (-not $f) { throw "$n isn't in the installer" }
+            Copy-Item $f.FullName models
+          }
+          Get-FileHash models\*.onnx, models\*.dll | Format-Table Hash, Path -AutoSize
+      - name: Build the MSI
+        shell: powershell
+        run: installer\build.ps1
+      - name: Install the last release, then upgrade
+        shell: pwsh
+        run: |
+          function Run($file) {
+            $p = Start-Process msiexec -ArgumentList "/i `"$file`" /qn /norestart /l*v `"$file.log`"" -Wait -PassThru
+            if ($p.ExitCode -notin 0, 3010) { Get-Content "$file.log" -Tail 80; throw "msiexec: $($p.ExitCode)" }
+          }
+          Run "$env:RUNNER_TEMP\blockit-1.0.0-x64.msi"
+          $new = (Get-ChildItem target\installer\blockit-*-x64.msi).FullName
+          Run $new
+          Start-Sleep 10
+          $dir = (Get-ItemProperty HKLM:\SOFTWARE\blockit).InstallDir
+          & "$dir\blockit-service.exe" --version
+          $svc = Get-CimInstance Win32_Service | Where-Object PathName -like "*blockit-service*"
+          $svc | Format-List Name, State, PathName
+          if ($svc.State -ne 'Running') { throw "the service isn't running after the upgrade" }
+          Get-FileHash $new
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blockit-msi
+          path: target/installer/*.msi
+          retention-days: 30
