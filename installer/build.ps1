@@ -27,9 +27,10 @@ if (-not $SkipCargo) {
     }
 }
 
-$crt = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\*\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT" -Directory |
+$crt = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT",
+        "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT" -Directory -ErrorAction SilentlyContinue |
     Sort-Object FullName -Descending | Select-Object -First 1
-if (-not $crt) { throw "VC++ redist folder (Microsoft.VC143.CRT) not found" }
+if (-not $crt) { throw "VC++ redist folder (Microsoft.VC14x.CRT) not found" }
 
 foreach ($f in 'data\bible\web.pack', 'models\onnxruntime.dll', 'models\DirectML.dll',
                'models\nsfw_mobilenet_v2_140_224.int8.onnx', 'models\nudenet_320n.int8.onnx',
