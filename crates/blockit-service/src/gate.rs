@@ -27,8 +27,11 @@ pub const EXIT_REFUSED: i32 = 10;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ticket {
     pub until_ms: i64,
-    /// `password` or `token` (for the event log).
+    /// `password`, `token` or `partner` (for the event log).
     pub via: String,
+    /// A partner allowed an update from their phone: no uninstall.
+    #[serde(default)]
+    pub update_only: bool,
 }
 
 impl Ticket {
@@ -36,6 +39,15 @@ impl Ticket {
         Self {
             until_ms: now_ms + UNINSTALL_APPROVAL_SECS as i64 * 1000,
             via: via.into(),
+            update_only: false,
+        }
+    }
+
+    /// A partner's `approve_update`: the installer may update, not remove.
+    pub fn update_only(now_ms: i64) -> Self {
+        Self {
+            update_only: true,
+            ..Self::new(now_ms, "partner")
         }
     }
 
@@ -77,9 +89,14 @@ pub enum Verdict {
     Refuse(&'static str),
 }
 
-/// May block it. be uninstalled (or updated) now?
-pub fn decide(config: &Result<Loaded, String>, ticket: Option<&Ticket>, now_ms: i64) -> Verdict {
-    if ticket.is_some_and(|t| t.valid(now_ms)) {
+/// May block it. be uninstalled (or, with `upgrade`, updated) now?
+pub fn decide(
+    config: &Result<Loaded, String>,
+    ticket: Option<&Ticket>,
+    now_ms: i64,
+    upgrade: bool,
+) -> Verdict {
+    if ticket.is_some_and(|t| t.valid(now_ms) && (upgrade || !t.update_only)) {
         return Verdict::Allow("approved in the app");
     }
     match config {
@@ -127,42 +144,56 @@ mod tests {
         let now = 1_000_000_000;
         let t = Ticket::new(now, "password");
         assert_eq!(
-            decide(&locked(), None, now),
+            decide(&locked(), None, now, false),
             Verdict::Refuse("no approval from the app")
         );
         assert!(matches!(
-            decide(&locked(), Some(&t), now + 1000),
+            decide(&locked(), Some(&t), now + 1000, false),
             Verdict::Allow(_)
         ));
         // Expired.
         let late = now + UNINSTALL_APPROVAL_SECS as i64 * 1000;
         assert!(matches!(
-            decide(&locked(), Some(&t), late),
+            decide(&locked(), Some(&t), late, false),
             Verdict::Refuse(_)
         ));
         // A ticket stretched further than the service issues is ignored.
         let long = Ticket {
             until_ms: now + 86_400_000,
             via: "password".into(),
+            update_only: false,
         };
         assert!(matches!(
-            decide(&locked(), Some(&long), now),
+            decide(&locked(), Some(&long), now, true),
             Verdict::Refuse(_)
         ));
     }
 
     #[test]
+    fn a_partners_update_approval_is_not_an_uninstall_approval() {
+        let now = 1_000_000_000;
+        let t = Ticket::update_only(now);
+        assert!(matches!(decide(&locked(), Some(&t), now, true), Verdict::Allow(_)));
+        assert!(matches!(decide(&locked(), Some(&t), now, false), Verdict::Refuse(_)));
+        let late = now + UNINSTALL_APPROVAL_SECS as i64 * 1000;
+        assert!(matches!(decide(&locked(), Some(&t), late, true), Verdict::Refuse(_)));
+        // Tickets written before this field still read, as full approvals.
+        let old: Ticket = serde_json::from_str(r#"{"until_ms":9,"via":"token"}"#).unwrap();
+        assert!(!old.update_only);
+    }
+
+    #[test]
     fn open_before_a_password_closed_when_unreadable() {
         assert!(matches!(
-            decide(&Ok(Loaded::Fresh), None, 0),
+            decide(&Ok(Loaded::Fresh), None, 0, false),
             Verdict::Allow(_)
         ));
         assert!(matches!(
-            decide(&Ok(Loaded::Config(Config::default())), None, 0),
+            decide(&Ok(Loaded::Config(Config::default())), None, 0, false),
             Verdict::Allow(_)
         ));
         assert!(matches!(
-            decide(&Err("bad".into()), None, 0),
+            decide(&Err("bad".into()), None, 0, true),
             Verdict::Refuse(_)
         ));
     }

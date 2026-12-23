@@ -1028,7 +1028,8 @@ scenario('S14b signed commands: key + signature always, fresh check for sensitiv
   await s.cmd(a.deviceId, 'resume');
   for (const [kind, payload] of [['pause', { minutes: 5 }], ['set_strictness', { strictness: 'relaxed' }],
     ['add_allow', { app: 'x.exe' }], ['uninstall_token', { hash: '$argon2id$x', expires_at_ms: 1 }],
-    ['reset_password', { hash: '$argon2id$x', expires_at_ms: 1 }], ['set_allow_youtube', { allow: true }]]) {
+    ['reset_password', { hash: '$argon2id$x', expires_at_ms: 1 }], ['set_allow_youtube', { allow: true }],
+    ['approve_update', { version: '1.2.3' }]]) {
     await s.cmdFails(a.deviceId, kind, payload, /confirm it's you/);
   }
   await s.as(a);
@@ -1660,6 +1661,23 @@ scenario('set_allow_youtube is a signed partner command; the device can\'t send 
   await s.cmdFails(a.deviceId, 'set_allow_youtube', { allow: true }, /not a partner/);
   await s.as(a);
   await s.cmdFails(a.deviceId, 'set_allow_youtube', { allow: true }, /not a partner/);
+});
+
+scenario('ask to update: the event holds a version and pushes; only a partner can approve', async (s) => {
+  const a = await s.device('A');
+  const p = await s.partner();
+  await s.pair(a, p);
+  await s.ready(p);
+  await s.as(a);
+  const ADD = "insert into public.device_events (device_id, kind, detail, occurred_at) values ($1, $2, $3, now())";
+  await s.rows(ADD, [a.deviceId, 'update_requested', '1.2.3']);
+  await s.fails(ADD, [a.deviceId, 'update_requested', 'anything'], /check/);
+  await s.fails(ADD, [a.deviceId, 'settings_changed', '1.2.3'], /check/);
+  await s.cmdFails(a.deviceId, 'approve_update', { version: '1.2.3' }, /not a partner/);
+  await s.as(p);
+  assert.equal((await s.cmd(a.deviceId, 'approve_update', { version: '1.2.3' })).kind, 'approve_update');
+  await s.as('postgres');
+  assert.deepEqual(await s.rows("select detail from private.push_outbox where kind = 'update'"), [{ detail: '1.2.3' }]);
 });
 
 scenario('S17c set_wrong_policy is a signed partner command; weekly summary counts uses', async (s) => {

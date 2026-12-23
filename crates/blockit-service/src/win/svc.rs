@@ -192,7 +192,7 @@ unsafe extern "system" fn handler(
         | CONTROL_UPGRADE => {
             if let Some(c) = ctx {
                 if control == CONTROL_SHUTDOWN_AGENTS || control == CONTROL_UPGRADE {
-                    if !c.uninstall_allowed() {
+                    if !c.uninstall_allowed(control == CONTROL_UPGRADE) {
                         return NO_ERROR.0;
                     }
                     c.shutdown_agents.store(true, Ordering::Relaxed);
@@ -504,7 +504,7 @@ pub fn msi_gate(upgrade: bool) -> io::Result<i32> {
     let loaded = SealedConfig::new(data.clone(), blockit_core::dpapi::Dpapi).load();
     let ticket = gate::read_ticket(&data, &blockit_core::dpapi::Dpapi);
     let what = if upgrade { "update" } else { "uninstall" };
-    match gate::decide(&loaded, ticket.as_ref(), unix_ms()) {
+    match gate::decide(&loaded, ticket.as_ref(), unix_ms(), upgrade) {
         Verdict::Refuse(why) => {
             slog!("{what} refused: {why}");
             let _ = events.append(&Record::UninstallRefused {

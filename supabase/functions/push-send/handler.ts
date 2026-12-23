@@ -13,7 +13,7 @@ export type Row = {
   device_id: string;
   device_name: string;
   mode: string;
-  kind: 'request' | 'alert' | 'struggling' | 'summary' | 'wrong';
+  kind: 'request' | 'alert' | 'struggling' | 'summary' | 'wrong' | 'update';
   event_kind: string | null;
   detail: string | null;
   sub_id: string;
@@ -105,6 +105,9 @@ export function message(r: Row) {
   const url = `/app/#/d/${r.device_id}`;
   if (r.kind === 'request') {
     return { title: r.device_name, body: 'Asking to unblock something.', url, tag: `req-${r.device_id}` };
+  }
+  if (r.kind === 'update') {
+    return { title: r.device_name, body: 'Asking to update block it.', url, tag: `update-${r.device_id}` };
   }
   if (r.kind === 'struggling') {
     // S15: they pressed "I'm struggling" (nothing else is known or sent).

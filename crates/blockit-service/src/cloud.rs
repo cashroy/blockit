@@ -162,6 +162,7 @@ pub fn to_event(r: &Record, config: &Config, device: Uuid) -> Option<EventRow> {
         Record::PasswordChanged { .. } => row("password_changed", None),
         Record::PasswordReset { .. } => row("password_reset", None),
         Record::RemoteOff { .. } => row("remote_off", None),
+        Record::UpdateRequested { version, .. } => row("update_requested", Some(version.as_str())),
         // Only when the owner lets partners know (count and time only).
         Record::Struggling { .. } => {
             if !config.content.struggling_notice {
@@ -385,7 +386,8 @@ pub fn apply_to_config(a: &Action, c: &mut Config) -> Vec<&'static str> {
         Action::Pause { .. }
         | Action::Resume
         | Action::ApproveUnblock { .. }
-        | Action::DenyUnblock { .. } => vec![],
+        | Action::DenyUnblock { .. }
+        | Action::ApproveUpdate { .. } => vec![],
     }
 }
 
@@ -454,6 +456,8 @@ mod tests {
         assert_eq!(to_event(&gap, &c, d).unwrap().kind, "tamper");
         let s = Record::SettingsChanged { at_ms: 1, sections: vec!["protection".into(), "Bad Name".into()] };
         assert_eq!(to_event(&s, &c, d).unwrap().detail.as_deref(), Some("protection"));
+        let e = to_event(&Record::UpdateRequested { at_ms: 1, version: "1.2.3".into() }, &c, d).unwrap();
+        assert_eq!((e.kind, e.detail.as_deref()), ("update_requested", Some("1.2.3")));
         assert!(to_event(&Record::UnlockFailed { at_ms: 1, fails: 2 }, &c, d).is_none());
     }
 

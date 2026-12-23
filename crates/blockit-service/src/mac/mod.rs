@@ -139,7 +139,7 @@ pub fn pkg_gate(upgrade: bool) -> std::io::Result<i32> {
     let loaded = SealedConfig::new(data.clone(), store::RootDir).load();
     let ticket = gate::read_ticket(&data, &store::RootDir);
     let what = if upgrade { "update" } else { "uninstall" };
-    match gate::decide(&loaded, ticket.as_ref(), unix_ms()) {
+    match gate::decide(&loaded, ticket.as_ref(), unix_ms(), upgrade) {
         Verdict::Refuse(why) => {
             slog!("{what} refused: {why}");
             let _ = events.append(&Record::UninstallRefused {

@@ -5,11 +5,11 @@ import * as api from './api.js';
 import { SITE } from './site.gen.js';
 import { h, brand, toast, field, busy, friendly, fmtDate, ask, askText, pillChoice, pinPad } from './ui.js';
 import { wording, STRICTNESS, KINDS, kindMode } from './wording.js';
-import { describe, openRequests, pauseState, timeAgo } from './events.js';
+import { describe, openRequests, pauseState, timeAgo, updateRequest } from './events.js';
 import { formatRef, versePicker } from './verses.js';
 import { loadPack, searchPack } from './pack.js';
 import { signinGuard } from './guard.js';
-import { loadVersions, needsUpdate } from './versions.js';
+import { isNewer, loadVersions, needsUpdate } from './versions.js';
 import { redirectIfOldAddress } from './redirect.js';
 import { codeFromText, pairLink, qrSvg } from './qr.js';
 import { canScan, scanQr } from './scan.js';
@@ -583,7 +583,7 @@ async function devicePage(id) {
         api.weeklySummaries(id).catch(() => []), loadVersions(),
       ]);
       const fresh = (await api.myDevices(session.user.id)).find((p) => p.device_id === id)?.device ?? d;
-      renderStatus(sections.status, fresh, ev, w, versions);
+      renderStatus(sections.status, fresh, ev, w, versions, refresh);
       renderRequests(sections.requests, req, w, refresh);
       renderCommands(sections.commands, cmds);
       renderSummaries(sections.summary, sums, w);
@@ -627,7 +627,8 @@ function codeBlock(code, life) {
   return h('div', { class: 'code-block' }, h('p', { class: 'secret' }, code), h('p', { class: 'code-life' }, life));
 }
 
-function renderStatus(el, d, ev, w, versions) {
+function renderStatus(el, d, ev, w, versions, refresh) {
+  const asked = updateRequest(d, ev, isNewer);
   const st = deviceState(d, [], versions);
   const paused = pauseState(ev);
   const upd = needsUpdate(d, versions);
@@ -639,6 +640,10 @@ function renderStatus(el, d, ev, w, versions) {
       spec('Version', d.app_version
         ? (upd ? h('span', { class: 'act-line' }, `v${d.app_version}, needs updating to ${upd.version}`) : `v${d.app_version}, up to date`)
         : 'Not known yet')),
+    asked ? h('div', { class: 'note update-note' },
+      h('p', {}, h('strong', {}, `${w.Them} asked to update block it. to ${asked}.`)),
+      h('p', { class: 'small' }, 'Allowing it lets the update install for the next 10 minutes. It can\'t be used for an uninstall. If block it. is open on their screen, it starts right away.'),
+      h('button', { class: 'btn primary small', onclick: sendCmd(d, 'approve_update', { version: asked }, `Allow update ${asked}`, refresh) }, 'Allow update')) : null,
     upd ? h('div', { class: 'note update-note' },
       h('p', {}, h('strong', {}, `block it. ${upd.version} is out.`), ` This device has v${d.app_version}. Updates bring fixes and better blocking.`),
       h('p', { class: 'small' }, upd.steps),
@@ -759,6 +764,7 @@ const CMD_LABEL = {
   add_allow: (p) => `Allow ${p.app ?? p.domain}`, uninstall_token: () => 'Uninstall token', reset_password: () => 'Password reset',
   approve_unblock: (p) => `Approve request (${minLabel(p.minutes)})`, deny_unblock: () => 'Keep blocked',
   set_allow_youtube: (p) => (p.allow ? 'Allow YouTube' : 'Restrict YouTube'),
+  approve_update: (p) => `Allow update ${p.version}`,
   set_wrong_policy: (p) => `"This is wrong": ${p.ask ? 'ask me' : 'tell me'}, ${p.wait_secs} s, ${p.daily_limit} a day`,
 };
 

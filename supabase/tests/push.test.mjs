@@ -176,6 +176,7 @@ test('S17c push texts: marked wrong (counts, app, burst) and summary count', asy
   assert.equal(b.body, 'Marked blocks wrong again in Discord beta, 3rd today. More than once in 10 minutes: a check-in could help.');
   assert.equal(wrongText('x,one,<b>evil</b>').body, 'Marked a block wrong in bevilb.');
   assert.equal(message({ ...base, kind: 'wrong', detail: '1,one,code.exe' }).tag, 'wrong-d');
+  assert.equal(message({ ...base, kind: 'update', detail: '1.2.3' }).body, 'Asking to update block it.');
   assert.equal(message({ ...base, kind: 'wrong', detail: '2,burst,code.exe' }).tag, 'wrong-burst-d');
   assert.equal(summaryText('blocks=3,streak=12,struggling=0,wrong=2'), 'Weekly summary: 3 blocks this week, a 12 day streak, marked a block wrong 2 times.');
 });

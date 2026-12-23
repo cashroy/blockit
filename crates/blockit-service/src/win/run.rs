@@ -82,6 +82,8 @@ struct State {
     config_unreadable: bool,
     lockout: Lockout,
     paused_until_ms: Option<i64>,
+    /// "Ask to update": asked or allowed (memory only).
+    update_ask: Option<blockit_core::ipc::UpdateAsk>,
     ui_conns: u32,
     recall: RecallStore,
     /// S15: streak + daily counts.
@@ -149,6 +151,7 @@ impl Ctx {
                 config_unreadable,
                 lockout: Lockout::default(),
                 paused_until_ms: None,
+                update_ask: None,
                 ui_conns: 0,
                 recall: RecallStore::load(data.join("recall.json")),
                 stats: {
@@ -301,6 +304,19 @@ impl Ctx {
         if let Some((n, exp)) = nonce {
             c.remote.remember_nonce(n, exp, now);
         }
+        // An update approval is only as good as its ticket: write it first.
+        if let Action::ApproveUpdate { version } = &a {
+            let Some((ticket, ask)) = crate::ui::approved_update(version, now) else {
+                drop(guard);
+                self.remote_rejected(seq, kind, nonce);
+                return Err("this device already has that version".into());
+            };
+            if let Err(e) = crate::gate::write_ticket(&self.data, &Dpapi, &ticket) {
+                slog!("couldn't store the update approval: {e}");
+                return Err("couldn't save on the device".into());
+            }
+            st.update_ask = Some(ask);
+        }
         let sections = crate::cloud::apply_to_config(&a, &mut c);
         let mut to_agents = Vec::new();
         let mut records = Vec::new();
@@ -371,7 +387,7 @@ impl Ctx {
 
     /// May the uninstall/update controls stop us (S11)? A valid approval
     /// ticket, or no password set yet. Refusals are logged.
-    pub fn uninstall_allowed(&self) -> bool {
+    pub fn uninstall_allowed(&self, upgrade: bool) -> bool {
         let mut st = self.lock();
         let loaded = if st.config_unreadable {
             Err("unreadable".to_string())
@@ -379,7 +395,7 @@ impl Ctx {
             Ok(crate::state::Loaded::Config(st.config.clone()))
         };
         let ticket = crate::gate::read_ticket(&self.data, &Dpapi);
-        match crate::gate::decide(&loaded, ticket.as_ref(), unix_ms()) {
+        match crate::gate::decide(&loaded, ticket.as_ref(), unix_ms(), upgrade) {
             crate::gate::Verdict::Allow(_) => true,
             crate::gate::Verdict::Refuse(why) => {
                 slog!("uninstall control refused: {why}");
@@ -1030,6 +1046,7 @@ fn ui_request(ctx: &Ctx, conn: &mut UiConn, req: UiToService) -> ServiceToUi {
         now: Instant::now(),
         now_ms: unix_ms(),
         fresh_id: random_uuid(),
+        update_ask: &mut st.update_ask,
     };
     let mut out = crate::ui::handle(req, conn, &mut view);
     st.paused_until_ms = view.paused_until_ms;
@@ -1058,8 +1075,12 @@ fn ui_request(ctx: &Ctx, conn: &mut UiConn, req: UiToService) -> ServiceToUi {
         Some(l) => st.local_reply(&l),
         None => out.reply.unwrap_or(ServiceToUi::Ok),
     };
-    if out.records.iter().any(|r| matches!(r, Record::Struggling { .. })) {
-        slog!("\"I'm struggling\" pressed");
+    if out
+        .records
+        .iter()
+        .any(|r| matches!(r, Record::Struggling { .. } | Record::UpdateRequested { .. }))
+    {
+        slog!("telling partners now (\"I'm struggling\" or \"Ask to update\")");
         ctx.cloud.flush_now.store(true, std::sync::atomic::Ordering::Relaxed);
         ctx.cloud_wake.set();
     }

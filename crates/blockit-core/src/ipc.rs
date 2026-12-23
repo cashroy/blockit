@@ -246,6 +246,12 @@ pub enum UiToService {
     ApproveUninstall {
         proof: UninstallProof,
     },
+    /// Works while locked: ask the partners to allow the update to `version`
+    /// (their signed `approve_update` answers it; [`Status::update_ask`]
+    /// shows where it stands).
+    RequestUpdate {
+        version: String,
+    },
     /// S13: online status (works while locked; nothing secret in it).
     GetRemote,
     /// S13, unlocked: register this device online (anonymous sign-in, a
@@ -454,6 +460,18 @@ pub struct Status {
     /// (`None` on Windows or before the agent said).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permissions: Option<Permissions>,
+    /// The update a partner was asked to allow, or allowed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_ask: Option<UpdateAsk>,
+}
+
+/// "Ask to update": the version, when it was asked, and until when the
+/// installer may run once a partner allowed it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateAsk {
+    pub version: String,
+    pub asked_ms: i64,
+    pub approved_until_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

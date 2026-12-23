@@ -437,6 +437,11 @@ pub enum Record {
         session: u32,
         app: String,
     },
+    /// "Ask to update" on the locked screen.
+    UpdateRequested {
+        at_ms: i64,
+        version: String,
+    },
     FalseBlockReport {
         at_ms: i64,
         session: u32,
@@ -520,6 +525,7 @@ impl Record {
             | Self::RemoteCommand { at_ms, .. }
             | Self::RemoteOff { at_ms }
             | Self::UnblockRequest { at_ms, .. }
+            | Self::UpdateRequested { at_ms, .. }
             | Self::FalseBlockReport { at_ms, .. }
             | Self::SettingsChanged { at_ms, .. }
             | Self::PasswordSet { at_ms }

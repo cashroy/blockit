@@ -69,6 +69,8 @@ export function describe(e) {
       return { tone: 'alert', text: 'Possible tampering' };
     case 'settings_changed':
       return { tone: 'info', text: `Settings changed${d.length ? `: ${d.join(', ')}` : ''}` };
+    case 'update_requested':
+      return { tone: 'info', text: `Asked to update block it.${d[0] ? ` to ${d[0]}` : ''}` };
     case 'remote_off':
       return { tone: 'alert', text: 'Online features were turned off on the PC' };
     case 'partner_removed':
@@ -103,6 +105,15 @@ export const REQUEST_MAX_AGE_MS = 24 * 3600e3;
 export function openRequests(reqs, now = Date.now()) {
   return reqs.filter((r) => r.status === 'pending' && now - new Date(r.created_at) < REQUEST_MAX_AGE_MS)
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+}
+
+// The update this device last asked for (within a day), while it's still newer
+// than what it runs; null otherwise.
+export function updateRequest(device, events, isNewer, now = Date.now()) {
+  const e = events.find((x) => x.kind === 'update_requested');
+  const version = words(e?.detail)[0];
+  if (!version || !device?.app_version || now - new Date(e.occurred_at) > REQUEST_MAX_AGE_MS) return null;
+  return isNewer(version, device.app_version) ? version : null;
 }
 
 // Is the device paused right now? From its latest paused/resumed events and

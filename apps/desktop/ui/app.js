@@ -75,7 +75,83 @@ function showGate(view) {
   clearInterval(statusTimer);
   const focus = { unlock: "unlock-pw", token: "token-input", remove: "remove-pw" }[view];
   if (focus) setTimeout(() => $(focus).focus(), 30);
-  if (view === "unlock") paintGateVerses();
+  if (view === "unlock") { paintGateVerses(); gateUpdate(); }
+}
+
+// Locked and an update is out: ask the partner instead of the password. It
+// downloads while they decide, and the installer starts as soon as they
+// allow it (that approval can update block it., not remove it).
+const gateUpd = { waiting: false, started: false, error: "" };
+async function gateUpdate() {
+  await checkUpdate();
+  const r = await call({ type: "get_status" });
+  if (isErr(r)) return;
+  status = strip(r);
+  if (gateUpd.waiting) return paintGateUpdate();
+  if (gateUpdAllowed()) gateUpd.error = "";
+  paintGateUpdate();
+}
+function gateUpdAsk() {
+  const a = status && status.update_ask;
+  return a && update && a.version === update.version ? a : null;
+}
+const gateUpdAllowed = () => (gateUpdAsk()?.approved_until_ms ?? 0) > Date.now();
+function paintGateUpdate() {
+  const box = $("gate-update");
+  box.hidden = !(update && update.can_install && status && status.paired && status.password_set);
+  if (box.hidden) return;
+  const allowed = gateUpdAllowed();
+  const text = gateUpd.started ? "Installing. Windows or your Mac may ask for an administrator's OK."
+    : allowed ? "Allowed. The update can be installed now."
+      : gateUpd.waiting ? "Asked. Keep this open: it installs as soon as your partner allows it."
+        : `block it. ${update.version} is out. Your partner can allow it from their phone.`;
+  box.replaceChildren(h("div", { class: "stack" },
+    h("p", {}, h("strong", {}, "Update available")), h("p", { class: "muted" }, text),
+    gateUpd.error ? h("p", { class: "error", role: "alert" }, gateUpd.error) : null,
+    gateUpd.started || (gateUpd.waiting && !gateUpd.error) ? null
+      : h("button", { class: "btn wide", type: "button", onclick: allowed ? gateInstall : gateAsk },
+        allowed ? "Install the update" : "Ask to update")));
+}
+async function gateAsk() {
+  gateUpd.error = "";
+  const r = await call({ type: "request_update", version: update.version });
+  if (isErr(r)) { gateUpd.error = r.message; return paintGateUpdate(); }
+  status = strip(r);
+  if (upd.step === "idle") updateDownload();
+  if (gateUpd.waiting) return paintGateUpdate();
+  gateUpd.waiting = true;
+  paintGateUpdate();
+  while (gateUpd.waiting) {
+    await new Promise((ok) => setTimeout(ok, 3000));
+    if ($("gate").hidden) { gateUpd.waiting = false; break; } // unlocked: Home has its own banner
+    const s = await call({ type: "get_status" });
+    if (isErr(s)) continue;
+    status = strip(s);
+    if (gateUpdAllowed()) await gateInstall();
+    // No answer for 30 minutes: stop waiting, they can ask again.
+    else if (Date.now() - (gateUpdAsk()?.asked_ms ?? 0) > 30 * 60000) {
+      gateUpd.waiting = false;
+      gateUpd.error = "No answer yet. You can ask again.";
+      paintGateUpdate();
+    }
+  }
+}
+async function gateInstall() {
+  gateUpd.waiting = false;
+  gateUpd.error = "";
+  gateUpd.started = true;
+  paintGateUpdate();
+  try {
+    if (upd.step === "idle") await updateDownload();
+    while (upd.step === "downloading") await new Promise((ok) => setTimeout(ok, 300));
+    if (upd.step !== "ready") throw upd.error || "The download failed.";
+    await updateInvoke("update_install");
+  } catch (e) {
+    gateUpd.started = false;
+    gateUpd.error = String(e);
+    if (gateUpd.error.includes("Press Update")) upd.step = "idle";
+    paintGateUpdate();
+  }
 }
 
 // S15: the Bible-verse switch works without the password (owner decision).
@@ -187,14 +263,16 @@ async function openApp() {
 // S17: one quiet check per app start for a newer release on GitHub (S21:
 // the banner below can download and install it).
 let update = null;      // { version, current, url, can_install } when newer
-let updateChecked = false;
-async function checkUpdate() {
-  if (updateChecked || !window.__TAURI__) return;
-  updateChecked = true;
-  try {
-    update = await window.__TAURI__.core.invoke("update_check");
-  } catch { update = null; }
-  if (update) render();
+let updateChecking = null;
+function checkUpdate() {
+  if (!window.__TAURI__) return Promise.resolve();
+  updateChecking ??= (async () => {
+    try {
+      update = await window.__TAURI__.core.invoke("update_check");
+    } catch { update = null; }
+    if (update) render();
+  })();
+  return updateChecking;
 }
 
 // S21: "Update available" banner. Update downloads the release's installer

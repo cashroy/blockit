@@ -57,6 +57,8 @@ pub enum Action {
     SetWrongPolicy(WrongPolicy),
     /// Leave YouTube out of SafeSearch (true) or restrict it again.
     SetAllowYoutube(bool),
+    /// The partner allows the update to this version (never an uninstall).
+    ApproveUpdate { version: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -223,6 +225,13 @@ fn parse(kind: &str, p: &Value, now_ms: i64) -> Result<Action, String> {
         "set_allow_youtube" => Action::SetAllowYoutube(
             field(p, "allow").and_then(Value::as_bool).ok_or("allow missing")?,
         ),
+        "approve_update" => {
+            let v = field(p, "version").and_then(Value::as_str).ok_or("version missing")?;
+            if v.len() > 32 || v.starts_with('v') || crate::update::parse_version(v).is_none() {
+                return Err("bad version".into());
+            }
+            Action::ApproveUpdate { version: v.into() }
+        }
         _ => return Err("unknown command".into()),
     })
 }
@@ -324,6 +333,13 @@ mod tests {
         }
         assert!(matches!(d(&cmd(1, "explode", json!({})), 0), Decision::Reject(_)));
         assert!(matches!(d(&cmd(1, "resume", json!([1])), 0), Decision::Reject(_)));
+        assert_eq!(
+            d(&cmd(1, "approve_update", json!({"version": "1.2.3"})), 0),
+            Decision::Apply(Action::ApproveUpdate { version: "1.2.3".into() })
+        );
+        for bad in [json!({}), json!({"version": "latest"}), json!({"version": "v1.2.3"}), json!({"version": 1})] {
+            assert!(matches!(d(&cmd(1, "approve_update", bad), 0), Decision::Reject(_)));
+        }
         for allow in [true, false] {
             assert_eq!(
                 d(&cmd(1, "set_allow_youtube", json!({"allow": allow})), 0),

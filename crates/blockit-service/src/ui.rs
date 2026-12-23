@@ -30,7 +30,7 @@ use blockit_core::config::{Config, Strictness};
 use blockit_core::crypto::{self, CryptoError};
 use blockit_core::ipc::{
     MAX_PAUSE_MINUTES, ServiceToUi, Status, UI_IDLE_LOCK_SECS, UiErrorCode, UiToService,
-    UninstallProof,
+    UninstallProof, UpdateAsk,
 };
 use std::time::{Duration, Instant};
 
@@ -66,6 +66,8 @@ pub struct UiState<'a> {
     pub now_ms: i64,
     /// S16d: a fresh random id, used if "Help improve" is turned on now.
     pub fresh_id: uuid::Uuid,
+    /// "Ask to update": the open question or its answer (memory only).
+    pub update_ask: &'a mut Option<UpdateAsk>,
 }
 
 /// What the caller must do after a request.
@@ -118,7 +120,63 @@ pub fn status(conn: &UiConn, st: &UiState<'_>) -> Status {
         agents_connected: st.agents_connected,
         pause_phone_only: st.config.protection.phone_pause_only,
         permissions: None,
+        update_ask: st.update_ask.clone(),
     }
+}
+
+/// The same update can be asked for again after this long.
+const ASK_AGAIN_MS: i64 = 10 * 60_000;
+
+/// "Ask to update" (works while locked: it only asks). The partners' phones
+/// get a push; nothing changes here until one of them signs an approval.
+fn request_update(version: String, conn: &UiConn, st: &mut UiState<'_>) -> Outcome {
+    if !blockit_cloud::update::is_newer(&version, blockit_core::VERSION) || version.len() > 32 {
+        return err(UiErrorCode::InvalidConfig, "That isn't a newer version.");
+    }
+    if !st.config.remote.enabled || st.config.remote.partners.is_empty() {
+        return err(
+            UiErrorCode::Offline,
+            "Nobody is paired with this device, so there's nobody to ask.",
+        );
+    }
+    let version = version.trim_start_matches('v').to_string();
+    let waiting = st.update_ask.as_ref().is_some_and(|a| {
+        a.version == version
+            && (st.now_ms - a.asked_ms < ASK_AGAIN_MS
+                || a.approved_until_ms.is_some_and(|t| t > st.now_ms))
+    });
+    let mut records = Vec::new();
+    if !waiting {
+        *st.update_ask = Some(UpdateAsk {
+            version: version.clone(),
+            asked_ms: st.now_ms,
+            approved_until_ms: None,
+        });
+        records.push(Record::UpdateRequested {
+            at_ms: st.now_ms,
+            version,
+        });
+    }
+    Outcome {
+        reply: Some(ServiceToUi::Status(status(conn, st))),
+        records,
+        ..Outcome::default()
+    }
+}
+
+/// A partner allowed the update to `version`: the ticket the installer needs
+/// (updates only) and what the app shows. `None`: this device has it already.
+pub fn approved_update(version: &str, now_ms: i64) -> Option<(crate::gate::Ticket, UpdateAsk)> {
+    if !blockit_cloud::update::is_newer(version, blockit_core::VERSION) {
+        return None;
+    }
+    let t = crate::gate::Ticket::update_only(now_ms);
+    let ask = UpdateAsk {
+        version: version.to_string(),
+        asked_ms: now_ms,
+        approved_until_ms: Some(t.until_ms),
+    };
+    Some((t, ask))
 }
 
 /// Names of the top-level sections that differ (for the event log).
@@ -319,6 +377,7 @@ pub fn handle(req: UiToService, conn: &mut UiConn, st: &mut UiState<'_>) -> Outc
             }
         }
         UiToService::ApproveUninstall { proof } => approve_uninstall(proof, password_set, st),
+        UiToService::RequestUpdate { version } => request_update(version, conn, st),
         UiToService::GetRemote => Outcome {
             remote: Some(Box::new(req)),
             ..Outcome::default()
@@ -520,6 +579,7 @@ mod tests {
         paused: Option<i64>,
         unreadable: bool,
         now: Instant,
+        ask: Option<UpdateAsk>,
     }
 
     impl World {
@@ -530,6 +590,7 @@ mod tests {
                 paused: None,
                 unreadable: false,
                 now: Instant::now(),
+                ask: None,
             }
         }
 
@@ -545,6 +606,7 @@ mod tests {
                 now: self.now,
                 now_ms: 1_000_000,
                 fresh_id: uuid::Uuid::from_u128(0x1234),
+                update_ask: &mut self.ask,
             };
             let o = handle(req, conn, &mut st);
             self.paused = st.paused_until_ms;
@@ -553,6 +615,43 @@ mod tests {
             }
             o
         }
+    }
+
+    #[test]
+    fn ask_to_update_works_locked_and_only_asks() {
+        let mut w = World::new();
+        let mut c = UiConn::new(w.now);
+        w.config.security.password_hash = Some("$argon2id$x".into());
+        let ask = |v: &str| UiToService::RequestUpdate { version: v.into() };
+        // Nobody to ask.
+        assert_eq!(code(&w.run(&mut c, ask("99.0.0"))), Some(UiErrorCode::Offline));
+        w.config.remote.enabled = true;
+        w.config.remote.partners.push(blockit_core::config::Partner {
+            user_id: uuid::Uuid::from_u128(9),
+            display_name: "Sam".into(),
+            role: blockit_core::config::PartnerRole::Accountability,
+            paired_at_ms: 0,
+        });
+        // Not newer, or not a version.
+        for bad in [blockit_core::VERSION, "0.0.1", "99", "99.0.0-x", ""] {
+            assert_eq!(code(&w.run(&mut c, ask(bad))), Some(UiErrorCode::InvalidConfig));
+        }
+        let o = w.run(&mut c, ask("99.0.0"));
+        assert!(matches!(&o.records[..], [Record::UpdateRequested { version, .. }] if version == "99.0.0"));
+        assert!(o.uninstall.is_none() && o.new_config.is_none() && !c.unlocked);
+        let Some(ServiceToUi::Status(s)) = o.reply else { panic!() };
+        assert_eq!(s.update_ask.unwrap().approved_until_ms, None);
+        // Asking again right away doesn't push again.
+        assert!(w.run(&mut c, ask("99.0.0")).records.is_empty());
+        assert_eq!(w.run(&mut c, ask("99.0.1")).records.len(), 1);
+    }
+
+    #[test]
+    fn partner_approval_is_for_newer_updates_only() {
+        assert!(approved_update(blockit_core::VERSION, 5).is_none());
+        let (t, a) = approved_update("99.0.0", 5).unwrap();
+        assert!(t.update_only);
+        assert_eq!(a.approved_until_ms, Some(t.until_ms));
     }
 
     #[test]

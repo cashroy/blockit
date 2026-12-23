@@ -68,6 +68,8 @@ struct State {
     config_unreadable: bool,
     lockout: Lockout,
     paused_until_ms: Option<i64>,
+    /// "Ask to update": asked or allowed (memory only).
+    update_ask: Option<blockit_core::ipc::UpdateAsk>,
     conns: u32,
     ui_conns: u32,
     recall: RecallStore,
@@ -122,6 +124,7 @@ impl Ctx {
                 config_unreadable,
                 lockout: Lockout::default(),
                 paused_until_ms: None,
+                update_ask: None,
                 conns: 0,
                 ui_conns: 0,
                 recall: RecallStore::load(data.join("recall.json")),
@@ -252,6 +255,19 @@ impl Ctx {
         c.remote.last_command_seq = c.remote.last_command_seq.max(seq);
         if let Some((n, exp)) = nonce {
             c.remote.remember_nonce(n, exp, now);
+        }
+        // An update approval is only as good as its ticket: write it first.
+        if let Action::ApproveUpdate { version } = &a {
+            let Some((ticket, ask)) = crate::ui::approved_update(version, now) else {
+                drop(guard);
+                self.remote_rejected(seq, kind, nonce);
+                return Err("this device already has that version".into());
+            };
+            if let Err(e) = crate::gate::write_ticket(&self.data, &RootDir, &ticket) {
+                slog!("couldn't store the update approval: {e}");
+                return Err("couldn't save on the device".into());
+            }
+            st.update_ask = Some(ask);
         }
         let sections = crate::cloud::apply_to_config(&a, &mut c);
         let mut to_agents = Vec::new();
@@ -883,6 +899,7 @@ fn ui_request(ctx: &Ctx, conn: &mut UiConn, uid: u32, req: UiToService) -> Servi
         now: Instant::now(),
         now_ms: unix_ms(),
         fresh_id: random_uuid(),
+        update_ask: &mut st.update_ask,
     };
     let mut out = crate::ui::handle(req, conn, &mut view);
     st.paused_until_ms = view.paused_until_ms;
@@ -893,8 +910,12 @@ fn ui_request(ctx: &Ctx, conn: &mut UiConn, uid: u32, req: UiToService) -> Servi
     for r in &out.records {
         st.record(r);
     }
-    if out.records.iter().any(|r| matches!(r, Record::Struggling { .. })) {
-        slog!("\"I'm struggling\" pressed");
+    if out
+        .records
+        .iter()
+        .any(|r| matches!(r, Record::Struggling { .. } | Record::UpdateRequested { .. }))
+    {
+        slog!("telling partners now (\"I'm struggling\" or \"Ask to update\")");
         ctx.cloud.flush_now.store(true, std::sync::atomic::Ordering::Relaxed);
         ctx.cloud_wake.set();
     }
