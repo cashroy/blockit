@@ -1,0 +1,35 @@
+# Publishes the installer a finished `release` run built and tried (the same
+# file, not a rebuild). Started by hand: run id + version.
+name: publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The successful "release" run
+        required: true
+      version:
+        description: X.Y.Z
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ inputs.run_id }}
+      V: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$RUN" =~ ^[0-9]+$ ]]
+          read -r result name sha < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" -q '"\(.conclusion) \(.name) \(.head_sha)"')
+          [[ "$result" == success && "$name" == release ]]
+          gh run download "$RUN" -n blockit-msi -D out
+          sha256sum "out/blockit-$V-x64.msi"
+          gh release create "v$V" "out/blockit-$V-x64.msi" --target "$sha" \
+            --title "block it. $V (Windows)" --notes-file "docs/releases/$V.md" --latest
